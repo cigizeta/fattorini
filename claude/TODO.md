@@ -686,7 +686,10 @@ changes).
   all have defence among their threats (all typed, about 60,000 inputs, updated incrementally;
   read in their sources 2026-11-29); none has x-rays, pins or king-zone attacks, so those stay
   Fattorini's own experiments, after defence. On the base the piece-count duel leaves; a design in
-  `claude/active/` first.
+  `claude/active/` first. **With it, incremental threats benched again** (the developer,
+  2026-11-29): defence roughly doubles the threat rows a position, the case speed-profile.md
+  reopens them for; finding the threats first timed with defence added (`--threat-parts`), then
+  incremental judged against it.
 - **X-rays and pins in the threats:** a features experiment of its own, its inference cost timed.
   **Confirmed for the halfk line (the developer, 2026-11-25):** richer threats, x-rays, pins and
   attacks on one's own pieces, on top of the final halfk architecture (pairwise, dual head,
