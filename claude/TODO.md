@@ -690,6 +690,11 @@ changes).
   2026-11-29): defence roughly doubles the threat rows a position, the case speed-profile.md
   reopens them for; finding the threats first timed with defence added (`--threat-parts`), then
   incremental judged against it.
+- **Then typed threats, the mainstream way (the developer, 2026-11-29):** after defence, the
+  attacker's and the victim's piece types in each threat input, as Stockfish's, Reckless's and
+  Gaia's (about 60,000 inputs, updated incrementally). The experiment that measures what the
+  simplification costs or saves: untyped against typed, on the same base, by loss and a duel at
+  10+0.1. Incremental updates likely required at that size. A design in `claude/active/` first.
 - **X-rays and pins in the threats:** a features experiment of its own, its inference cost timed.
   **Confirmed for the halfk line (the developer, 2026-11-25):** richer threats, x-rays, pins and
   attacks on one's own pieces, on top of the final halfk architecture (pairwise, dual head,
