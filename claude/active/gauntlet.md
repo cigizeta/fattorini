@@ -65,6 +65,11 @@ CCRL Blitz, scaled here, as ccrl-conditions.md defines them:
 
 - The control 2'+1" scaled by S = (Stockfish 10's bench time here) / 2,054 ms; on the machine of
   2026-11-10, S = 0.512, so 1'+0.5". Another machine is benched again first.
+- **Every engine over UCI, never in-process (the developer, 2026-11-29), for fairness:** both
+  Fattorini versions too, each its own `.exe` (2026.11.0's released `fattorini-v2026.11.0.exe`,
+  the candidate's release build) registered in `data/engines.yaml` like any pool engine, never the
+  arena's in-process player (`in_process.rs`). So every side pays the same process and protocol
+  costs and reads the same clock.
 - Hash 128 MB, one thread, Syzygy, ponder off, the UHO book, paired openings with colours swapped.
 - The machine idle (no build, training, self-play or replay beside it), plugged in, and both
   gauntlets on the same machine.
@@ -93,7 +98,8 @@ as 2026.11.0's did.
 ## What is missing in code
 
 `arena match` plays one opponent at a time. First choice: a small Bash script in `bin/` looping
-over the pool, calling `bin/arena match <engine> <fattorini> 100 --time 1+0.5 --full` for each, the
+over the pool, calling `bin/arena match <engine> <fattorini-version> 100 --time 1+0.5 --full` for each
+(`<fattorini-version>` the registered UCI name of either release, never a built-in player), the
 matches landing in `data/matches/` as usual, then a second step combining the PGNs. An
 `arena gauntlet` command (a pool file, resume after a stop, the combined rating at the end) only if
 the script proves clumsy: a release is rare.
