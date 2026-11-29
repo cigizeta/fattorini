@@ -104,6 +104,28 @@ matches landing in `data/matches/` as usual, then a second step combining the PG
 `arena gauntlet` command (a pool file, resume after a stop, the combined rating at the end) only if
 the script proves clumsy: a release is rare.
 
+## Over the smithy and its arenas (the developer, 2026-11-29)
+
+The gauntlet is to run on every arena the smithy can claim, to be faster: about a day on one
+machine becomes a few hours. Not possible today: a chore's player is always a network played in
+process (`Player`, in `protocol.rs`), against the UCI rule above. Needed:
+
+1. **A UCI player in a chore:** a registered engine name in place of a network, played through
+   `uci_client.rs` as `arena match` does. Every arena's `data/engines.yaml` holds the whole pool
+   and both Fattorini releases under the same names; an arena missing one gives the chore back,
+   as for a missing network.
+2. **The clock scaled to each machine, CCRL's way:** each arena benches Stockfish 10 once (its own
+   S, as ccrl-conditions.md) and plays 2'+1" times S, both sides of every game alike. Not the
+   tunes' scaling, which benches Fattorini's network.
+3. **A quad, not a pair, as the task:** one opening, one pool engine, both Fattorini versions, both
+   colours, four games on one machine. Whatever a machine's speed or load, both versions meet it
+   alike, so their difference stays fair (CLAUDE.md: every side of one comparison on the same
+   machine).
+4. **Idle machines only:** no gauntlet arena beside training, self-play or a build.
+
+Order: the Bash script first, on one machine; the smithy's gauntlet once the script has worked and
+the pool is set.
+
 ## Where the pool's binaries live: open
 
 The developer, 2026-11-29: a `c:\dev\peers\...` folder for the pool's engines. To settle before
