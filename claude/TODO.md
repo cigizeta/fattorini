@@ -680,6 +680,13 @@ changes).
 
 ## Evaluation
 
+- **Defence in the threats, next after the piece-count buckets (the developer, 2026-11-29):** "a
+  piece of mine on A defends a piece of mine on B", untyped square pairs as today's threats (4,096
+  more), keeping the simplification: piece types stay out, by design. Stockfish, Reckless and Gaia
+  all have defence among their threats (all typed, about 60,000 inputs, updated incrementally;
+  read in their sources 2026-11-29); none has x-rays, pins or king-zone attacks, so those stay
+  Fattorini's own experiments, after defence. On the base the piece-count duel leaves; a design in
+  `claude/active/` first.
 - **X-rays and pins in the threats:** a features experiment of its own, its inference cost timed.
   **Confirmed for the halfk line (the developer, 2026-11-25):** richer threats, x-rays, pins and
   attacks on one's own pieces, on top of the final halfk architecture (pairwise, dual head,
