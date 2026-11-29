@@ -141,7 +141,7 @@ move from the first shape toward the second, with no schedule to design.
 
 - **Search:** alpha-beta with iterative deepening, aspiration windows, a transposition table, null
   move pruning, late move reductions, futility pruning, razoring, SEE pruning, killer and history
-  heuristics, singular extensions and quiescence search. Several threads share one table.
+  heuristics and quiescence search. Several threads share one table.
 - **Evaluation:** an NNUE in integer arithmetic with AVX2, embedded in the `.exe`. The first
   release's network, `lc0-psq-threats-screlu` generation 1, has 4,876 inputs per side: 780
   piece-square ones (pieces on squares, castling rights, the en passant file) and 4,096 simplified
