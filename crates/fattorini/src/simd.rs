@@ -849,8 +849,7 @@ unsafe fn sparse_sums_i8_vnni_sets<const REGISTERS: usize>(packed: &[u8], indice
             }
         }};
     }
-    let chunks = indices.chunks_exact(SPARSE_SETS);
-    let remainder = chunks.remainder();
+    let (chunks, remainder) = indices.as_chunks::<SPARSE_SETS>();
     for chunk in chunks {
         for set in 0..SPARSE_SETS {
             add_block!(sets[set], chunk[set]);

@@ -47,6 +47,7 @@ fn export_candidate(
         ArchitectureKind::HalfkThreatsPairwiseDual => None,
         ArchitectureKind::HalfkThreatsPairwiseDualCount => None,
         ArchitectureKind::HalfkThreatsScreluDual => None,
+        ArchitectureKind::HalfkThreatsScreluHiddenCount => None,
         ArchitectureKind::PsqThreatsScreluMaterial => None,
         ArchitectureKind::PsqThreatsScreluPhase => None,
         ArchitectureKind::PsqThreatsScreluCount => None,
@@ -160,7 +161,10 @@ pub(crate) fn write_engine_network(config: &NetConfig, checkpoint_path: &str, ou
             let (embedding_dim, hidden_dims) = (config.architecture.embedding_dim(), config.architecture.value_head_hidden_dim());
             let pairwise = config.architecture.pairwise();
             let network = match config.architecture.head_shape() {
-                HeadShape::DualCount => export::dual_count_network_from(&vs, layout, embedding_dim, hidden_dims, step, learning_rate),
+                shape @ (HeadShape::DualCount | HeadShape::HiddenCount) => {
+                    let dual = shape == HeadShape::DualCount;
+                    export::counted_network_from(&vs, layout, pairwise, dual, embedding_dim, hidden_dims, step, learning_rate)
+                }
                 shape => {
                     let dual = shape == HeadShape::Dual;
                     export::halfk_network_from(&vs, layout, pairwise, dual, embedding_dim, hidden_dims, step, learning_rate)
@@ -218,6 +222,8 @@ pub(crate) fn feature_set_of(kind: &ArchitectureKind) -> FeatureSet {
         // The pairwise dual's rows and batches, the castling and en passant rows included, so that the
         // two duals differ by the transform alone.
         ArchitectureKind::HalfkThreatsScreluDual => FeatureSet::HalfKav2HmState(Layout::Squares),
+        // The castling and en passant rows every new network has; the piece count is the fifth bucket.
+        ArchitectureKind::HalfkThreatsScreluHiddenCount => FeatureSet::HalfKav2HmState(Layout::Squares),
         // psq_threats' rows; the square the network's, the bucket the batches' third.
         ArchitectureKind::PsqThreatsScreluMaterial => FeatureSet::PsqThreats,
         // psq_threats' rows; the phase bucket is the fourth of the buckets its batches carry.
@@ -374,6 +380,7 @@ mod tests {
         assert_eq!(feature_set_of(&ArchitectureKind::HalfkThreatsPairwiseDual), FeatureSet::HalfKav2HmState(Layout::Squares));
         assert_eq!(feature_set_of(&ArchitectureKind::HalfkThreatsPairwiseDualCount), FeatureSet::HalfKav2HmState(Layout::Squares));
         assert_eq!(feature_set_of(&ArchitectureKind::HalfkThreatsScreluDual), FeatureSet::HalfKav2HmState(Layout::Squares));
+        assert_eq!(feature_set_of(&ArchitectureKind::HalfkThreatsScreluHiddenCount), FeatureSet::HalfKav2HmState(Layout::Squares));
         assert_eq!(feature_set_of(&ArchitectureKind::PsqThreatsScreluMaterial), FeatureSet::PsqThreats);
         assert_eq!(feature_set_of(&ArchitectureKind::PsqThreatsScreluPhase), FeatureSet::PsqThreats);
         assert_eq!(feature_set_of(&ArchitectureKind::PsqThreatsScreluCount), FeatureSet::PsqThreats);

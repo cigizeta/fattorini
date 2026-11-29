@@ -43,6 +43,19 @@ never expanded, loss weight 4, fragment 0 at budget 60, +10 a fragment.
 6. The old book code (book.rs, book_scores.rs, the arena's `score` chore, the page's Books screen)
    is deprecated, deleted only when the developer says so.
 
+## 2026-11-29: screlu-hidden with piece-count buckets
+
+- **Pairwise-768 closed (screlu-understood.md):** best test loss 0.613454, below every halfk network,
+  but trial 36 at 10+0.1 drawn, 370 of 754 (49.1%), about a quarter ply shallower than screlu-512 at
+  equal time (550 ns an evaluation against 480). Pairwise-1024 and screlu-768 dropped.
+- **Written 2026-11-29** (screlu-hidden-count.md, its plan screlu-hidden-count-implementation.md):
+  `halfk_threats_screlu_hidden_count`, screlu-hidden-512's head in 8 copies by piece count, with the
+  castling and en passant rows, `unit: elo`; tags 38 to 40; the count buckets now one path for any
+  halfk head (pairwise dual count's tags 32 to 34 through it).
+  `configs/lc0-halfk-threats-screlu-hidden-count-512-8-budget.yaml`. Tests and clippy clean
+  2026-11-29 (the developer). **Next:** its attempt on the training machine, then its duel at 10+0.1 against
+  `-screlu-hidden-512-8-budget-g1-a1`, both `@untuned`.
+
 ## 2026-11-26: the morning's list
 
 1. **Remove the grid, lockstep and patience** (remove-grid-and-lockstep.md): **written and

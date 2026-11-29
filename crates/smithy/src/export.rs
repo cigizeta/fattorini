@@ -136,14 +136,18 @@ fn folded_halfk_transform(training: &[f32], layout: halfk::Layout, state: bool, 
     transform
 }
 
-/// Builds the engine-side network from a `VarStore` loaded with a halfk_threats_pairwise_dual_count
-/// checkpoint in `layout`'s king buckets: the transform folded as `halfk_network_from`'s, then each
-/// head layer's `COUNT_BUCKETS` sets (`value_head.hidden0`, `hidden1`, `output`, each
+/// Builds the engine-side network from a `VarStore` loaded with a counted checkpoint in `layout`'s
+/// king buckets, halfk_threats_pairwise_dual_count (`pairwise`, `dual`) or
+/// halfk_threats_screlu_hidden_count (neither): the transform folded as `halfk_network_from`'s, then
+/// each head layer's `COUNT_BUCKETS` sets (`value_head.hidden0`, `hidden1`, `output`, each
 /// `[buckets, out, in]`) as the engine's per-bucket layers, held as a stack's.
-pub fn dual_count_network_from(
-    vs: &nn::VarStore, layout: halfk::Layout, embedding_dim: i64, hidden_dims: &[i64], step: u64, learning_rate: f64,
+#[allow(clippy::too_many_arguments)]
+pub fn counted_network_from(
+    vs: &nn::VarStore, layout: halfk::Layout, pairwise: bool, dual: bool, embedding_dim: i64, hidden_dims: &[i64], step: u64,
+    learning_rate: f64,
 ) -> PsqNetwork {
-    assert_eq!(hidden_dims.len(), 2, "a dual count network has two hidden layers, not {hidden_dims:?}");
+    assert_eq!(hidden_dims.len(), 2, "a counted network has two hidden layers, not {hidden_dims:?}");
+    assert_eq!(pairwise, dual, "the counted kinds are pairwise dual and screlu two-hidden");
     let variables = vs.variables();
     let training_rows = layout.training_rows_with_state() as i64;
     let transform_weight = parameter(&variables, "transform.weight");
@@ -171,8 +175,9 @@ pub fn dual_count_network_from(
             .collect()
     };
     let [first, second] = [hidden_dims[0], hidden_dims[1]];
-    let l1 = sets("hidden0", embedding_dim, first);
-    let l2 = sets("hidden1", 2 * (first - 1), second);
+    let head_input = if pairwise { embedding_dim } else { 2 * embedding_dim };
+    let l1 = sets("hidden0", head_input, first);
+    let l2 = sets("hidden1", if dual { 2 * (first - 1) } else { first }, second);
     let output = sets("output", second, 1);
     PsqNetwork {
         embedding_dim: dim,
@@ -183,8 +188,8 @@ pub fn dual_count_network_from(
         step,
         learning_rate,
         threats: true,
-        pairwise: true,
-        screlu: false,
+        pairwise,
+        screlu: !pairwise,
         stack: Some(StackLayers { l1, l2, output }),
         material: None,
         halfk: true,
@@ -981,21 +986,25 @@ mod tests {
         // no hidden layer and with two, over the squares and over the products, the first hidden
         // layer's weights drawn beyond psq's bound, which halfk does not keep.
         // Each kind in every king layout, its tag the layout's (`fattorini::nnue`, 3 a layout), the
-        // dual head's apart (29 to 31), and the dual count head's (32 to 34), whose positions span
-        // several piece-count buckets, each bucket's first layer drawn apart.
+        // dual head's apart (29 to 31), the dual count head's (32 to 34) and the screlu hidden count
+        // head's (38 to 40), whose positions span several piece-count buckets, each bucket's first
+        // layer drawn apart.
         use fattorini::nnue::{
             FEATURE_SET_HALFK10_THREATS_PAIRWISE_DUAL, FEATURE_SET_HALFK10_THREATS_PAIRWISE_DUAL_COUNT, FEATURE_SET_HALFK10_THREATS_SCRELU,
             FEATURE_SET_HALFK8_THREATS_PAIRWISE_DUAL, FEATURE_SET_HALFK8_THREATS_PAIRWISE_DUAL_COUNT, FEATURE_SET_HALFK8_THREATS_SCRELU,
             FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL, FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT, FEATURE_SET_HALFK_THREATS_SCRELU,
             FEATURE_SET_HALFK10_THREATS_SCRELU_DUAL, FEATURE_SET_HALFK8_THREATS_SCRELU_DUAL, FEATURE_SET_HALFK_THREATS_SCRELU_DUAL,
+            FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_COUNT, FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_COUNT,
+            FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT,
         };
-        for (layout, first_tag, dual_tag, dual_count_tag, screlu_dual_tag) in [
+        for (layout, first_tag, dual_tag, dual_count_tag, screlu_dual_tag, hidden_count_tag) in [
             (
                 halfk::Layout::Squares,
                 FEATURE_SET_HALFK_THREATS_SCRELU,
                 FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL,
                 FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT,
                 FEATURE_SET_HALFK_THREATS_SCRELU_DUAL,
+                FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT,
             ),
             (
                 halfk::Layout::Eight,
@@ -1003,6 +1012,7 @@ mod tests {
                 FEATURE_SET_HALFK8_THREATS_PAIRWISE_DUAL,
                 FEATURE_SET_HALFK8_THREATS_PAIRWISE_DUAL_COUNT,
                 FEATURE_SET_HALFK8_THREATS_SCRELU_DUAL,
+                FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_COUNT,
             ),
             (
                 halfk::Layout::Ten,
@@ -1010,6 +1020,7 @@ mod tests {
                 FEATURE_SET_HALFK10_THREATS_PAIRWISE_DUAL,
                 FEATURE_SET_HALFK10_THREATS_PAIRWISE_DUAL_COUNT,
                 FEATURE_SET_HALFK10_THREATS_SCRELU_DUAL,
+                FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_COUNT,
             ),
         ] {
         let kinds = [
@@ -1019,12 +1030,15 @@ mod tests {
             (true, HeadShape::Dual, &[16, 32][..]),
             (true, HeadShape::DualCount, &[16, 32][..]),
             (false, HeadShape::Dual, &[16, 32][..]),
+            (false, HeadShape::HiddenCount, &[16, 32][..]),
         ];
         for (index, (pairwise, head, hidden_dims)) in kinds.into_iter().enumerate() {
+            let counted = matches!(head, HeadShape::DualCount | HeadShape::HiddenCount);
             let tag = match head {
                 HeadShape::Dual if pairwise => dual_tag,
                 HeadShape::Dual => screlu_dual_tag,
                 HeadShape::DualCount => dual_count_tag,
+                HeadShape::HiddenCount => hidden_count_tag,
                 _ => first_tag + index as u32,
             };
             let path = std::env::temp_dir()
@@ -1033,7 +1047,7 @@ mod tests {
                 .unwrap()
                 .to_string();
             let vs = nn::VarStore::new(tch::Device::Cpu);
-            let state = pairwise || matches!(head, HeadShape::Dual | HeadShape::DualCount);
+            let state = pairwise || counted || head == HeadShape::Dual;
             let feature_set = if state { FeatureSet::HalfKav2HmState(layout) } else { FeatureSet::HalfKav2Hm(layout) };
             let oracle = Network::with_options(&vs.root(), feature_set, pairwise, !pairwise, head, 32, hidden_dims);
             // The piece rows start at zero; drawn here, so that a row of the wrong bucket, or a factor
@@ -1047,8 +1061,8 @@ mod tests {
                 }
             });
 
-            let network = if head == HeadShape::DualCount {
-                dual_count_network_from(&vs, layout, 32, hidden_dims, 512, 1e-3)
+            let network = if counted {
+                counted_network_from(&vs, layout, pairwise, head == HeadShape::DualCount, 32, hidden_dims, 512, 1e-3)
             } else {
                 halfk_network_from(&vs, layout, pairwise, head == HeadShape::Dual, 32, hidden_dims, 512, 1e-3)
             };
@@ -1059,7 +1073,7 @@ mod tests {
             assert!(engine.halfk && engine.threats && engine.screlu != engine.pairwise, "a halfk export must load as one");
             assert_eq!(engine.king_layout, layout);
             assert_eq!(engine.pairwise, pairwise);
-            if head == HeadShape::DualCount {
+            if counted {
                 assert!(engine.hidden.is_empty() && engine.stack.as_ref().is_some_and(|stack| stack.l1.len() == 8));
             } else {
                 assert_eq!(engine.hidden.len(), hidden_dims.len());

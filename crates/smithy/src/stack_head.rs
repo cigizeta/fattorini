@@ -51,10 +51,13 @@ pub enum HeadShape {
     /// `Dual`'s three layers, each one set per piece-count bucket, independent, the position's picked
     /// by its count (`COUNT_COLUMN`): halfk_threats_pairwise_dual_count.
     DualCount,
+    /// Two hidden layers, each clipped, and the output, each one set per piece-count bucket, as
+    /// `DualCount`'s: halfk_threats_screlu_hidden_count.
+    HiddenCount,
 }
 
-/// The bucket column of a row's piece count (`DenseBatchPsq::buckets`), `HeadShape::Count`'s and
-/// `HeadShape::DualCount`'s.
+/// The bucket column of a row's piece count (`DenseBatchPsq::buckets`), `HeadShape::Count`'s,
+/// `HeadShape::DualCount`'s and `HeadShape::HiddenCount`'s.
 pub const COUNT_COLUMN: i64 = 4;
 
 impl HeadShape {
@@ -83,7 +86,13 @@ impl HeadShape {
             HeadShape::Phase => PHASE_BUCKETS,
             HeadShape::Count => COUNT_BUCKETS,
             HeadShape::Taper => TAPER_SETS,
-            HeadShape::Plain | HeadShape::Stack | HeadShape::Kings | HeadShape::Hidden | HeadShape::Dual | HeadShape::DualCount => {
+            HeadShape::Plain
+            | HeadShape::Stack
+            | HeadShape::Kings
+            | HeadShape::Hidden
+            | HeadShape::Dual
+            | HeadShape::DualCount
+            | HeadShape::HiddenCount => {
                 panic!("{self:?} is not a single bucketed output")
             }
         }
@@ -98,7 +107,7 @@ impl HeadShape {
     /// `TAPER_PHASE_COLUMN`.
     pub fn stages(self) -> &'static [(&'static str, i64)] {
         match self {
-            HeadShape::Plain | HeadShape::Taper | HeadShape::Hidden | HeadShape::Dual | HeadShape::DualCount => &[],
+            HeadShape::Plain | HeadShape::Taper | HeadShape::Hidden | HeadShape::Dual | HeadShape::DualCount | HeadShape::HiddenCount => &[],
             HeadShape::Stack => &[("l1", 0), ("l2", 1), ("output", 2)],
             HeadShape::Kings => &[("l1", 0), ("l2", 1)],
             HeadShape::Material => &[("output", 2)],

@@ -125,6 +125,7 @@ impl Architecture {
                 | ArchitectureKind::HalfkThreatsPairwiseDual
                 | ArchitectureKind::HalfkThreatsPairwiseDualCount
                 | ArchitectureKind::HalfkThreatsScreluDual
+                | ArchitectureKind::HalfkThreatsScreluHiddenCount
         )
     }
 
@@ -166,6 +167,7 @@ impl Architecture {
                 | ArchitectureKind::HalfkThreatsScrelu
                 | ArchitectureKind::HalfkThreatsScreluHidden
                 | ArchitectureKind::HalfkThreatsScreluDual
+                | ArchitectureKind::HalfkThreatsScreluHiddenCount
                 | ArchitectureKind::PsqThreatsScreluMaterial
                 | ArchitectureKind::PsqThreatsScreluPhase
                 | ArchitectureKind::PsqThreatsScreluCount
@@ -216,6 +218,8 @@ impl Architecture {
             HeadShape::Dual
         } else if matches!(self.kind, ArchitectureKind::HalfkThreatsPairwiseDualCount) {
             HeadShape::DualCount
+        } else if matches!(self.kind, ArchitectureKind::HalfkThreatsScreluHiddenCount) {
+            HeadShape::HiddenCount
         } else if self.kings() {
             HeadShape::Kings
         } else if self.hidden_beside() {
@@ -310,6 +314,11 @@ pub enum ArchitectureKind {
     /// passant rows, unlike `HalfkThreatsScreluHidden`: the same data as `HalfkThreatsPairwiseDual`
     /// (`FeatureSet::HalfKav2HmState`), so that the two duals differ by the transform alone.
     HalfkThreatsScreluDual,
+    /// `HalfkThreatsScreluHidden` with its two hidden layers and output in 8 copies, independent, one
+    /// picked per position by its piece count, as `HalfkThreatsPairwiseDualCount`'s: the transform
+    /// shared, one head computed per evaluation. With the castling and en passant rows, unlike
+    /// `HalfkThreatsScreluHidden` (`FeatureSet::HalfKav2HmState`).
+    HalfkThreatsScreluHiddenCount,
     /// `PsqThreatsScrelu` with its one output replaced by `PsqThreatsPairwiseMaterial`'s 78 weight
     /// sets, each reading the `2 * embedding_dim` squares (psq-threats-screlu-material.md). No hidden
     /// layer; trained factorised. Same data as psq_threats.
@@ -505,12 +514,13 @@ pub fn read(path: &str) -> Result<NetConfig, String> {
             | ArchitectureKind::HalfkThreatsPairwiseDual
             | ArchitectureKind::HalfkThreatsPairwiseDualCount
             | ArchitectureKind::HalfkThreatsScreluDual
+            | ArchitectureKind::HalfkThreatsScreluHiddenCount
     ) {
         ensure!(
             config.architecture.value_head_hidden_dim().len() == 2,
             "{path}: architecture.kind is halfk_threats_screlu_hidden, halfk_threats_pairwise_hidden, \
-             halfk_threats_pairwise_dual, halfk_threats_pairwise_dual_count or halfk_threats_screlu_dual, whose head \
-             has two hidden layers, but value_head.hidden_dim has {} widths",
+             halfk_threats_pairwise_dual, halfk_threats_pairwise_dual_count, halfk_threats_screlu_dual or \
+             halfk_threats_screlu_hidden_count, whose head has two hidden layers, but value_head.hidden_dim has {} widths",
             config.architecture.value_head_hidden_dim().len()
         );
     } else if config.architecture.screlu() {

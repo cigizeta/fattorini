@@ -111,10 +111,11 @@ impl Network {
     ) -> Network {
         let halfk = feature_set.halfk();
         let dual = matches!(head, HeadShape::Dual | HeadShape::DualCount);
+        let counted = matches!(head, HeadShape::DualCount | HeadShape::HiddenCount);
         assert!(
-            matches!(feature_set, FeatureSet::HalfKav2HmState(_)) == (halfk && (pairwise || dual)),
-            "halfk's castling and en passant rows are a halfk pairwise or dual network's, and it has them: the engine \
-             reads them from those alone (`PsqNetwork::halfk_state`), never from tags 20 and 21"
+            matches!(feature_set, FeatureSet::HalfKav2HmState(_)) == (halfk && (pairwise || dual || counted)),
+            "halfk's castling and en passant rows are a halfk pairwise, dual or counted network's, and it has them: the \
+             engine reads them from those alone (`PsqNetwork::halfk_state`), never from tags 20 and 21"
         );
         let halfk_activation = match value_head_hidden_dims.len() {
             0 => screlu && !pairwise,
@@ -126,10 +127,16 @@ impl Network {
                 || (halfk_activation
                     && (head == HeadShape::Plain
                     || head == HeadShape::Dual
-                    || (head == HeadShape::DualCount && pairwise))),
+                    || (head == HeadShape::DualCount && pairwise)
+                    || (head == HeadShape::HiddenCount && screlu))),
             "a halfk network is halfk_threats_screlu, halfk_threats_screlu_hidden, halfk_threats_pairwise_hidden, \
-             a dual one or halfk_threats_pairwise_dual_count: a plain head, screlu with no hidden layer or two, or \
-             pairwise with two, plain or dual; a dual head with two, screlu or pairwise"
+             a dual one, halfk_threats_pairwise_dual_count or halfk_threats_screlu_hidden_count: a plain head, screlu \
+             with no hidden layer or two, or pairwise with two, plain or dual; a dual head with two, screlu or pairwise; \
+             counted heads with two, dual for pairwise, plain for screlu"
+        );
+        assert!(
+            head != HeadShape::HiddenCount || (halfk && screlu && value_head_hidden_dims.len() == 2),
+            "a hidden count head is halfk_threats_screlu_hidden_count's, screlu with two hidden layers"
         );
         assert!(
             !dual || (halfk && value_head_hidden_dims.len() == 2 && value_head_hidden_dims[0] >= 2),
@@ -156,8 +163,9 @@ impl Network {
         assert!(
             !head.bucketed()
                 || pairwise
-                || (screlu && (head.output_only() || matches!(head, HeadShape::Kings | HeadShape::Hidden | HeadShape::Dual))),
-            "a bucketed head reads pairwise products, or squares for screlu's output-only, kings, hidden and dual heads"
+                || (screlu
+                    && (head.output_only() || matches!(head, HeadShape::Kings | HeadShape::Hidden | HeadShape::Dual | HeadShape::HiddenCount))),
+            "a bucketed head reads pairwise products, or squares for screlu's output-only, kings, hidden, dual and hidden count heads"
         );
         assert!(!head.screlu_only() || screlu, "a {head:?} head is screlu's output");
         assert!(
@@ -180,13 +188,13 @@ impl Network {
         }
     }
 
-    /// The feature set its batches are built under: a halfk pairwise or dual network's has the
+    /// The feature set its batches are built under: a halfk pairwise, dual or counted network's has the
     /// castling and en passant rows (`with_options`).
     pub fn feature_set(&self) -> FeatureSet {
         match self {
             Network::Psq(_) => FeatureSet::Psq,
             Network::PsqThreats(_) => FeatureSet::PsqThreats,
-            Network::HalfKav2Hm(network, layout) if network.pairwise || matches!(network.head, Head::Dual { .. } | Head::DualCount { .. }) => {
+            Network::HalfKav2Hm(network, layout) if network.pairwise || matches!(network.head, Head::Dual { .. } | Head::Counted { .. }) => {
                 FeatureSet::HalfKav2HmState(*layout)
             }
             Network::HalfKav2Hm(_, layout) => FeatureSet::HalfKav2Hm(*layout),
@@ -330,9 +338,10 @@ enum Head {
     /// but the last clipped and squared (`dual_input`) into `value_head.hidden1`, clipped, then
     /// `value_head.output`, plus `hidden0`'s last output, raw.
     Dual { first: nn::Linear, second: nn::Linear, output: nn::Linear },
-    /// `Dual` with each layer one independent set per piece-count bucket (`stack_head::bucketed_linear`),
-    /// `(weight, bias)` each, every row through its own count's (halfk_threats_pairwise_dual_count).
-    DualCount { first: (Tensor, Tensor), second: (Tensor, Tensor), output: (Tensor, Tensor) },
+    /// `Dual` (`dual`, halfk_threats_pairwise_dual_count) or two clipped hidden layers and an output
+    /// (halfk_threats_screlu_hidden_count), each layer one independent set per piece-count bucket
+    /// (`stack_head::bucketed_linear`), `(weight, bias)` each, every row through its own count's.
+    Counted { first: (Tensor, Tensor), second: (Tensor, Tensor), output: (Tensor, Tensor), dual: bool },
 }
 
 impl NetworkPsq {
@@ -363,14 +372,16 @@ impl NetworkPsq {
                 let output = nn::linear(vs / "value_head" / "output", second_width, 1, Default::default());
                 Head::Dual { first, second, output }
             }
-            HeadShape::DualCount => {
+            HeadShape::DualCount | HeadShape::HiddenCount => {
                 let [first_width, second_width] = [value_head_hidden_dims[0], value_head_hidden_dims[1]];
+                let dual = shape == HeadShape::DualCount;
                 let buckets = COUNT_BUCKETS as i64;
                 let path = vs / "value_head";
+                let second_input = if dual { 2 * (first_width - 1) } else { first_width };
                 let first = bucketed_linear(&(&path / "hidden0"), buckets, head_input, first_width);
-                let second = bucketed_linear(&(&path / "hidden1"), buckets, 2 * (first_width - 1), second_width);
+                let second = bucketed_linear(&(&path / "hidden1"), buckets, second_input, second_width);
                 let output = bucketed_linear(&(&path / "output"), buckets, second_width, 1);
-                Head::DualCount { first, second, output }
+                Head::Counted { first, second, output, dual }
             }
             HeadShape::Plain => {
                 Head::Plain(ValueHead::new(&(vs / "value_head"), head_input, value_head_hidden_dims, Activation::ClippedRelu))
@@ -441,11 +452,16 @@ impl NetworkPsq {
                 let (inputs, shortcut) = dual_input(&accumulator.apply(first));
                 Activation::ClippedRelu.apply(&inputs.apply(second)).apply(output) + shortcut
             }
-            Head::DualCount { first, second, output } => {
+            Head::Counted { first, second, output, dual } => {
                 let bucket = buckets.select(1, COUNT_COLUMN);
                 let layer = |input: &Tensor, (weight, bias): &(Tensor, Tensor)| bucketed_forward(input, weight, bias, &bucket);
-                let (inputs, shortcut) = dual_input(&layer(&accumulator, first));
-                layer(&Activation::ClippedRelu.apply(&layer(&inputs, second)), output) + shortcut
+                if *dual {
+                    let (inputs, shortcut) = dual_input(&layer(&accumulator, first));
+                    layer(&Activation::ClippedRelu.apply(&layer(&inputs, second)), output) + shortcut
+                } else {
+                    let values = Activation::ClippedRelu.apply(&layer(&accumulator, first));
+                    layer(&Activation::ClippedRelu.apply(&layer(&values, second)), output)
+                }
             }
         }
     }
