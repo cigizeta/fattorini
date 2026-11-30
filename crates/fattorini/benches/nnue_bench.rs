@@ -92,6 +92,12 @@
 //!
 //! `cargo bench --bench nnue_bench -- --halfk --hidden --pairwise --width 256 --depth 9`
 //!
+//! `--defence` with `--halfk --hidden` makes it a halfk_threats_screlu_hidden_defence one (tag 41):
+//! the castling and en passant rows, then the defence rows, every attack by a side's pieces on its
+//! own. With `--threat-parts`, what defence costs an evaluation before any network is trained:
+//!
+//! `cargo bench --bench nnue_bench -- --halfk --hidden --defence --king-buckets 8 --width 512 --threat-parts "$(pwd)/data/trials/trial-0037.pgn"`
+//!
 //! `--stack` makes it a psq_stack one (hilda's, with `--head "16,16"`), the head's layers bucketed by
 //! our king, their king and the material:
 //!
@@ -145,6 +151,10 @@
 //! positions of the games under `dir`, or the seven above:
 //!
 //! `cargo bench --bench nnue_bench -- --network <player> --threat-parts data/matches/<a test>`
+//!
+//! A halfk network's threat rows are not a prefix to cut, so its parts are the whole, finding the
+//! threats and the defences each alone, and each kind's rows per perspective; with defence, the
+//! same network timed without its defence rows, the difference split into finding and adding.
 //!
 //! `--first-layer [dir]` times a network's first hidden layer against its whole evaluation
 //! (the developer, 2026-11-26), then prints the zero squares or products, pairs
@@ -2168,11 +2178,18 @@ fn main() {
                 let widths = if arguments.iter().any(|argument| argument == "--head") { hidden_dims.clone() } else { vec![16, 32] };
                 assert_eq!(widths.len(), 2, "--halfk --hidden takes two hidden widths, --head \"16,32\"");
                 let pairwise = arguments.iter().any(|argument| argument == "--pairwise");
+                let defence = arguments.iter().any(|argument| argument == "--defence");
+                assert!(!(pairwise && defence), "--defence is screlu's: --halfk --hidden --defence, without --pairwise");
                 network.pairwise = pairwise;
                 network.screlu = !pairwise;
-                if pairwise {
-                    // Tag 22's castling and en passant rows, after the threats.
+                if pairwise || defence {
+                    // Tag 22's and tag 41's castling and en passant rows, after the threats.
                     network.transform.extend(Xorshift(0xBF58476D1CE4E5B9).weights(halfk::STATE_ROWS * embedding_dim));
+                }
+                if defence {
+                    // Tag 41's defence rows, after the state rows.
+                    network.transform.extend(Xorshift(0x2545F4914F6CDD1D).weights(halfk::DEFENCE_ROWS * embedding_dim));
+                    network.defence = true;
                 }
                 let mut rng = Xorshift(0x94D049BB133111EB);
                 let mut in_dim = if pairwise { embedding_dim } else { 2 * embedding_dim };
@@ -2456,9 +2473,15 @@ fn first_layer(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &[
 }
 
 /// `--threat-parts`: a psq_threats network's evaluation split into its parts, on `boards`, and
-/// evaluation's share of a search of `network` to `depth` over the seven positions.
+/// evaluation's share of a search of `network` to `depth` over the seven positions. A halfk
+/// network's in `halfk_threat_parts`.
 fn threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &[Board], whole_network: &Network, depth: u32) {
-    assert!(network.threats, "--threat-parts takes a psq_threats network");
+    assert!(network.threats, "--threat-parts takes a network with threats");
+    if network.halfk {
+        let whole = halfk_threat_parts(network, quantized, boards);
+        search_share(whole_network, depth, whole, None);
+        return;
+    }
     // The same head over the psq rows alone: the evaluation without the threats' work.
     let mut plain = network.clone();
     plain.threats = false;
@@ -2500,22 +2523,105 @@ fn threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &
     println!("    copy and add    {copy_and_add:7.1} ns  {:5.1}%  (what is left)", share(copy_and_add));
     let mean = counts.iter().sum::<usize>() as f64 / counts.len().max(1) as f64;
     println!("  threat rows per perspective: mean {mean:.1}, largest {}", counts.iter().max().copied().unwrap_or(0));
+    search_share(whole_network, depth, whole, Some(whole - head));
+}
 
+/// A search of `network` to `depth` over the seven positions, and the share of it an evaluation of
+/// `whole` ns can take at most, and of that `part` ns, if given.
+fn search_share(network: &Network, depth: u32, whole: f64, part: Option<f64>) {
     let tablebase = SyzygyTablebase::new();
     let (mut nodes, started) = (0u64, Instant::now());
     for fen in POSITIONS {
         let (board, _) = Board::from_fen(fen).expect("benchmark FENs are valid");
         let tt = TranspositionTable::new(TT_SIZE_MB);
-        let (reports, _) = choose_best_move(&board, depth, None, &[], &tt, &tablebase, Some(whole_network), 0, &AtomicBool::new(false));
+        let (reports, _) = choose_best_move(&board, depth, None, &[], &tt, &tablebase, Some(network), 0, &AtomicBool::new(false));
         nodes += reports.last().map_or(0, |report| report.nodes);
     }
     let seconds = started.elapsed().as_secs_f64();
     let evaluation_share = 100.0 * nodes as f64 * whole * 1e-9 / seconds;
-    println!(
-        "  search to depth {depth}: {nodes} nodes in {seconds:.2} s; evaluation at most {evaluation_share:.1}% of it, \
-         its threats at most {:.1}%",
-        evaluation_share * (whole - head) / whole
-    );
+    match part {
+        Some(part) => println!(
+            "  search to depth {depth}: {nodes} nodes in {seconds:.2} s; evaluation at most {evaluation_share:.1}% of it, \
+             its threats at most {:.1}%",
+            evaluation_share * part / whole
+        ),
+        None => println!("  search to depth {depth}: {nodes} nodes in {seconds:.2} s; evaluation at most {evaluation_share:.1}% of it"),
+    }
+}
+
+/// `--threat-parts` for a halfk network (threat-defence-implementation.md, step 3): its threat rows
+/// are not a prefix to cut, so its parts are measured otherwise. Per evaluation from built
+/// accumulators: the whole; finding the threat rows and the defence rows, each timed alone; the
+/// active rows of each kind per perspective. With defence, the same network without its defence
+/// rows is timed too: the difference is defence's whole cost, of which finding is timed, adding the
+/// rest. The figures that size the incremental threat accumulator (step 4). Returns the whole.
+fn halfk_threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &[Board]) -> f64 {
+    let layout = network.king_layout;
+    let built: Vec<[Vec<i16>; 2]> = boards.iter().map(|board| quantized.refresh_by_color(board)).collect();
+    let whole = time_per_item(boards.len(), |index| {
+        black_box(quantized.evaluate_by_color_cp(black_box(&built[index]), &boards[index]));
+    });
+    let mut rows = Vec::with_capacity(128);
+    let mut find = |defence: bool| {
+        time_per_call(boards, |board| {
+            for perspective in [Color::White, Color::Black] {
+                rows.clear();
+                if defence {
+                    psq_threats::push_defence_rows_from(black_box(board), perspective, layout.defence_row(), false, &mut rows);
+                } else {
+                    psq_threats::push_threat_rows_from(black_box(board), perspective, layout.threat_row(), false, &mut rows);
+                }
+                black_box(&rows);
+            }
+        })
+    };
+    let finding_threats = find(false);
+    let finding_defences = find(true);
+    let counts = |defence: bool| -> Vec<usize> {
+        boards
+            .iter()
+            .flat_map(|board| {
+                [Color::White, Color::Black].map(|perspective| {
+                    let mut rows = Vec::new();
+                    if defence {
+                        psq_threats::push_defence_rows_from(board, perspective, 0, false, &mut rows);
+                    } else {
+                        psq_threats::push_threat_rows_from(board, perspective, 0, false, &mut rows);
+                    }
+                    rows.len()
+                })
+            })
+            .collect()
+    };
+    let summary = |counts: Vec<usize>| -> String {
+        let mean = counts.iter().sum::<usize>() as f64 / counts.len().max(1) as f64;
+        format!("mean {mean:.1}, largest {}", counts.iter().max().copied().unwrap_or(0))
+    };
+    let share = |part: f64| 100.0 * part / whole;
+    println!("  {} positions, {layout:?} king buckets; per evaluation, both perspectives:", boards.len());
+    println!("    whole               {whole:7.1} ns");
+    println!("    finding threats     {finding_threats:7.1} ns  {:5.1}%", share(finding_threats));
+    println!("    finding defences    {finding_defences:7.1} ns  {:5.1}%  (timed whether the network reads them or not)", share(finding_defences));
+    println!("  threat rows per perspective:  {}", summary(counts(false)));
+    println!("  defence rows per perspective: {}", summary(counts(true)));
+    if network.defence {
+        // The same network without its defence rows: tag 21, which has no state rows either; those
+        // live in the incremental accumulator, never at evaluation, so the difference is defence's.
+        let mut without = network.clone();
+        without.defence = false;
+        without.transform.truncate(layout.rows() * network.embedding_dim);
+        let without = QuantizedPsqNetwork::quantize(&without).unwrap_or_else(|problem| panic!("{problem}"));
+        let without_built: Vec<[Vec<i16>; 2]> = boards.iter().map(|board| without.refresh_by_color(board)).collect();
+        let whole_without = time_per_item(boards.len(), |index| {
+            black_box(without.evaluate_by_color_cp(black_box(&without_built[index]), &boards[index]));
+        });
+        let defence = whole - whole_without;
+        println!("    without defence     {whole_without:7.1} ns");
+        println!("    defence in all      {defence:7.1} ns  {:5.1}%", share(defence));
+        println!("      finding           {finding_defences:7.1} ns");
+        println!("      adding            {:7.1} ns  (what is left)", defence - finding_defences);
+    }
+    whole
 }
 
 /// psq's timings, on the quantized network the engine evaluates with (the f32 `network` gives

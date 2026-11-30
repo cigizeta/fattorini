@@ -66,8 +66,9 @@ Threats are recomputed from scratch every evaluation (incremental threats closed
 finding them was 16.5% of an evaluation. They are not in the incremental accumulator: each
 evaluation adds them on top of it in `i32` and packs to `i16` with saturation (fused-threats.md,
 "Today's path"). Closed because they are sparse, about 1.6 rows a perspective; **defence is not**:
-pawn chains and the back rank alone give a side 15 or more in a middlegame, roughly ten times the
-threats. The case speed-profile.md reopens incremental threats for ("only with richer threats").
+measured 2026-11-30 on trial 37's positions, 8.8 a perspective on average (largest 35) against the
+threats' 1.8, about five times, costing an evaluation 260 ns of its 737
+(threat-defence-implementation.md, run log). The case speed-profile.md reopens incremental threats for ("only with richer threats").
 
 1. **Before training,** `nnue_bench --threat-parts` on a random network with defence, against
    today's: the cost of finding the rows, and of adding them to the accumulator, apart.

@@ -172,3 +172,58 @@ cargo clippy --workspace --all-targets --release -- -D warnings
     built under that run's feature set; the disk cache holds canonical positions, feature-set
     free. Nothing to guard.
 - DEV.md and the TODO item wait for steps 3 and 4.
+- **2026-11-30, step 3 written:** `--defence` with `--halfk --hidden` (in place of the planned
+  `--random-defence`, beside the bench's other random-network options) builds a random tag 41
+  network. `--threat-parts` on a halfk network (`halfk_threat_parts`): the whole evaluation from
+  built accumulators; finding the threats and the defences, each timed alone; each kind's rows per
+  perspective; with defence, the same network timed without its defence rows (tag 21's
+  transform), the difference split into finding and adding. The search share as before
+  (`search_share`, now shared with psq's path). DEV.md does not document `nnue_bench`; its usage
+  stays in the bench's header.
+- **2026-11-30, step 3 measured** (the developer, one machine): `--halfk --hidden --defence
+  --king-buckets 8 --width 512 --threat-parts` on trial 37's 94,565 positions, a random network:
+
+  | per evaluation, both perspectives | ns | share |
+  |---|---|---|
+  | whole | 736.9 | |
+  | without defence | 477.1 | |
+  | defence in all | 259.9 | 35.3% |
+  | of which finding | 82.7 | |
+  | of which adding | 177.2 | |
+  | finding threats | 58.9 | 8.0% |
+
+  Rows per perspective: threats mean 1.8 (largest 11), defences mean 8.8 (largest 35), about five
+  times the threats, not the ten the design guessed. Evaluation at most 56.5% of a depth-9 search.
+  **Read:** defence makes an evaluation 54% dearer, about a fifth more time a node at most; adding
+  is two thirds of it, about 10 ns a row for 17.6 rows. That is what step 4 removes: a move changes
+  a few defence rows, not all of them, so the adds should fall to a few, finding (83 ns) staying.
+  Expected after step 4: defence about 100 to 130 ns, half today's. The champion, 1.8 threat rows a
+  side, has little to gain. Step 4 goes ahead, finding left from scratch.
+- **2026-11-30, step 4 written**, not yet compiled. As planned, but for:
+  - **no king condition:** the rows are diffed as whole sorted sets (`nnue::threat_diff`), so a
+    diff against any ancestor is exact, a king's bucket or mirror changing included, only longer;
+    the nearest ancestor with sums kept is taken, whatever its king.
+  - **the switch is process-wide,** `search::INCREMENTAL_THREATS`, on by default, read when a
+    search sets its evaluator; `fattorini bench-network <network> --scratch-threats` turns it off
+    for that bench. Tests set it per search (`Search::set_evaluator_with`), never globally.
+  - **kernels:** `update_i32_rows_avx2` (sums moved by `i16` rows widened) and
+    `saturating_sum_i16_avx2` (piece lanes plus sums, packed as `add_rows_saturating_i16_avx2`);
+    tested against the latter, saturated lanes included.
+  - **exactness in every search test:** under `cfg(test)`, `Search::evaluate` asserts each
+    incremental value equal to the from-scratch one; a new test searches a psq_threats network and
+    a halfk defence one (8 buckets) both ways, the same score, best move and nodes.
+  - **the bench:** `bench-network` both ways on one machine. The plan's `nnue_bench` isolation
+    along games is left out unless `bench-network`'s figures need explaining. The defence network
+    is benched once training gives a file (its first candidates, at epoch 2); the champion now.
+- **2026-11-30, the champion benched both ways** (the developer, one machine, `bench-network` on
+  its `candidate.nnue`, twice each): 3,536,927 nodes both ways (exact), **1.31M nodes a second
+  incremental against 1.64M from scratch: 20% slower.** With 1.8 threat rows a side there is
+  almost nothing to save, and the sums cost about 150 ns a node: two sides' `i32` lanes copied
+  from the ancestor and written (4 KB each way), read again at the saturating sum, and every ply's
+  state (about 0.5 MB a thread) crowding the cache. As fused-threats.md foresaw for sparse
+  threats. **By the plan's rule, incremental now for networks with defence only**
+  (`QuantizedPsqNetwork::has_defence`); the defence network's own bench decides whether it stays
+  at all. If that loses too, the next idea is to shrink the copies, not to keep them: sums kept
+  only where a node is evaluated, or `i16` sums with a saturation check. Benched again with the
+  rule in (twice): the same nodes, 1.63M and 1.64M nodes a second, the champion's from-scratch
+  speed back.

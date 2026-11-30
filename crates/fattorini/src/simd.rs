@@ -293,6 +293,77 @@ pub(crate) fn add_rows_saturating_i16_avx2(destination: &mut [i16], source: &[i1
     }
 }
 
+/// `sums = parent + added rows - removed rows`, the `i16` rows widened into `i32` lanes, eight at a
+/// time; from zero without a `parent`. Row `r` is `rows[r * sums.len()..(r + 1) * sums.len()]`. The
+/// incremental threat sums (`QuantizedPsqNetwork::update_threat_sums`): exact, as integer sums are
+/// whatever their order, and never near `i32`'s range with a few hundred rows at most.
+pub(crate) fn update_i32_rows_avx2(sums: &mut [i32], parent: Option<&[i32]>, rows: &[i16], added: &[u16], removed: &[u16]) {
+    use std::arch::x86_64::{
+        __m128i, __m256i, _mm256_add_epi32, _mm256_cvtepi16_epi32, _mm256_loadu_si256, _mm256_setzero_si256, _mm256_storeu_si256,
+        _mm256_sub_epi32, _mm_loadu_si128,
+    };
+
+    let length = sums.len();
+    debug_assert!(parent.is_none_or(|parent| parent.len() == length));
+    debug_assert!(added.iter().chain(removed).all(|&row| (row as usize + 1) * length <= rows.len()));
+    let chunks = length / 8;
+    for chunk in 0..chunks {
+        let offset = chunk * 8;
+        unsafe {
+            let mut lanes = match parent {
+                Some(parent) => _mm256_loadu_si256(parent.as_ptr().add(offset) as *const __m256i),
+                None => _mm256_setzero_si256(),
+            };
+            for &row in added {
+                let widened = _mm256_cvtepi16_epi32(_mm_loadu_si128(rows.as_ptr().add(row as usize * length + offset) as *const __m128i));
+                lanes = _mm256_add_epi32(lanes, widened);
+            }
+            for &row in removed {
+                let widened = _mm256_cvtepi16_epi32(_mm_loadu_si128(rows.as_ptr().add(row as usize * length + offset) as *const __m128i));
+                lanes = _mm256_sub_epi32(lanes, widened);
+            }
+            _mm256_storeu_si256(sums.as_mut_ptr().add(offset) as *mut __m256i, lanes);
+        }
+    }
+    for i in (chunks * 8)..length {
+        let start = parent.map_or(0, |parent| parent[i]);
+        let plus: i32 = added.iter().map(|&row| rows[row as usize * length + i] as i32).sum();
+        let minus: i32 = removed.iter().map(|&row| rows[row as usize * length + i] as i32).sum();
+        sums[i] = start + plus - minus;
+    }
+}
+
+/// `destination = source + sums` saturated to `i16`, sixteen lanes at a time: the last step of
+/// `add_rows_saturating_i16_avx2`, the rows already summed in `i32` (`update_i32_rows_avx2`). The
+/// same integers widened, added and packed the same way, so the same lanes to the bit.
+pub(crate) fn saturating_sum_i16_avx2(destination: &mut [i16], source: &[i16], sums: &[i32]) {
+    use std::arch::x86_64::{
+        __m128i, __m256i, _mm256_add_epi32, _mm256_cvtepi16_epi32, _mm256_loadu_si256, _mm256_packs_epi32, _mm256_permute4x64_epi64,
+        _mm256_storeu_si256, _mm_loadu_si128,
+    };
+
+    let length = destination.len();
+    debug_assert_eq!(length, source.len());
+    debug_assert_eq!(length, sums.len());
+    let chunks = length / 16;
+    for chunk in 0..chunks {
+        let offset = chunk * 16;
+        unsafe {
+            let low = _mm256_cvtepi16_epi32(_mm_loadu_si128(source.as_ptr().add(offset) as *const __m128i));
+            let high = _mm256_cvtepi16_epi32(_mm_loadu_si128(source.as_ptr().add(offset + 8) as *const __m128i));
+            let low = _mm256_add_epi32(low, _mm256_loadu_si256(sums.as_ptr().add(offset) as *const __m256i));
+            let high = _mm256_add_epi32(high, _mm256_loadu_si256(sums.as_ptr().add(offset + 8) as *const __m256i));
+            // As `add_rows_saturating_i16_avx2`: 0xD8 puts `packs`' quarters back in order.
+            let packed = _mm256_permute4x64_epi64(_mm256_packs_epi32(low, high), 0xD8);
+            _mm256_storeu_si256(destination.as_mut_ptr().add(offset) as *mut __m256i, packed);
+        }
+    }
+    for i in (chunks * 16)..length {
+        let sum = source[i] as i32 + sums[i];
+        destination[i] = sum.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+    }
+}
+
 /// `child = parent - removed rows + added rows` on a quantized accumulator's `i16` lanes, in one
 /// pass: each block of lanes is loaded from `parent` once, every changed row's matching lanes applied
 /// in registers, and the result stored to `child` once. Row `r` is
@@ -1074,6 +1145,39 @@ fn horizontal_sum_avx2(v: __m256) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_threat_sums_saturate_to_the_same_lanes_as_the_rows_added_at_once() {
+        // Sums built from zero, then moved by a diff (rows added and removed), then saturated onto a
+        // piece accumulator, against `add_rows_saturating_i16_avx2` over the final rows at once:
+        // equal lane for lane, at a width the kernels take whole (32) and one with a scalar tail
+        // (24), the rows large enough that many lanes saturate both ways.
+        for length in [32usize, 24, 40] {
+            let row_count = 12;
+            let mut seed = 0x9E3779B97F4A7C15u64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let rows: Vec<i16> = (0..row_count * length).map(|_| ((next() % 40_000) as i32 - 20_000) as i16).collect();
+            let source: Vec<i16> = (0..length).map(|_| ((next() % 60_000) as i32 - 30_000) as i16).collect();
+            let before: Vec<u16> = vec![0, 2, 3, 7, 9];
+            let after: Vec<u16> = vec![0, 1, 3, 7, 8, 10, 11];
+            let mut first = vec![0i32; length];
+            update_i32_rows_avx2(&mut first, None, &rows, &before, &[]);
+            let mut second = vec![0i32; length];
+            update_i32_rows_avx2(&mut second, Some(&first), &rows, &[1, 8, 10, 11], &[2, 9]);
+            let mut incremental = vec![0i16; length];
+            saturating_sum_i16_avx2(&mut incremental, &source, &second);
+            let mut at_once = vec![0i16; length];
+            add_rows_saturating_i16_avx2(&mut at_once, &source, &rows, &after);
+            assert_eq!(incremental, at_once, "length {length}");
+            let saturated = at_once.iter().filter(|&&lane| lane == i16::MAX || lane == i16::MIN).count();
+            assert!(saturated > 0, "length {length}: no lane saturated, so saturation went untested");
+        }
+    }
 
     #[test]
     fn dot_product_avx2_matches_a_hand_computed_sum() {

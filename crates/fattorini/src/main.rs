@@ -9,8 +9,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// and the third-party notices a release embeds. `pawn-scale` measures a network's pawn.
 /// `translate-tune` converts a player's old, classical tune files into its network's unit. `bench` searches a fixed set of positions and prints `<n> nodes <n> nps`
 /// last (`bench::bench`); `bench <depth>` searches them to that depth instead of the default.
-/// `bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...` benches a
-/// network file instead.
+/// `bench-network <network> [<depth>] [--scale <factor>] [--scratch-threats] [--set <name>=<value>]...`
+/// benches a network file instead.
 /// `tm-probe [<depth>]` measures the time management's factors on those positions.
 ///
 /// Any other argument stops the engine, so a typo is never silently ignored.
@@ -44,7 +44,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]... | fattorini tm-probe [<depth>]");
+            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--scale <factor>] [--scratch-threats] [--set <name>=<value>]... | fattorini tm-probe [<depth>]");
             std::process::exit(2);
         }
     }
@@ -84,16 +84,18 @@ fn run_bench(depth: u32) {
     println!("{}", fattorini::bench::bench_line(nodes, seconds));
 }
 
-/// `fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...`:
+/// `fattorini bench-network <network> [<depth>] [--scale <factor>] [--scratch-threats] [--set <name>=<value>]...`:
 /// `bench` with the network file at `<network>` in place of the embedded one, its tuning read beside
 /// it as the engine reads it, its output multiplied by `factor` when asked
 /// (`Network::with_output_scale`: the same evaluation in another unit's numbers), then each `--set`
-/// overriding one of `SearchParameters::NAMES`. Prints the pawn percent and the parameters, then
-/// `bench`'s line, last. How two networks' cost per depth is compared, and how a unit's manual
-/// constants are calibrated against another's on one evaluation.
+/// overriding one of `SearchParameters::NAMES`. `--scratch-threats` finds and adds a threats
+/// network's threat rows from scratch at every evaluation instead of keeping them incrementally
+/// (`search::set_incremental_threats`): the same nodes, to time one path against the other. Prints
+/// the pawn percent and the parameters, then `bench`'s line, last. How two networks' cost per depth
+/// is compared, and how a unit's manual constants are calibrated against another's on one evaluation.
 fn run_bench_network(arguments: &[&str]) {
     let usage = || -> ! {
-        eprintln!("usage: fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...");
+        eprintln!("usage: fattorini bench-network <network> [<depth>] [--scale <factor>] [--scratch-threats] [--set <name>=<value>]...");
         std::process::exit(2);
     };
     let [path, rest @ ..] = arguments else { usage() };
@@ -108,6 +110,7 @@ fn run_bench_network(arguments: &[&str]) {
                 Some(Ok(factor)) if factor > 0.0 && scale.is_none() => scale = Some(factor),
                 _ => usage(),
             },
+            "--scratch-threats" => fattorini::search::set_incremental_threats(false),
             "--set" => {
                 let Some((name, value)) = rest.next().and_then(|pair| pair.split_once('=')) else { usage() };
                 let (Some(index), Ok(value)) = (names.iter().position(|known| *known == name), value.parse::<i32>()) else {
