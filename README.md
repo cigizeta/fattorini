@@ -1,4 +1,8 @@
+# Fattorini
+
 <div align="center">
+
+<br>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark-large.svg">
@@ -6,8 +10,7 @@
 </picture>
 
 <br>
-
-# Fattorini
+<br>
 
 </div>
 
