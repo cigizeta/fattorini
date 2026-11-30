@@ -708,6 +708,15 @@ changes).
   because the simplified threats are fast, a speed the mainstream's typed threats give up; not
   mainstream, so put on a test. Its speed measured too (`nnue_bench`, nodes a second), so a draw
   can be read as typing's information against its cost. Incremental updates likely required at that size. A design in `claude/active/` first.
+  **Confirmed next after defence's network (the developer, 2026-11-30).** It builds on
+  threat-shared-accumulator.md: threats in the `i16` piece accumulator, wrapping, the rows diffed
+  per move, already 5% faster on defence. To decide in its design: `i8` threat weights (all three
+  peers have them) against keeping `i16` with a new overflow count on the trained network.
+  The active rows do not grow with typing (one row a pair either way), but two costs do, to be
+  benched on a random typed network before training: the threat weights grow from about 8 MB to
+  about 60 MB at 512 lanes, far past the cache, so row loads miss more (a reason the peers use
+  `i8`); and more rows change per move, since a capture or a promotion changes the target's type
+  on the same square, where an untyped row stays.
 - **X-rays and pins in the threats:** a features experiment of its own, its inference cost timed.
   **Confirmed for the halfk line (the developer, 2026-11-25):** richer threats, x-rays, pins and
   attacks on one's own pieces, on top of the final halfk architecture (pairwise, dual head,
