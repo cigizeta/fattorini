@@ -719,6 +719,296 @@ pub mod psq_threats {
 /// pieces seen from its own king's square, 22,528 rows, then the 4,096 threat rows -- 26,624 rows per
 /// perspective.
 ///
+/// Typed threats, a halfk network's in place of the untyped threat and defence rows: each
+/// perspective sees every attack on the board by a piece of either colour on a piece of either
+/// colour, one row per (attacker colour, attacker type, attacker square, target colour, target type,
+/// target square). Colours are relative to the perspective (0 its own, 1 the opponent's), both
+/// squares oriented for it and mirrored with its king, as halfk's. The attack rules are the untyped
+/// rows': a slider stops at the first piece of either colour, no x-rays, pins ignored, the king
+/// attacks as any piece, en passant not an attack, attacks on kings included.
+///
+/// Why typed: an untyped row, (attacker square, target square), adds one vector whatever the two
+/// pieces are, a pawn defending a knight and a king defending a queen alike. A network with
+/// untyped defence rows led the champion's test loss by only about 0.00045 (2026-11-30); typed rows
+/// make the pieces' conjunction an input instead of something the activations must learn.
+///
+/// Indexed densely over the pairs an attack can reach on an empty board: per attacker colour,
+/// knight 336, bishop 560, rook 896, queen 1,456, king 420, pawn 98 (from every square, one
+/// direction), 3,766 pairs, each times 12 target identities. 90,384 rows, past `u16`, so this
+/// module's rows are `u32`.
+///
+/// Training adds `FACTOR_ROWS`, one per (attacker colour, target colour, attacker square, target
+/// square) whatever the types: the untyped threats, defences and their opponent twins. Each typed
+/// row is about 12 times rarer than its factor, which teaches it from every position until its
+/// own data moves it, as halfk's piece factor does for a rare king bucket.
+pub mod full_threats {
+    use std::sync::OnceLock;
+
+    use crate::board::bitboard::Bitboard;
+    use crate::board::color::Color;
+    use crate::board::piece::Piece;
+    use crate::board::piece_type::PieceType;
+    use crate::board::square::Square;
+    use crate::board::Board;
+    use crate::movegen::bishop::bishop_attacks;
+    use crate::movegen::king::king_attacks;
+    use crate::movegen::knight::knight_attacks;
+    use crate::movegen::pawn::pawn_attacks;
+    use crate::movegen::queen::queen_attacks;
+    use crate::movegen::rook::rook_attacks;
+
+    use super::oriented_square;
+
+    /// The (attacker type, attacker square, target square) pairs an attacker colour can reach on an
+    /// empty board.
+    pub const PAIRS: usize = 3_766;
+
+    /// The typed rows a perspective: both attacker colours' pairs, times 12 target identities.
+    pub const ROWS: usize = 2 * PAIRS * 12;
+
+    /// The training factor's rows: (attacker colour, target colour, attacker square, target square).
+    pub const FACTOR_ROWS: usize = 4 * 64 * 64;
+
+    struct Tables {
+        /// Empty-board attacks on oriented squares, `[attacker colour][type][from]`: a pawn's
+        /// upward for the perspective's own, downward for the opponent's.
+        attacks: [[[Bitboard; 64]; 6]; 2],
+        /// The first pair of `[attacker colour][type][from]` within its colour's `PAIRS`.
+        offsets: [[[u16; 64]; 6]; 2],
+        /// Each pair's (from, to), both colours' in order: `factor_row`'s inverse lookup.
+        squares: Vec<(u8, u8)>,
+    }
+
+    fn attacks_of(piece_type: PieceType, square: Square, color: Color, occupancy: Bitboard) -> Bitboard {
+        match piece_type {
+            PieceType::Pawn => pawn_attacks(square, color),
+            PieceType::Knight => knight_attacks(square),
+            PieceType::Bishop => bishop_attacks(square, occupancy),
+            PieceType::Rook => rook_attacks(square, occupancy),
+            PieceType::Queen => queen_attacks(square, occupancy),
+            PieceType::King => king_attacks(square),
+        }
+    }
+
+    fn tables() -> &'static Tables {
+        static TABLES: OnceLock<Tables> = OnceLock::new();
+        TABLES.get_or_init(|| {
+            let mut attacks = [[[Bitboard::EMPTY; 64]; 6]; 2];
+            let mut offsets = [[[0u16; 64]; 6]; 2];
+            let mut squares = Vec::with_capacity(2 * PAIRS);
+            for (attacker, color) in [Color::White, Color::Black].into_iter().enumerate() {
+                let mut next = 0usize;
+                for piece_type in PieceType::ALL {
+                    for from in 0..64u8 {
+                        let reach = attacks_of(piece_type, Square::try_from(from).unwrap(), color, Bitboard::EMPTY);
+                        attacks[attacker][piece_type as usize][from as usize] = reach;
+                        offsets[attacker][piece_type as usize][from as usize] = next as u16;
+                        squares.extend(reach.squares().map(|to| (from, to as u8)));
+                        next += reach.count() as usize;
+                    }
+                }
+                assert_eq!(next, PAIRS, "attacker colour {attacker}: {next} empty-board pairs, not {PAIRS}");
+            }
+            Tables { attacks, offsets, squares }
+        })
+    }
+
+    /// The typed row of one attack, from 0: `attacker` and `target` the colours relative to the
+    /// perspective (0 own, 1 opponent), `from` and `to` already oriented and mirrored.
+    pub fn row(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> usize {
+        let tables = tables();
+        let reach = tables.attacks[attacker][attacker_type as usize][from];
+        debug_assert!(
+            reach & Bitboard::from_square(Square::try_from(to as u8).unwrap()) != Bitboard::EMPTY,
+            "{attacker_type:?} on {from} cannot reach {to} on an empty board"
+        );
+        let below = Bitboard::from_bits((1u64 << to) - 1);
+        let pair = attacker * PAIRS + tables.offsets[attacker][attacker_type as usize][from] as usize + (reach & below).count() as usize;
+        12 * pair + 6 * target + target_type as usize
+    }
+
+    /// The factor row of a typed row (`row`), from 0: its colours and squares, whatever the types.
+    pub fn factor_row(row: usize) -> usize {
+        debug_assert!(row < ROWS, "{row} is not a typed row");
+        let pair = row / 12;
+        let target = (row % 12) / 6;
+        let attacker = pair / PAIRS;
+        let (from, to) = tables().squares[pair];
+        (2 * attacker + target) * 4096 + 64 * from as usize + to as usize
+    }
+
+    /// Pushes onto `rows` `perspective`'s typed row of every attack on `board`, from `first_row`,
+    /// both squares mirrored left-right when `mirror` (decided by the perspective's king).
+    pub fn push_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u32>) {
+        let flip = if mirror { 7 } else { 0 };
+        let oriented = |square: Square| oriented_square(square, perspective) as usize ^ flip;
+        let occupancy = board.all_occupancy();
+        let colors = [perspective, perspective.opposite()];
+        for (attacker, attacker_color) in colors.into_iter().enumerate() {
+            for attacker_type in PieceType::ALL {
+                for square in board.bitboard(Piece::new(attacker_color, attacker_type)).squares() {
+                    let attacks = attacks_of(attacker_type, square, attacker_color, occupancy);
+                    if attacks & occupancy == Bitboard::EMPTY {
+                        continue;
+                    }
+                    let from = oriented(square);
+                    for (target, target_color) in colors.into_iter().enumerate() {
+                        for target_type in PieceType::ALL {
+                            for to in (attacks & board.bitboard(Piece::new(target_color, target_type))).squares() {
+                                rows.push((first_row + row(attacker, attacker_type, from, target, target_type, oriented(to))) as u32);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::movegen::see::attackers_to;
+
+        fn board(fen: &str) -> Board {
+            Board::from_fen(fen).unwrap().0
+        }
+
+        const POSITIONS: [&str; 5] = [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "4k3/8/8/3q4/8/8/8/4K2R b K - 0 1",
+        ];
+
+        #[test]
+        fn every_empty_board_pair_has_one_dense_index_and_its_factor() {
+            let mut seen = vec![false; ROWS];
+            for attacker in 0..2 {
+                for attacker_type in PieceType::ALL {
+                    for from in 0..64 {
+                        for to in tables().attacks[attacker][attacker_type as usize][from].squares() {
+                            for target in 0..2 {
+                                for target_type in PieceType::ALL {
+                                    let index = row(attacker, attacker_type, from, target, target_type, to as usize);
+                                    assert!(!seen[index], "{index} twice");
+                                    seen[index] = true;
+                                    let factor = factor_row(index);
+                                    assert_eq!(factor, (2 * attacker + target) * 4096 + 64 * from + to as usize);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert!(seen.iter().all(|&seen| seen), "every row in 0..ROWS is some pair's");
+        }
+
+        /// Every attack on the board, seen from `perspective`, as (attacker colour, attacker type,
+        /// from, target colour, target type, to), colours relative and squares oriented, from
+        /// `attackers_to` rather than the attack loop.
+        fn attacks_by_attackers_to(board: &Board, perspective: Color) -> Vec<usize> {
+            let colors = [perspective, perspective.opposite()];
+            let mut rows = Vec::new();
+            for to in board.all_occupancy().squares() {
+                let victim = board.piece_at(to).unwrap();
+                let target = (victim.color() != perspective) as usize;
+                for (attacker, color) in colors.into_iter().enumerate() {
+                    for from in (attackers_to(board, to, board.all_occupancy()) & board.occupancy(color)).squares() {
+                        let piece = board.piece_at(from).unwrap();
+                        let (from, to) = (oriented_square(from, perspective) as usize, oriented_square(to, perspective) as usize);
+                        rows.push(row(attacker, piece.piece_type(), from, target, victim.piece_type(), to));
+                    }
+                }
+            }
+            rows.sort_unstable();
+            rows
+        }
+
+        #[test]
+        fn the_rows_are_every_attack_on_the_board_typed() {
+            for fen in POSITIONS {
+                let board = board(fen);
+                for perspective in [Color::White, Color::Black] {
+                    let mut rows = Vec::new();
+                    push_rows_from(&board, perspective, 0, false, &mut rows);
+                    let mut rows: Vec<usize> = rows.into_iter().map(|row| row as usize).collect();
+                    rows.sort_unstable();
+                    assert_eq!(rows, attacks_by_attackers_to(&board, perspective), "{fen}, {perspective:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn the_starting_position_has_the_expected_rows() {
+            let board = board(POSITIONS[0]);
+            let mut rows = Vec::new();
+            push_rows_from(&board, Color::White, 0, false, &mut rows);
+            // Own: the knight on b1 defends d2, the rook on a1 the knight on b1.
+            let own_knight_defends_d2 = row(0, PieceType::Knight, 1, 0, PieceType::Pawn, 11) as u32;
+            let own_rook_defends_b1 = row(0, PieceType::Rook, 0, 0, PieceType::Knight, 1) as u32;
+            // The opponent's knight b8 defends d7, seen from White: b8 is 57, d7 51.
+            let opponent_knight_defends_d7 = row(1, PieceType::Knight, 57, 1, PieceType::Pawn, 51) as u32;
+            for expected in [own_knight_defends_d2, own_rook_defends_b1, opponent_knight_defends_d7] {
+                assert!(rows.contains(&expected), "{expected} missing");
+            }
+            // No attack crosses the board yet: every target is the attacker's own colour.
+            for &row in &rows {
+                let row = row as usize;
+                assert_eq!((row / 12) / PAIRS, (row % 12) / 6, "row {row} attacks across");
+            }
+        }
+
+        #[test]
+        fn a_colour_swapped_board_gives_the_swapped_perspective_the_same_rows() {
+            // The third position mirrored top to bottom with its colours swapped.
+            let (original, swapped) = (board(POSITIONS[2]), board("r3k2r/pppbbppp/2n2q1P/1P2p3/3pn3/BN2PNP1/P1PPQPB1/R3K2R b KQkq - 0 1"));
+            for perspective in [Color::White, Color::Black] {
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                push_rows_from(&original, perspective, 0, false, &mut a);
+                push_rows_from(&swapped, perspective.opposite(), 0, false, &mut b);
+                a.sort_unstable();
+                b.sort_unstable();
+                assert_eq!(a, b, "{perspective:?}");
+            }
+        }
+
+        #[test]
+        fn mirroring_flips_both_squares_of_every_row() {
+            for fen in POSITIONS {
+                let board = board(fen);
+                let (mut plain, mut mirrored) = (Vec::new(), Vec::new());
+                push_rows_from(&board, Color::White, 0, false, &mut plain);
+                push_rows_from(&board, Color::White, 0, true, &mut mirrored);
+                assert_eq!(plain.len(), mirrored.len());
+                let flipped = |row: u32| {
+                    let row = row as usize;
+                    let (pair, identity) = (row / 12, row % 12);
+                    let (attacker, (from, to)) = (pair / PAIRS, tables().squares[pair]);
+                    let piece_type = PieceType::ALL
+                        .into_iter()
+                        .find(|&t| {
+                            let start = tables().offsets[attacker][t as usize][from as usize] as usize + attacker * PAIRS;
+                            let count = tables().attacks[attacker][t as usize][from as usize].count() as usize;
+                            (start..start + count).contains(&pair)
+                        })
+                        .unwrap();
+                    let target_type = PieceType::ALL[identity % 6];
+                    row_u32(attacker, piece_type, from as usize ^ 7, identity / 6, target_type, to as usize ^ 7)
+                };
+                let mut expected: Vec<u32> = plain.into_iter().map(flipped).collect();
+                expected.sort_unstable();
+                mirrored.sort_unstable();
+                assert_eq!(mirrored, expected, "{fen}");
+            }
+        }
+
+        fn row_u32(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> u32 {
+            row(attacker, attacker_type, from, target, target_type, to) as u32
+        }
+    }
+}
+
 /// A row is (king bucket, identity, square). The perspective is oriented as psq's (mirrored
 /// vertically for Black), then mirrored left-right when its own king stands on files e to h, so the
 /// king takes one of 32 buckets (4 files x 8 ranks) and every other square is mirrored with it. The
@@ -873,6 +1163,33 @@ pub mod halfk {
         /// The trainer's transform with the state and defence rows.
         pub fn training_rows_with_defence(self) -> usize {
             self.training_defence_row() + DEFENCE_ROWS
+        }
+
+        /// The first typed threat row (`full_threats`) in the engine's layout, after the state
+        /// rows. The untyped threat rows keep their place, never active, so every other offset
+        /// stays where it is.
+        pub fn full_threat_row(self) -> usize {
+            self.rows_with_state()
+        }
+
+        /// The engine's transform with the typed threat rows.
+        pub fn rows_with_full_threats(self) -> usize {
+            self.full_threat_row() + super::full_threats::ROWS
+        }
+
+        /// The first typed threat row in the trainer's layout, after its state rows.
+        pub fn training_full_threat_row(self) -> usize {
+            self.training_rows_with_state()
+        }
+
+        /// The first of the typed rows' factor rows (`full_threats::FACTOR_ROWS`), after them.
+        pub fn training_full_factor_row(self) -> usize {
+            self.training_full_threat_row() + super::full_threats::ROWS
+        }
+
+        /// The trainer's transform with the typed threat rows and their factor rows.
+        pub fn training_rows_with_full_threats(self) -> usize {
+            self.training_full_factor_row() + super::full_threats::FACTOR_ROWS
         }
     }
 
@@ -1042,6 +1359,25 @@ pub mod halfk {
             psq_threats::push_defence_rows_from(&board, perspective, defence_base, mirrored, rows);
         }
         features
+    }
+
+    /// Both perspectives' rows for a network with typed threats, own then opponent, as `u32`: the
+    /// piece rows, the castling and en passant rows from `state_base`, then the typed threat rows
+    /// from `full_base` (`full_threats`), mirrored with the perspective's king. No untyped threat
+    /// or defence rows: the typed ones replace them.
+    pub fn expand_with_full_threats(layout: Layout, canonical: &CanonicalPosition, state_base: usize, full_base: usize) -> (Vec<u32>, Vec<u32>) {
+        let board = board_from_canonical(canonical);
+        let side_to_move = canonical.side_to_move;
+        [side_to_move, side_to_move.opposite()]
+            .map(|perspective| {
+                let (_, mirrored) = layout.king_bucket(oriented_square(king_square_of(canonical, perspective), perspective));
+                let mut narrow = piece_rows(layout, canonical, perspective);
+                push_state_rows(canonical.castling_rights, canonical.en_passant_file, perspective, mirrored, state_base, &mut narrow);
+                let mut rows: Vec<u32> = narrow.into_iter().map(u32::from).collect();
+                super::full_threats::push_rows_from(&board, perspective, full_base, mirrored, &mut rows);
+                rows
+            })
+            .into()
     }
 
     #[cfg(test)]

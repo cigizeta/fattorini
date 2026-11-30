@@ -127,6 +127,7 @@ impl Architecture {
                 | ArchitectureKind::HalfkThreatsScreluDual
                 | ArchitectureKind::HalfkThreatsScreluHiddenCount
                 | ArchitectureKind::HalfkThreatsScreluHiddenDefence
+                | ArchitectureKind::HalfkFullThreatsScreluHidden
         )
     }
 
@@ -170,6 +171,7 @@ impl Architecture {
                 | ArchitectureKind::HalfkThreatsScreluDual
                 | ArchitectureKind::HalfkThreatsScreluHiddenCount
                 | ArchitectureKind::HalfkThreatsScreluHiddenDefence
+                | ArchitectureKind::HalfkFullThreatsScreluHidden
                 | ArchitectureKind::PsqThreatsScreluMaterial
                 | ArchitectureKind::PsqThreatsScreluPhase
                 | ArchitectureKind::PsqThreatsScreluCount
@@ -325,6 +327,12 @@ pub enum ArchitectureKind {
     /// every attack by a perspective's pieces on its own, untyped square pairs as the threats
     /// (threat-defence.md). Its head `HalfkThreatsScreluHidden`'s (`FeatureSet::HalfKav2HmDefence`).
     HalfkThreatsScreluHiddenDefence,
+    /// `HalfkThreatsScreluHidden` with the castling and en passant rows and typed threats in place
+    /// of the untyped threat rows: every attack on the board by either colour on either colour, by
+    /// attacker type and target type (`fattorini::features::full_threats`), each typed row trained
+    /// with an untyped factor. Its head `HalfkThreatsScreluHidden`'s (`FeatureSet::HalfKav2HmFull`),
+    /// 8 king buckets only. Trained for its test loss; not yet exported to the engine.
+    HalfkFullThreatsScreluHidden,
     /// `PsqThreatsScrelu` with its one output replaced by `PsqThreatsPairwiseMaterial`'s 78 weight
     /// sets, each reading the `2 * embedding_dim` squares (psq-threats-screlu-material.md). No hidden
     /// layer; trained factorised. Same data as psq_threats.
@@ -476,6 +484,10 @@ pub fn read(path: &str) -> Result<NetConfig, String> {
             "{path}: architecture.king_buckets is 32, 8 or 10, not {buckets}"
         );
     }
+    ensure!(
+        !matches!(config.architecture.kind, ArchitectureKind::HalfkFullThreatsScreluHidden) || config.architecture.king_buckets == Some(8),
+        "{path}: halfk_full_threats_screlu_hidden is built for king_buckets: 8 only"
+    );
     if config.architecture.pairwise() {
         ensure!(
             config.architecture.embedding_dim() % 2 == 0,
@@ -522,13 +534,14 @@ pub fn read(path: &str) -> Result<NetConfig, String> {
             | ArchitectureKind::HalfkThreatsScreluDual
             | ArchitectureKind::HalfkThreatsScreluHiddenCount
             | ArchitectureKind::HalfkThreatsScreluHiddenDefence
+            | ArchitectureKind::HalfkFullThreatsScreluHidden
     ) {
         ensure!(
             config.architecture.value_head_hidden_dim().len() == 2,
             "{path}: architecture.kind is halfk_threats_screlu_hidden, halfk_threats_pairwise_hidden, \
              halfk_threats_pairwise_dual, halfk_threats_pairwise_dual_count, halfk_threats_screlu_dual, \
-             halfk_threats_screlu_hidden_count or halfk_threats_screlu_hidden_defence, whose head has two hidden \
-             layers, but value_head.hidden_dim has {} widths",
+             halfk_threats_screlu_hidden_count, halfk_threats_screlu_hidden_defence or \
+             halfk_full_threats_screlu_hidden, whose head has two hidden layers, but value_head.hidden_dim has {} widths",
             config.architecture.value_head_hidden_dim().len()
         );
     } else if config.architecture.screlu() {

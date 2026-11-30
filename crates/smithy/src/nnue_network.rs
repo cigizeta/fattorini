@@ -8,7 +8,7 @@ use tch::Tensor;
 use super::batch::{DenseBatch, DenseBatchPsq};
 use super::feature_set::FeatureSet;
 use super::net_config::Architecture;
-use fattorini::features::{halfk, psq, psq_threats};
+use fattorini::features::{full_threats, halfk, psq, psq_threats};
 use fattorini::labels::S_PAWNS;
 use fattorini::stack_buckets::TAPER_SETS;
 pub use super::stack_head::HeadShape;
@@ -115,14 +115,21 @@ impl Network {
         let dual = matches!(head, HeadShape::Dual | HeadShape::DualCount);
         let counted = matches!(head, HeadShape::DualCount | HeadShape::HiddenCount);
         let defence = matches!(feature_set, FeatureSet::HalfKav2HmDefence(_));
+        let full = matches!(feature_set, FeatureSet::HalfKav2HmFull(_));
         assert!(
-            feature_set.has_state() == (halfk && (pairwise || dual || counted || defence)),
-            "halfk's castling and en passant rows are a halfk pairwise, dual, counted or defence network's, and it has \
-             them: the engine reads them from those alone (`PsqNetwork::halfk_state`), never from tags 20 and 21"
+            feature_set.has_state() == (halfk && (pairwise || dual || counted || defence || full)),
+            "halfk's castling and en passant rows are a halfk pairwise, dual, counted, defence or typed threats \
+             network's, and it has them: the engine reads them from those alone (`PsqNetwork::halfk_state`), never \
+             from tags 20 and 21"
         );
         assert!(
-            !defence || (screlu && !pairwise && head == HeadShape::Plain && value_head_hidden_dims.len() == 2),
-            "the defence rows are halfk_threats_screlu_hidden_defence's alone: screlu, two hidden layers, a plain head"
+            !(defence || full) || (screlu && !pairwise && head == HeadShape::Plain && value_head_hidden_dims.len() == 2),
+            "the defence and typed threat rows are halfk_threats_screlu_hidden_defence's and \
+             halfk_full_threats_screlu_hidden's alone: screlu, two hidden layers, a plain head"
+        );
+        assert!(
+            !full || feature_set.layout() == Some(halfk::Layout::Eight),
+            "typed threats are built for 8 king buckets only"
         );
         let halfk_activation = match value_head_hidden_dims.len() {
             0 => screlu && !pairwise,
@@ -186,10 +193,13 @@ impl Network {
             FeatureSet::PsqThreats => Network::PsqThreats(NetworkPsq::with_rows(
                 vs, psq_threats::ROWS, pairwise, screlu, head, embedding_dim, value_head_hidden_dims,
             )),
-            FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) | FeatureSet::HalfKav2HmDefence(layout) => {
+            FeatureSet::HalfKav2Hm(layout)
+            | FeatureSet::HalfKav2HmState(layout)
+            | FeatureSet::HalfKav2HmDefence(layout)
+            | FeatureSet::HalfKav2HmFull(layout) => {
                 let rows = feature_set.training_rows();
                 let network = NetworkPsq::with_rows(vs, rows, pairwise, screlu, head, embedding_dim, value_head_hidden_dims);
-                network.start_factorised(layout, rows);
+                network.start_factorised(layout, rows, full);
                 Network::HalfKav2Hm(network, feature_set)
             }
         }
@@ -300,7 +310,10 @@ impl Network {
             | (Network::PsqThreats(network), DenseBatch::PsqThreats(batch))
             | (
                 Network::HalfKav2Hm(network, _),
-                DenseBatch::HalfKav2Hm(batch, _) | DenseBatch::HalfKav2HmState(batch, _) | DenseBatch::HalfKav2HmDefence(batch, _),
+                DenseBatch::HalfKav2Hm(batch, _)
+                | DenseBatch::HalfKav2HmState(batch, _)
+                | DenseBatch::HalfKav2HmDefence(batch, _)
+                | DenseBatch::HalfKav2HmFull(batch, _),
             ) => {
                 (network, batch)
             }
@@ -405,12 +418,19 @@ impl NetworkPsq {
     /// Stockfish's choice: a rare king bucket keeps the factor's weights until its own data moves it.
     /// The castling and en passant rows of a network with them (`rows` its training width) are drawn
     /// as the threat rows are.
-    fn start_factorised(&self, layout: halfk::Layout, rows: usize) {
+    ///
+    /// With typed threats (`full`), the typed rows start at zero too, each as its factor, for the
+    /// same reason: a rare (attacker type, target type) learns from its factor until its own data
+    /// moves it.
+    fn start_factorised(&self, layout: halfk::Layout, rows: usize, full: bool) {
         let scale = (rows as f64 / psq_threats::ROWS as f64).sqrt();
         tch::no_grad(|| {
             let mut weight = self.transform.ws.shallow_clone();
             let _ = weight.g_mul_scalar_(scale);
             let _ = weight.narrow(1, 0, layout.halfk_rows() as i64).zero_();
+            if full {
+                let _ = weight.narrow(1, layout.training_full_threat_row() as i64, full_threats::ROWS as i64).zero_();
+            }
             if let Some(bias) = &self.transform.bs {
                 let _ = bias.shallow_clone().g_mul_scalar_(scale);
             }
@@ -504,11 +524,12 @@ mod tests {
             .map(|fen| super::super::cache::CacheRecord::new(extract_canonical(&Board::from_fen(fen).unwrap().0), 0.3))
             .collect();
         let layout = halfk::Layout::ALL[0];
-        let cases: [(FeatureSet, bool, bool, HeadShape, &[i64]); 4] = [
+        let cases: [(FeatureSet, bool, bool, HeadShape, &[i64]); 5] = [
             (FeatureSet::Psq, false, false, HeadShape::Plain, &[4]),
             (FeatureSet::HalfKav2Hm(layout), false, true, HeadShape::Plain, &[4, 4]),
             (FeatureSet::HalfKav2HmState(layout), true, false, HeadShape::Dual, &[4, 4]),
             (FeatureSet::HalfKav2HmDefence(layout), false, true, HeadShape::Plain, &[4, 4]),
+            (FeatureSet::HalfKav2HmFull(halfk::Layout::Eight), false, true, HeadShape::Plain, &[4, 4]),
         ];
         for (feature_set, pairwise, screlu, head, hidden) in cases {
             let vs = nn::VarStore::new(tch::Device::Cpu);
@@ -566,6 +587,11 @@ mod tests {
                 let label = Tensor::zeros([batch_size, 1], (tch::Kind::Float, tch::Device::Cpu));
                 DenseBatch::HalfKav2HmDefence(DenseBatchPsq::from_dense(&zeros, &zeros, label), layout)
             }
+            FeatureSet::HalfKav2HmFull(layout) => {
+                let zeros = Tensor::zeros([batch_size, layout.training_rows_with_full_threats() as i64], (tch::Kind::Float, tch::Device::Cpu));
+                let label = Tensor::zeros([batch_size, 1], (tch::Kind::Float, tch::Device::Cpu));
+                DenseBatch::HalfKav2HmFull(DenseBatchPsq::from_dense(&zeros, &zeros, label), layout)
+            }
         }
     }
 
@@ -575,11 +601,12 @@ mod tests {
         for layout in halfk::Layout::ALL {
             feature_sets.extend([FeatureSet::HalfKav2Hm(layout), FeatureSet::HalfKav2HmState(layout), FeatureSet::HalfKav2HmDefence(layout)]);
         }
+        feature_sets.push(FeatureSet::HalfKav2HmFull(halfk::Layout::Eight));
         for feature_set in feature_sets {
             let vs = nn::VarStore::new(tch::Device::Cpu);
             let network = if matches!(feature_set, FeatureSet::HalfKav2Hm(_)) {
                 Network::with_options(&vs.root(), feature_set, false, true, HeadShape::Plain, 8, &[])
-            } else if matches!(feature_set, FeatureSet::HalfKav2HmDefence(_)) {
+            } else if matches!(feature_set, FeatureSet::HalfKav2HmDefence(_) | FeatureSet::HalfKav2HmFull(_)) {
                 let network = Network::with_options(&vs.root(), feature_set, false, true, HeadShape::Plain, 8, &[8, 4]);
                 assert_eq!(network.feature_set(), feature_set, "a defence network keeps the feature set it was built with");
                 network
@@ -604,12 +631,14 @@ mod tests {
             let width = match feature_set {
                 FeatureSet::Psq => psq::ROWS,
                 FeatureSet::PsqThreats => psq_threats::ROWS,
-                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) => {
+                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) | FeatureSet::HalfKav2HmFull(_) => {
                     unreachable!("halfk has its own forward test, `forward_produces_the_expected_shape_for_every_feature_set`")
                 }
             };
             let batch = match feature_set {
-                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) => unreachable!(),
+                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) | FeatureSet::HalfKav2HmFull(_) => {
+                    unreachable!()
+                }
                 FeatureSet::Psq => DenseBatch::Psq(DenseBatchPsq::from_dense(
                     &dense_row(&[0, 53, width - 1], width),
                     &Tensor::zeros([1, width as i64], (tch::Kind::Float, tch::Device::Cpu)),

@@ -21,6 +21,11 @@ pub enum FeatureSet {
     /// (`Layout::training_rows_with_defence`, `halfk::expand_with_defence`):
     /// halfk_threats_screlu_hidden_defence's.
     HalfKav2HmDefence(halfk::Layout),
+    /// halfk's piece rows and state rows with typed threats (`fattorini::features::full_threats`)
+    /// in place of the untyped threat and defence rows, then their factor rows
+    /// (`Layout::training_rows_with_full_threats`, `halfk::expand_with_full_threats`):
+    /// halfk_full_threats_screlu_hidden's, 8 king buckets only.
+    HalfKav2HmFull(halfk::Layout),
 }
 
 impl FeatureSet {
@@ -32,7 +37,10 @@ impl FeatureSet {
     /// A halfk feature set's king layout, `None` for the others.
     pub fn layout(self) -> Option<halfk::Layout> {
         match self {
-            FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) | FeatureSet::HalfKav2HmDefence(layout) => Some(layout),
+            FeatureSet::HalfKav2Hm(layout)
+            | FeatureSet::HalfKav2HmState(layout)
+            | FeatureSet::HalfKav2HmDefence(layout)
+            | FeatureSet::HalfKav2HmFull(layout) => Some(layout),
             FeatureSet::Psq | FeatureSet::PsqThreats => None,
         }
     }
@@ -45,12 +53,13 @@ impl FeatureSet {
             FeatureSet::HalfKav2Hm(layout) => layout.training_rows(),
             FeatureSet::HalfKav2HmState(layout) => layout.training_rows_with_state(),
             FeatureSet::HalfKav2HmDefence(layout) => layout.training_rows_with_defence(),
+            FeatureSet::HalfKav2HmFull(layout) => layout.training_rows_with_full_threats(),
         }
     }
 
-    /// Whether a halfk feature set has the castling and en passant rows: the state one's and the
-    /// defence one's.
+    /// Whether a halfk feature set has the castling and en passant rows: the state one's, the
+    /// defence one's and the typed threats' one.
     pub fn has_state(self) -> bool {
-        matches!(self, FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_))
+        matches!(self, FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) | FeatureSet::HalfKav2HmFull(_))
     }
 }

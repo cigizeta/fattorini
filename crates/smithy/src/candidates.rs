@@ -49,6 +49,7 @@ fn export_candidate(
         ArchitectureKind::HalfkThreatsScreluDual => None,
         ArchitectureKind::HalfkThreatsScreluHiddenCount => None,
         ArchitectureKind::HalfkThreatsScreluHiddenDefence => None,
+        ArchitectureKind::HalfkFullThreatsScreluHidden => Some("halfk_full_threats_screlu_hidden"),
         ArchitectureKind::PsqThreatsScreluMaterial => None,
         ArchitectureKind::PsqThreatsScreluPhase => None,
         ArchitectureKind::PsqThreatsScreluCount => None,
@@ -178,6 +179,8 @@ pub(crate) fn write_engine_network(config: &NetConfig, checkpoint_path: &str, ou
             let network = export::halfk_defence_network_from(&vs, layout, embedding_dim, hidden_dims, step, learning_rate);
             QuantizedPsqNetwork::quantize(&network).and_then(|_| network.write_version(output_path, version))
         }
+        // Trained for its test loss alone so far: the engine has no typed threats yet.
+        FeatureSet::HalfKav2HmFull(_) => Err("the engine has no typed threats yet: halfk_full_threats_screlu_hidden is not exported".to_string()),
     };
     written.unwrap_or_else(|problem| {
         log::error!("failed to write {output_path}: {problem}");
@@ -192,6 +195,7 @@ pub(crate) fn feature_set_for(architecture: &Architecture) -> FeatureSet {
         FeatureSet::HalfKav2Hm(_) => FeatureSet::HalfKav2Hm(architecture.king_layout()),
         FeatureSet::HalfKav2HmState(_) => FeatureSet::HalfKav2HmState(architecture.king_layout()),
         FeatureSet::HalfKav2HmDefence(_) => FeatureSet::HalfKav2HmDefence(architecture.king_layout()),
+        FeatureSet::HalfKav2HmFull(_) => FeatureSet::HalfKav2HmFull(architecture.king_layout()),
         other => other,
     }
 }
@@ -233,6 +237,9 @@ pub(crate) fn feature_set_of(kind: &ArchitectureKind) -> FeatureSet {
         ArchitectureKind::HalfkThreatsScreluHiddenCount => FeatureSet::HalfKav2HmState(Layout::Squares),
         // The state rows, then the defence rows; its own batches.
         ArchitectureKind::HalfkThreatsScreluHiddenDefence => FeatureSet::HalfKav2HmDefence(Layout::Squares),
+        // The state rows, then typed threats and their factor rows; its own batches. Only 8 king
+        // buckets are built: `net_config::load` refuses any other.
+        ArchitectureKind::HalfkFullThreatsScreluHidden => FeatureSet::HalfKav2HmFull(Layout::Eight),
         // psq_threats' rows; the square the network's, the bucket the batches' third.
         ArchitectureKind::PsqThreatsScreluMaterial => FeatureSet::PsqThreats,
         // psq_threats' rows; the phase bucket is the fourth of the buckets its batches carry.

@@ -63,6 +63,12 @@ never expanded, loss weight 4, fragment 0 at budget 60, +10 a fragment.
   clippy clean the same day (the developer). Its cost benched the same day: defence makes an
   evaluation 54% dearer (737 ns against 477); incremental threat sums tried and reverted, slower on
   both networks. **Next:** its attempt on the training machine, then its duel, from scratch.
+  **Its attempt (2026-11-30):** test loss about 0.00045 below the champion's from round 140 to
+  165, steady, smaller than hoped; no bug found by reading. **Next (the developer, 2026-11-30):**
+  typed threats, both colours, with a factor (full-threats.md, its plan
+  full-threats-implementation.md), trained for the loss alone; the defence attempt stopped for it.
+  The trainer side written the same day, the engine not yet; tests and clippy clean the same day
+  (the developer).
 
 ## 2026-11-26: the morning's list
 
