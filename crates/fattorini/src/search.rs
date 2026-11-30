@@ -14,10 +14,9 @@ use crate::movegen::pawn::pawn_attacks;
 use crate::movegen::{noisy_moves, pseudo_legal_moves};
 use crate::movegen::rook::rook_attacks;
 use crate::movegen::see::{attackers_to, see_ge};
-use crate::nnue::{threat_diff, Network, QuantizedPsqNetwork};
+use crate::nnue::Network;
 use crate::tablebase::{SyzygyTablebase, TbResult};
 use crate::tt::{Bound, TranspositionTable};
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -1482,11 +1481,6 @@ struct Search<'a> {
     /// move is found legal, so evaluating a node costs only the head. Empty unless the evaluator
     /// is a psq network. One set per `Search`, so each Lazy SMP thread has its own.
     accumulators: Vec<[Vec<i16>; 2]>,
-    /// The threat rows' sums per ply, kept incrementally beside `accumulators` for a network with
-    /// threats (`ThreatState`); empty otherwise, or when `INCREMENTAL_THREATS` is off, the
-    /// evaluation then finding and adding every row from scratch. In a `RefCell` because evaluating
-    /// takes `&self`; one per `Search`, so per thread.
-    threats: RefCell<ThreatState>,
     /// What this search prunes, orders and windows by, in the evaluator's unit:
     /// `SearchParameters::DEFAULT` unless the caller gave others (`set_parameters`).
     parameters: SearchParameters,
@@ -1656,7 +1650,6 @@ fn new_search<'a>(
         // `search_root` sets it directly on the `Search` this returns.
         evaluator: None,
         accumulators: Vec::new(),
-        threats: RefCell::default(),
         parameters: SearchParameters::DEFAULT,
         eval_margins: eval_margins(&SearchParameters::DEFAULT),
         stop_signal,
@@ -1669,52 +1662,6 @@ fn new_search<'a>(
         // iterations carry.
         correction_history: vec![0; CORRECTION_HISTORY_LEN],
     }
-}
-
-/// Whether a search keeps a threats network's threat rows incrementally (`ThreatState`), on by
-/// default; off, every evaluation finds and adds them from scratch, as before. Exact either way, to
-/// the centipawn: the switch is for measuring one against the other in one binary
-/// (`fattorini bench-network --scratch-threats`), read when a search sets its evaluator.
-static INCREMENTAL_THREATS: AtomicBool = AtomicBool::new(true);
-
-/// Sets `INCREMENTAL_THREATS` for every search started after.
-pub fn set_incremental_threats(on: bool) {
-    INCREMENTAL_THREATS.store(on, Ordering::Relaxed);
-}
-
-/// A threats network's threat rows, kept incrementally (threat-defence-implementation.md, step 4):
-/// one entry per ply, as `Search::accumulators`, each the sorted rows a position was evaluated
-/// with and their sum in `i32` lanes, per color. Finding the rows stays from scratch; only the
-/// adding is saved. An evaluation diffs its rows against the nearest ancestor's that are kept and
-/// moves that one's sums by the difference, so a child adds only the few rows its move changed. The
-/// sums stay `i32`, apart from the `i16` piece accumulator, and are saturated onto it at evaluation
-/// exactly as the from-scratch rows are (`QuantizedPsqNetwork::evaluate_with_threat_sums_cp`).
-#[derive(Default)]
-struct ThreatState {
-    plies: Vec<ThreatPly>,
-    /// A diff's rows, reused at every evaluation.
-    added: Vec<u16>,
-    removed: Vec<u16>,
-}
-
-impl ThreatState {
-    fn new(plies: usize, lanes: usize) -> ThreatState {
-        let ply = || ThreatPly {
-            valid: false,
-            rows: [Vec::with_capacity(64), Vec::with_capacity(64)],
-            sums: [vec![0; lanes], vec![0; lanes]],
-        };
-        ThreatState { plies: (0..plies).map(|_| ply()).collect(), added: Vec::with_capacity(64), removed: Vec::with_capacity(64) }
-    }
-}
-
-/// One ply's threat rows and sums, indexed by color as the accumulators are. `valid` while they are
-/// the position now searched at this ply's: set when it is evaluated, cleared when another position
-/// takes the ply (`Search::update_accumulators`).
-struct ThreatPly {
-    valid: bool,
-    rows: [Vec<u16>; 2],
-    sums: [Vec<i32>; 2],
 }
 
 /// `parameters`' margins compared with a static evaluation, as they are: the parameters are in the
@@ -1780,47 +1727,11 @@ impl<'a> Search<'a> {
         );
         match self.evaluator {
             Some(Network::Psq(_, network)) if (ply as usize) < self.accumulators.len() => {
-                if (ply as usize) < self.threats.borrow().plies.len() {
-                    let value = self.evaluate_with_threat_sums(network, board, ply as usize);
-                    // Every search test with a threats network checks the incremental sums against
-                    // the from-scratch evaluation, node by node.
-                    #[cfg(test)]
-                    assert_eq!(value, network.evaluate_by_color_cp(&self.accumulators[ply as usize], board), "{}", board.to_fen(1));
-                    value
-                } else {
-                    network.evaluate_by_color_cp(&self.accumulators[ply as usize], board)
-                }
+                network.evaluate_by_color_cp(&self.accumulators[ply as usize], board)
             }
             Some(network) => network.evaluate(board),
             None => evaluate(board),
         }
-    }
-
-    /// `board`'s value at `ply` from its piece accumulators and its threat sums (`ThreatState`):
-    /// the sums kept at `ply` if this position's are already there, else moved from the nearest
-    /// ancestor's that are by the rows that differ, or summed from zero when no ancestor has them.
-    fn evaluate_with_threat_sums(&self, network: &QuantizedPsqNetwork, board: &Board, ply: usize) -> i32 {
-        let mut state = self.threats.borrow_mut();
-        let ThreatState { plies, added, removed } = &mut *state;
-        if !plies[ply].valid {
-            let ancestor = (0..ply).rev().find(|&earlier| plies[earlier].valid);
-            let (before, after) = plies.split_at_mut(ply);
-            let entry = &mut after[0];
-            for perspective in [Color::White, Color::Black] {
-                let color = perspective as usize;
-                network.sorted_threat_rows(board, perspective, &mut entry.rows[color]);
-                match ancestor {
-                    Some(earlier) => {
-                        let parent = &before[earlier];
-                        threat_diff(&parent.rows[color], &entry.rows[color], added, removed);
-                        network.update_threat_sums(&mut entry.sums[color], Some(&parent.sums[color]), added, removed);
-                    }
-                    None => network.update_threat_sums(&mut entry.sums[color], None, &entry.rows[color], &[]),
-                }
-            }
-            entry.valid = true;
-        }
-        network.evaluate_with_threat_sums_cp(&self.accumulators[ply], &plies[ply].sums, board)
     }
 
     /// `board`'s entries in the correction history, one per key: the pawns, White's other
@@ -1881,28 +1792,12 @@ impl<'a> Search<'a> {
     /// Sets the evaluator, and for a psq network allocates one accumulator pair per ply and computes
     /// the root's from scratch.
     fn set_evaluator(&mut self, evaluator: Option<&'a Network>, root: &Board) {
-        self.set_evaluator_with(evaluator, root, INCREMENTAL_THREATS.load(Ordering::Relaxed));
-    }
-
-    /// `set_evaluator`, the threat rows kept incrementally if `incremental_threats` and the network
-    /// has defence rows (`ThreatState`): what a test sets without the process-wide switch. Not for
-    /// threats alone: on the champion, about 1.8 threat rows a side, the incremental sums made the
-    /// same search 20% slower (2026-11-30, `bench-network`, 1.31M nodes a second against 1.64M), their
-    /// copies and their memory costing more than the few adds they save.
-    fn set_evaluator_with(&mut self, evaluator: Option<&'a Network>, root: &Board, incremental_threats: bool) {
         self.evaluator = evaluator;
         self.accumulators = match evaluator {
             // Every entry starts as the root's: entry 0 is then correct, and the rest are only
             // buffers of the right size, each overwritten before it is read.
             Some(Network::Psq(_, network)) => vec![network.refresh_by_color(root); MAX_PLY as usize + 2],
             _ => Vec::new(),
-        };
-        let lanes = self.accumulators.first().map_or(0, |pair| pair[0].len());
-        *self.threats.get_mut() = match evaluator {
-            Some(Network::Psq(_, network)) if incremental_threats && network.has_defence() => {
-                ThreatState::new(self.accumulators.len(), lanes)
-            }
-            _ => ThreatState::default(),
         };
     }
 
@@ -1940,10 +1835,6 @@ impl<'a> Search<'a> {
         }
         let (before, after) = self.accumulators.split_at_mut(ply + 1);
         network.update_with_move(&before[ply], &mut after[0], parent, child, mv);
-        // A new position at `ply + 1`: whatever threat sums were kept there were another's.
-        if let Some(entry) = self.threats.get_mut().plies.get_mut(ply + 1) {
-            entry.valid = false;
-        }
         #[cfg(feature = "node-stats")]
         crate::node_stats::updated(ply + 1);
     }
@@ -5888,7 +5779,6 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
-            threats: RefCell::default(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5935,7 +5825,6 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
-            threats: RefCell::default(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5981,7 +5870,6 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
-            threats: RefCell::default(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -6053,7 +5941,6 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
-            threats: RefCell::default(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -6094,7 +5981,6 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
-            threats: RefCell::default(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -7626,50 +7512,6 @@ mod tests {
                 results.push((score, search.pv.line(0).first().copied(), search.nodes));
             }
             assert_eq!(results[0], results[1], "{fen}: incremental (score, best move, nodes) against from scratch");
-        }
-    }
-
-    #[test]
-    fn incremental_threat_sums_give_the_from_scratch_search_exactly() {
-        // A halfk network with defence searched with its threat rows kept incrementally and found from
-        // scratch: the same score, best move and nodes; a psq_threats one, which never keeps them,
-        // the same either way. Beyond that,
-        // every evaluation of the incremental search is checked against the from-scratch one inside
-        // `evaluate` (its `cfg(test)` assertion), across null moves, quiescence, captures,
-        // promotions, castling and kings crossing buckets, at nodes whose parent was never
-        // evaluated as well as those whose was.
-        use crate::features::halfk;
-        let networks = [
-            Network::from_psq(crate::nnue::tests::sample_network_of(16, &[8], true)).unwrap(),
-            Network::from_psq(crate::nnue::tests::lively_halfk_screlu_hidden_defence_network_in(32, [8, 8], halfk::Layout::Eight)).unwrap(),
-        ];
-        let fens = [
-            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10",
-            "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
-            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 11",
-            "8/P5k1/8/8/8/8/5Kp1/8 w - - 0 1",
-        ];
-        for (index, network) in networks.iter().enumerate() {
-            for fen in fens {
-                let (board, _) = Board::from_fen(fen).unwrap();
-                let mut results = Vec::new();
-                for incremental in [true, false] {
-                    let tt = TranspositionTable::new(1);
-                    let stop_signal = AtomicBool::new(false);
-                    let mut search = new_search(
-                        5, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12],
-                        vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal,
-                    );
-                    search.set_evaluator_with(Some(network), &board, incremental);
-                    // Only a network with defence keeps its threats incrementally; the psq_threats one
-                    // finds them from scratch either way.
-                    let kept = incremental && index == 1;
-                    assert_eq!(!search.threats.borrow().plies.is_empty(), kept, "test's own premise: network {index}");
-                    let score = search.alpha_beta_with_buffer(&board, 0, 5, -INFINITY, INFINITY);
-                    results.push((score, search.pv.line(0).first().copied(), search.nodes));
-                }
-                assert_eq!(results[0], results[1], "network {index}, {fen}: incremental threats (score, best move, nodes) against from scratch");
-            }
         }
     }
 

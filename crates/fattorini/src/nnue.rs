@@ -33,9 +33,8 @@ use crate::stack_buckets::{
 use crate::simd::{
     activation_dot_i16_avx2, activations_i16_avx2, add_assign_avx2, add_assign_i16_avx2, add_rows_saturating_i16_avx2, clipped_copy_avx2,
     clipped_dot_product_pair_avx2, clipped_dot_products_8_avx2, clipped_relu_avx2, dot_product_avx2, dot_products_8_avx2, dots_i16_8_avx2,
-    dots_i8_8, hidden_values_avx2, pack_u8_avx2, pairwise_activations_i16_avx2, pairwise_dot_i16_avx2, saturating_sum_i16_avx2,
-    screlu_activations_i16_avx2, screlu_dot2_i16_avx2, screlu_dot_i16_avx2, update_i16_avx2, update_i32_rows_avx2,
-    whole_products_f32_avx2, Activation,
+    dots_i8_8, hidden_values_avx2, pack_u8_avx2, pairwise_activations_i16_avx2, pairwise_dot_i16_avx2, screlu_activations_i16_avx2, screlu_dot2_i16_avx2,
+    screlu_dot_i16_avx2, update_i16_avx2, whole_products_f32_avx2, Activation,
     DOT_PRODUCT_BLOCK,
 };
 
@@ -1329,34 +1328,6 @@ fn halfk_state_rows(layout: halfk::Layout, board: &Board, perspective: Color) ->
     rows
 }
 
-/// The rows of `after` not in `before` into `added`, and those of `before` not in `after` into
-/// `removed`, both lists sorted and without repeats (`QuantizedPsqNetwork::sorted_threat_rows`): one
-/// merge. A sum moved by them from `before`'s is `after`'s, whatever happened between the two
-/// positions, a king's bucket or mirror changing included; only the diff's length differs.
-pub fn threat_diff(before: &[u16], after: &[u16], added: &mut Vec<u16>, removed: &mut Vec<u16>) {
-    added.clear();
-    removed.clear();
-    let (mut old, mut new) = (0, 0);
-    while old < before.len() && new < after.len() {
-        match before[old].cmp(&after[new]) {
-            std::cmp::Ordering::Less => {
-                removed.push(before[old]);
-                old += 1;
-            }
-            std::cmp::Ordering::Greater => {
-                added.push(after[new]);
-                new += 1;
-            }
-            std::cmp::Ordering::Equal => {
-                old += 1;
-                new += 1;
-            }
-        }
-    }
-    removed.extend_from_slice(&before[old..]);
-    added.extend_from_slice(&after[new..]);
-}
-
 /// Pushes `perspective`'s threat rows of `board` onto `rows`: psq_threats', or halfk's, after its
 /// piece rows and mirrored with the perspective's king, then its defence rows if `defence` (a halfk
 /// network's, `PsqNetwork::defence`), mirrored alike. Everything that adds threat rows adds these.
@@ -2159,49 +2130,6 @@ impl QuantizedPsqNetwork {
                 push_threat_rows(self.halfk, self.defence, board, perspective, rows);
                 // Summed in i32 and saturated: the threat rows are not in `quantize`'s bound.
                 add_rows_saturating_i16_avx2(copy, lanes, &self.transform, rows);
-            }
-            centipawns(self.output_scale * self.evaluate_lanes(own_with_threats, opponent_with_threats, true, self.buckets(board)))
-        })
-    }
-
-    /// Whether this network adds threat rows at evaluation, the kinds the incremental threat sums
-    /// serve (`search::ThreatState`).
-    pub fn has_threats(&self) -> bool {
-        self.threats
-    }
-
-    /// Whether this network adds the defence rows beside its threats (`PsqNetwork::defence`).
-    pub fn has_defence(&self) -> bool {
-        self.defence
-    }
-
-    /// `perspective`'s threat rows of `board`, its defence rows included, into `rows`, sorted: what
-    /// `evaluate_by_color_cp` adds, in the order `threat_diff` merges.
-    pub fn sorted_threat_rows(&self, board: &Board, perspective: Color, rows: &mut Vec<u16>) {
-        rows.clear();
-        push_threat_rows(self.halfk, self.defence, board, perspective, rows);
-        rows.sort_unstable();
-    }
-
-    /// `sums` as the threat rows' sum in `i32` lanes: `parent`'s moved by `added` and `removed`, or
-    /// from zero when there is no parent, every row then in `added`.
-    pub fn update_threat_sums(&self, sums: &mut [i32], parent: Option<&[i32]>, added: &[u16], removed: &[u16]) {
-        update_i32_rows_avx2(sums, parent, &self.transform, added, removed);
-    }
-
-    /// `evaluate_by_color_cp` with each perspective's threat rows already summed (`sums`, indexed by
-    /// color as `accumulators`): the piece accumulator plus its sums, saturated to `i16`, the same
-    /// lanes `add_rows_saturating_i16_avx2` gives, so the same value to the centipawn.
-    pub fn evaluate_with_threat_sums_cp(&self, accumulators: &[Vec<i16>; 2], sums: &[Vec<i32>; 2], board: &Board) -> i32 {
-        debug_assert!(self.threats);
-        let side_to_move = board.side_to_move();
-        let (own, opponent) = (side_to_move as usize, side_to_move.opposite() as usize);
-        THREAT_SCRATCH.with(|scratch| {
-            let mut scratch = scratch.borrow_mut();
-            let (own_with_threats, opponent_with_threats, _) = &mut *scratch;
-            for (copy, color) in [(&mut *own_with_threats, own), (&mut *opponent_with_threats, opponent)] {
-                copy.resize(accumulators[color].len(), 0);
-                saturating_sum_i16_avx2(copy, &accumulators[color], &sums[color]);
             }
             centipawns(self.output_scale * self.evaluate_lanes(own_with_threats, opponent_with_threats, true, self.buckets(board)))
         })
@@ -5399,7 +5327,7 @@ pub(crate) mod tests {
     /// A halfk_threats_screlu_hidden_defence sample: `lively_halfk_two_hidden_network_in`'s screlu
     /// one with the castling and en passant rows, then the defence rows, each distinct and large
     /// enough that a missing or misplaced one moves the value.
-    pub(crate) fn lively_halfk_screlu_hidden_defence_network_in(embedding_dim: usize, widths: [usize; 2], layout: halfk::Layout) -> PsqNetwork {
+    fn lively_halfk_screlu_hidden_defence_network_in(embedding_dim: usize, widths: [usize; 2], layout: halfk::Layout) -> PsqNetwork {
         let mut network = lively_halfk_two_hidden_network_in(embedding_dim, widths, false, layout);
         let state = (0..halfk::STATE_ROWS * embedding_dim).map(|index| ((index as f32 * 0.377).fract() - 0.5) * 0.2);
         network.transform.extend(state);

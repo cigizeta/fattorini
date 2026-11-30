@@ -60,8 +60,9 @@ never expanded, loss weight 4, fragment 0 at budget 60, +10 a fragment.
   train halfk-threats-screlu with it, check it, then pause and think. Design threat-defence.md,
   plan threat-defence-implementation.md: the rows, the engine's tags 41 to 43, the trainer and
   `configs/lc0-halfk-threats-defence-screlu-hidden-512-8-budget.yaml` written 2026-11-30, tests and
-  clippy clean the same day (the developer). **Next:** its attempt on the training machine; beside
-  it, the cost bench and the incremental threat accumulator.
+  clippy clean the same day (the developer). Its cost benched the same day: defence makes an
+  evaluation 54% dearer (737 ns against 477); incremental threat sums tried and reverted, slower on
+  both networks. **Next:** its attempt on the training machine, then its duel, from scratch.
 
 ## 2026-11-26: the morning's list
 

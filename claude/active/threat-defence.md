@@ -108,4 +108,7 @@ threats' 1.8, about five times, costing an evaluation 260 ns of its 737
 
 - The config `lc0-halfk-threats-defence-screlu-hidden-512-8-budget`.
 - The incremental rows go in before the duel, so the challenger plays at its real speed; the
-  champion, which has threats too, gains from them in the same binary.
+  champion, which has threats too, gains from them in the same binary. **Measured and reverted the
+  same day:** the incremental sums made the champion 20% slower and the defence network 12% slower
+  (threat-defence-implementation.md, run log). Both play from scratch; defence pays its own cost
+  on the clock, which the duel then includes.

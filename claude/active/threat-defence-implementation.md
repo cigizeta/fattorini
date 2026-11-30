@@ -1,7 +1,9 @@
 # Defence in the threats: implementation plan
 
 Status: written 2026-11-30; steps 1, 2, 5 and 6 (the config) applied the same day (the developer:
-"yes"); tests and clippy clean the same day (the developer). Steps 3 and 4 to come. Implements threat-defence.md: the defence rows, the
+"yes"); tests and clippy clean the same day (the developer). Step 3 (the cost bench) written and
+measured; step 4 (incremental threat sums) written, measured slower on both networks, and reverted
+(run log). Left: the attempt's result, then the duel. Implements threat-defence.md: the defence rows, the
 network `lc0-halfk-threats-defence-screlu-hidden-512-8-budget`, the cost bench, and the incremental
 threat accumulator before the duel.
 
@@ -227,3 +229,19 @@ cargo clippy --workspace --all-targets --release -- -D warnings
   only where a node is evaluated, or `i16` sums with a saturation check. Benched again with the
   rule in (twice): the same nodes, 1.63M and 1.64M nodes a second, the champion's from-scratch
   speed back.
+- **2026-11-30, `nnue_bench --scratch-threats`** (the developer: measure now, not wait for the
+  trained network): the switch in the bench too, so a random defence network (`--halfk --hidden
+  --defence`) is searched both ways by `--search-only`, the 49 bench positions at depth 9. The
+  weights change the tree, not the comparison: both paths search the same nodes.
+- **2026-11-30, the defence network benched both ways** (the developer, one machine, twice each):
+  3,446,747 nodes both ways (exact), **813K and 804K nodes a second incremental against 919K and
+  921K from scratch: 12% slower.** Five times the champion's rows were not enough: 8.8 rows a side
+  cost less to add than the sums cost to keep.
+- **Step 4 reverted the same day, by the plan's rule** (neither network gains): the kernels
+  (`update_i32_rows_avx2`, `saturating_sum_i16_avx2`), `threat_diff`, the network's incremental
+  API, the search's `ThreatState`, `INCREMENTAL_THREATS` and both `--scratch-threats` flags, and
+  their tests, all gone. Every threats network, defence included, finds and adds its rows from
+  scratch at each evaluation, as before step 4. Step 3's cost bench stays. The duel plays the
+  from-scratch defence network: defence must pay its own 260 ns. Not tried, and not worth it while
+  rows stay this few: sums kept only at evaluated nodes, or `i16` sums with a saturation check
+  (smaller copies, the same idea).
