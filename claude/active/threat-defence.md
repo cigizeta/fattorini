@@ -112,3 +112,7 @@ threats' 1.8, about five times, costing an evaluation 260 ns of its 737
   same day:** the incremental sums made the champion 20% slower and the defence network 12% slower
   (threat-defence-implementation.md, run log). Both play from scratch; defence pays its own cost
   on the clock, which the duel then includes.
+- **Replaced the same day** by threats in the piece accumulator, for defence networks only
+  (threat-shared-accumulator.md): `i16`, wrapping, updated per move. The defence network's search
+  is 5% faster, and the champion's is unchanged in path and 1.7% faster. Before the duel, the
+  trained network's overflow count (`nnue_bench --threat-overflow`) must also be zero.
