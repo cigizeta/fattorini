@@ -1481,6 +1481,10 @@ struct Search<'a> {
     /// move is found legal, so evaluating a node costs only the head. Empty unless the evaluator
     /// is a psq network. One set per `Search`, so each Lazy SMP thread has its own.
     accumulators: Vec<[Vec<i16>; 2]>,
+    /// The threat rows each `accumulators` entry sums, per ply and color, sorted: a child's update
+    /// subtracts and adds only those that differ from its parent's. Empty unless the evaluator's
+    /// accumulators sum its threats (`threats_in_accumulator`, a defence network).
+    threat_rows: Vec<[Vec<u16>; 2]>,
     /// What this search prunes, orders and windows by, in the evaluator's unit:
     /// `SearchParameters::DEFAULT` unless the caller gave others (`set_parameters`).
     parameters: SearchParameters,
@@ -1650,6 +1654,7 @@ fn new_search<'a>(
         // `search_root` sets it directly on the `Search` this returns.
         evaluator: None,
         accumulators: Vec::new(),
+        threat_rows: Vec::new(),
         parameters: SearchParameters::DEFAULT,
         eval_margins: eval_margins(&SearchParameters::DEFAULT),
         stop_signal,
@@ -1799,6 +1804,12 @@ impl<'a> Search<'a> {
             Some(Network::Psq(_, network)) => vec![network.refresh_by_color(root); MAX_PLY as usize + 2],
             _ => Vec::new(),
         };
+        self.threat_rows = match evaluator {
+            Some(Network::Psq(_, network)) if network.threats_in_accumulator() => {
+                vec![network.threat_rows_by_color(root); MAX_PLY as usize + 2]
+            }
+            _ => Vec::new(),
+        };
     }
 
     /// Sets the search's parameters, in the evaluator's unit, and their margins.
@@ -1834,7 +1845,12 @@ impl<'a> Search<'a> {
             return;
         }
         let (before, after) = self.accumulators.split_at_mut(ply + 1);
-        network.update_with_move(&before[ply], &mut after[0], parent, child, mv);
+        if self.threat_rows.is_empty() {
+            network.update_with_move(&before[ply], &mut after[0], parent, child, mv);
+        } else {
+            let (rows_before, rows_after) = self.threat_rows.split_at_mut(ply + 1);
+            network.update_with_move_and_threats(&before[ply], &mut after[0], &rows_before[ply], &mut rows_after[0], parent, child, mv);
+        }
         #[cfg(feature = "node-stats")]
         crate::node_stats::updated(ply + 1);
     }
@@ -5779,6 +5795,7 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
+            threat_rows: Vec::new(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5825,6 +5842,7 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
+            threat_rows: Vec::new(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5870,6 +5888,7 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
+            threat_rows: Vec::new(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5941,6 +5960,7 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
+            threat_rows: Vec::new(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5981,6 +6001,7 @@ mod tests {
             tablebase: None,
             evaluator: None,
             accumulators: Vec::new(),
+            threat_rows: Vec::new(),
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),

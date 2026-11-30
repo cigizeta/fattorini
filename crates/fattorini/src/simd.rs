@@ -249,10 +249,11 @@ pub(crate) fn add_assign_i16_avx2(destination: &mut [i16], source: &[i16]) {
 
 /// `destination = source + added rows` on a quantized accumulator's `i16` lanes, summed in `i32` and
 /// saturated to `i16` only when stored, so that no number of rows can wrap a lane. Row `r` is
-/// `rows[r * destination.len()..(r + 1) * destination.len()]`. What a psq_threats evaluation adds
-/// its threat rows with: `source` the incremental piece-square accumulator, which fits `i16` by
-/// itself. Saturating is exact for an accumulator lane, not an approximation: a lane is only ever
-/// read as an activation, clamped to `0..=one` first, and `one` is within `i16`.
+/// `rows[r * destination.len()..(r + 1) * destination.len()]`. What a threats network without
+/// defence adds its threat rows with at evaluation: `source` the incremental piece-square
+/// accumulator, which fits `i16` by itself. Saturating is exact for an accumulator lane, not an
+/// approximation: a lane is only ever read as an activation, clamped to `0..=one` first, and `one`
+/// is within `i16`.
 pub(crate) fn add_rows_saturating_i16_avx2(destination: &mut [i16], source: &[i16], rows: &[i16], added: &[u16]) {
     use std::arch::x86_64::{
         __m128i, __m256i, _mm256_add_epi32, _mm256_cvtepi16_epi32, _mm256_packs_epi32, _mm256_permute4x64_epi64,

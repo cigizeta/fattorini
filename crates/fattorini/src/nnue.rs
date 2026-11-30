@@ -1343,6 +1343,33 @@ fn push_threat_rows(halfk: Option<halfk::Layout>, defence: bool, board: &Board, 
     }
 }
 
+/// An update's threat rows: the parent's per color, and the child's to fill.
+type ThreatRowsPair<'a> = (&'a [Vec<u16>; 2], &'a mut [Vec<u16>; 2]);
+
+/// The rows in `after` but not `before` onto `added`, those in `before` but not `after` onto
+/// `removed`: both sorted, each row once.
+fn diff_sorted_rows(before: &[u16], after: &[u16], added: &mut Vec<usize>, removed: &mut Vec<usize>) {
+    let (mut i, mut j) = (0, 0);
+    while i < before.len() && j < after.len() {
+        match before[i].cmp(&after[j]) {
+            std::cmp::Ordering::Less => {
+                removed.push(before[i] as usize);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                added.push(after[j] as usize);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    removed.extend(before[i..].iter().map(|&row| row as usize));
+    added.extend(after[j..].iter().map(|&row| row as usize));
+}
+
 /// `perspective`'s halfk king bucket in `board` under `layout`, and whether its view is mirrored
 /// (`halfk::Layout::king_bucket`).
 fn halfk_king(layout: halfk::Layout, board: &Board, perspective: Color) -> (usize, bool) {
@@ -1426,11 +1453,15 @@ thread_local! {
 }
 
 thread_local! {
-    /// A psq_threats evaluation's two accumulators with their threat rows added, per thread, so the
-    /// search's own per-ply accumulators stay piece-square only; and its threat rows, reused, not
-    /// allocated at every evaluation (a quarter of one, measured 2026-10-29 by `nnue_bench
-    /// --threat-parts`).
+    /// A threats network's evaluation (without defence) its two accumulators with their threat
+    /// rows added, per thread, so the search's own per-ply accumulators stay piece-square only;
+    /// and its threat rows, reused, not allocated at every evaluation (a quarter of one, measured
+    /// 2026-10-29 by `nnue_bench --threat-parts`).
     static THREAT_SCRATCH: RefCell<(Vec<i16>, Vec<i16>, Vec<u16>)> = const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+
+    /// An update's added and removed rows, pieces and threats together, per thread, reused rather
+    /// than allocated at every move.
+    static THREAT_DELTAS: RefCell<(Vec<usize>, Vec<usize>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 
     /// A quantized first hidden layer's input activations, computed once per evaluation and read by
     /// every group of eight rows. Per thread, sized on the first evaluation and reused after it,
@@ -1741,9 +1772,10 @@ impl QuantizedPsqNetwork {
     /// at its worst), so the accumulator never overflows but may use less of its range than it
     /// could.
     ///
-    /// A psq_threats network's threat rows are not in the bound: they are never kept in the
-    /// incremental `i16` accumulator, only added at evaluation, in `i32`, saturating
-    /// (`add_rows_saturating_i16_avx2`). Counting them in, up to 128 rows at their largest, refused
+    /// A psq_threats network's threat rows are not in the bound: added at evaluation in `i32`,
+    /// saturating, or for a defence network summed in the accumulator, wrapping
+    /// (`refresh_by_color`), measured instead: no lane of a threats network's left `i16` over 94,565
+    /// positions of a duel (2026-11-30). Counting them in, up to 128 rows at their largest, refused
     /// dorothy's generation 1 (2026-10-16) though no position comes near it. Each of their weights
     /// must still fit `i16` once scaled, which the narrower bound no longer implies.
     ///
@@ -1937,7 +1969,7 @@ impl QuantizedPsqNetwork {
 
     /// One perspective's whole quantized accumulator from scratch, threats included, each lane
     /// widened to `i32` so that a caller can check it against the `i16` range: with threats, the
-    /// sum may exceed it, and is saturated where read. The reference the incremental path is tested
+    /// sum may exceed it, and the engine wraps or saturates it (`narrow_lane`). The reference the incremental path is tested
     /// against.
     pub fn refresh(&self, board: &Board, perspective: Color) -> Vec<i32> {
         let dim = self.embedding_dim;
@@ -1957,12 +1989,24 @@ impl QuantizedPsqNetwork {
 
     /// Both piece-square accumulators from scratch, indexed by color (`[White, Black]`), not
     /// own/opponent: an accumulator belongs to a fixed color, so a move never swaps them, and only
-    /// the order they are read in depends on the side to move. The threats are not in them:
-    /// `evaluate_by_color_cp` adds those.
+    /// the order they are read in depends on the side to move.
+    ///
+    /// A defence network's threat rows are in them (`threats_in_accumulator`), with wrapping adds
+    /// as every row: integer sums modulo 2^16 do not depend on their order, so every incremental
+    /// path equals this one to the bit. Wrapping, not saturating, as Stockfish, Reckless and Gaia
+    /// sum their threats: on a threats network's 94,565 positions of a 10+0.1 duel (2026-11-30),
+    /// not one of its 96.8 million lanes left `i16` (`threat_lanes_out_of_i16`). Updated per move,
+    /// they made a defence network's search 5% faster; a network with threats alone, about 1.8 rows
+    /// a perspective against defence's 8.8, lost 1.4%, so its threats stay out of these, added at
+    /// evaluation by `evaluate_by_color_cp`.
     pub fn refresh_by_color(&self, board: &Board) -> [Vec<i16>; 2] {
         [Color::White, Color::Black].map(|perspective| {
             let mut accumulator = self.transform_bias.clone();
-            for row in piece_square_active_rows(self.halfk, self.halfk_state, board, perspective) {
+            let mut rows = piece_square_active_rows(self.halfk, self.halfk_state, board, perspective);
+            if self.threats_in_accumulator() {
+                push_threat_rows(self.halfk, self.defence, board, perspective, &mut rows);
+            }
+            for row in rows {
                 self.add_row(&mut accumulator, row as usize);
             }
             accumulator
@@ -2030,8 +2074,51 @@ impl QuantizedPsqNetwork {
     /// For a halfk network, a perspective whose king changed bucket or mirror has every piece row
     /// changed, so it is refreshed instead (`refresh_through_cache`); the other updates as psq's,
     /// a king move inside its bucket included (its own row out and in).
+    ///
+    /// With threats, the parent's threat rows are found from scratch here; the search keeps them
+    /// per ply instead (`update_with_move_and_threats`).
     pub fn update(&self, parent_accumulators: &[Vec<i16>; 2], child_accumulators: &mut [Vec<i16>; 2], parent: &Board, child: &Board) {
-        self.update_from(parent_accumulators, child_accumulators, parent, child, None);
+        if !self.threats_in_accumulator() {
+            return self.update_from::<false>(parent_accumulators, child_accumulators, parent, child, None, None);
+        }
+        let parent_rows = self.threat_rows_by_color(parent);
+        let mut child_rows = [Vec::new(), Vec::new()];
+        self.update_from::<true>(parent_accumulators, child_accumulators, parent, child, None, Some((&parent_rows, &mut child_rows)));
+    }
+
+    /// Whether the accumulators sum the threat rows, updated per move (`refresh_by_color`): a
+    /// defence network's. Any other threats network adds them at evaluation.
+    pub fn threats_in_accumulator(&self) -> bool {
+        self.threats && self.defence
+    }
+
+    /// Each perspective's threat rows of `board`, sorted, `[White, Black]`: what
+    /// `update_with_move_and_threats` takes for the parent. Empty unless `threats_in_accumulator`.
+    pub fn threat_rows_by_color(&self, board: &Board) -> [Vec<u16>; 2] {
+        [Color::White, Color::Black].map(|perspective| {
+            let mut rows = Vec::new();
+            if self.threats_in_accumulator() {
+                push_threat_rows(self.halfk, self.defence, board, perspective, &mut rows);
+                rows.sort_unstable();
+            }
+            rows
+        })
+    }
+
+    /// `update_with_move` for a network with threats: `parent_rows` are the parent's threat rows
+    /// (`threat_rows_by_color`), `child_rows` set to the child's. Only the rows that differ are
+    /// subtracted and added, in the same pass as the piece rows, so threats cost no pass of their
+    /// own. Finding them stays from scratch, a bitboard loop.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_move_and_threats(
+        &self, parent_accumulators: &[Vec<i16>; 2], child_accumulators: &mut [Vec<i16>; 2], parent_rows: &[Vec<u16>; 2],
+        child_rows: &mut [Vec<u16>; 2], parent: &Board, child: &Board, mv: Option<Move>,
+    ) {
+        let pieces = mv.map_or_else(PieceChanges::empty, |mv| PieceChanges::of_move(parent, mv));
+        if !self.threats_in_accumulator() {
+            return self.update_from::<false>(parent_accumulators, child_accumulators, parent, child, Some(&pieces), None);
+        }
+        self.update_from::<true>(parent_accumulators, child_accumulators, parent, child, Some(&pieces), Some((parent_rows, child_rows)));
     }
 
     /// `update` for `child` reached from `parent` by `mv`, `None` for a null move: the piece rows
@@ -2041,14 +2128,22 @@ impl QuantizedPsqNetwork {
     pub fn update_with_move(
         &self, parent_accumulators: &[Vec<i16>; 2], child_accumulators: &mut [Vec<i16>; 2], parent: &Board, child: &Board, mv: Option<Move>,
     ) {
-        let pieces = mv.map_or_else(PieceChanges::empty, |mv| PieceChanges::of_move(parent, mv));
-        self.update_from(parent_accumulators, child_accumulators, parent, child, Some(&pieces));
+        if !self.threats_in_accumulator() {
+            let pieces = mv.map_or_else(PieceChanges::empty, |mv| PieceChanges::of_move(parent, mv));
+            return self.update_from::<false>(parent_accumulators, child_accumulators, parent, child, Some(&pieces), None);
+        }
+        let parent_rows = self.threat_rows_by_color(parent);
+        let mut child_rows = [Vec::new(), Vec::new()];
+        self.update_with_move_and_threats(parent_accumulators, child_accumulators, &parent_rows, &mut child_rows, parent, child, mv);
     }
 
-    /// `update`'s body: the piece rows from `pieces` when given, else from the boards' difference.
-    fn update_from(
+    /// `update`'s body: the piece rows from `pieces` when given, else from the boards' difference;
+    /// with `threats`, the parent's threat rows and the child's to fill, their difference applied too.
+    /// `THREATS` says whether `threats` is given, so a network without them compiles its own copy
+    /// with no threat code: one shared copy cost the champion 2% of its search (2026-11-30).
+    fn update_from<const THREATS: bool>(
         &self, parent_accumulators: &[Vec<i16>; 2], child_accumulators: &mut [Vec<i16>; 2], parent: &Board, child: &Board,
-        pieces: Option<&PieceChanges>,
+        pieces: Option<&PieceChanges>, mut threats: Option<ThreatRowsPair<'_>>,
     ) {
         let mut refreshed = [false; 2];
         let changes = if let Some(layout) = self.halfk {
@@ -2091,6 +2186,32 @@ impl QuantizedPsqNetwork {
         };
         for perspective in [Color::White, Color::Black] {
             let index = perspective as usize;
+            if !THREATS {
+                // No threat code in this copy.
+            } else if let Some((parent_rows, child_rows)) = &mut threats {
+                let rows = &mut child_rows[index];
+                rows.clear();
+                push_threat_rows(self.halfk, self.defence, child, perspective, rows);
+                rows.sort_unstable();
+                if refreshed[index] {
+                    // The refresh cache holds piece rows only; the threats go on top.
+                    for &row in rows.iter() {
+                        self.add_row(&mut child_accumulators[index], row as usize);
+                    }
+                    continue;
+                }
+                THREAT_DELTAS.with(|deltas| {
+                    let mut deltas = deltas.borrow_mut();
+                    let (added, removed) = &mut *deltas;
+                    added.clear();
+                    removed.clear();
+                    added.extend_from_slice(changes.added(perspective));
+                    removed.extend_from_slice(changes.removed(perspective));
+                    diff_sorted_rows(&parent_rows[index], rows, added, removed);
+                    update_i16_avx2(&mut child_accumulators[index], &parent_accumulators[index], &self.transform, added, removed);
+                });
+                continue;
+            }
             if refreshed[index] {
                 continue;
             }
@@ -2109,14 +2230,15 @@ impl QuantizedPsqNetwork {
         add_assign_i16_avx2(accumulator, &self.transform[start..start + self.embedding_dim]);
     }
 
-    /// The value of `board` in centipawns from its piece-square accumulators indexed by color, the
-    /// side to move's first; for a psq_threats network, each with its threat rows added first.
-    /// Vectorized where the shapes allow (`evaluate_lanes`).
+    /// The value of `board` in centipawns from its accumulators indexed by color, the side to
+    /// move's first. A defence network's threat rows are in them already (`refresh_by_color`);
+    /// any other threats network's are added here, in `i32` and saturated. Vectorized where the
+    /// shapes allow (`evaluate_lanes`).
     pub fn evaluate_by_color_cp(&self, accumulators: &[Vec<i16>; 2], board: &Board) -> i32 {
         let side_to_move = board.side_to_move();
         let own = &accumulators[side_to_move as usize];
         let opponent = &accumulators[side_to_move.opposite() as usize];
-        if !self.threats {
+        if !self.threats || self.threats_in_accumulator() {
             return centipawns(self.output_scale * self.evaluate_lanes(own, opponent, true, self.buckets(board)));
         }
         THREAT_SCRATCH.with(|scratch| {
@@ -2133,6 +2255,25 @@ impl QuantizedPsqNetwork {
             }
             centipawns(self.output_scale * self.evaluate_lanes(own_with_threats, opponent_with_threats, true, self.buckets(board)))
         })
+    }
+
+    /// A whole accumulator summed in `i32` (`refresh`) narrowed to `i16` as the engine's path
+    /// narrows it: wrapped where the accumulators sum the threats, saturated where the evaluation
+    /// adds them. Both exact against the engine, since a lane is read only as an activation.
+    fn narrow_lane(&self, lane: i32) -> i16 {
+        if self.threats_in_accumulator() {
+            lane as i16
+        } else {
+            lane.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+        }
+    }
+
+    /// For each perspective of `board`, how many lanes of its whole accumulator, threats included,
+    /// summed exactly in `i32` (`refresh`), fall outside `i16`: the lanes the engine's wrapping
+    /// accumulators get wrong. What justifies summing threats with wrapping adds.
+    pub fn threat_lanes_out_of_i16(&self, board: &Board) -> [usize; 2] {
+        [Color::White, Color::Black]
+            .map(|perspective| self.refresh(board, perspective).iter().filter(|&&sum| sum < i16::MIN as i32 || sum > i16::MAX as i32).count())
     }
 
     /// `board`'s stack buckets (`stack_buckets::buckets_of_board`) for a stack network, its kings
@@ -2603,11 +2744,7 @@ impl QuantizedPsqNetwork {
     /// throughout: the reference every incremental and vectorized path must equal exactly.
     pub fn evaluate_pawns(&self, board: &Board) -> f32 {
         let side_to_move = board.side_to_move();
-        // Saturating, as the engine's path adds the threat rows: exact, since a lane is read only as
-        // an activation, clamped to `0..=accumulator_one()` within `i16`.
-        let narrow = |lanes: Vec<i32>| -> Vec<i16> {
-            lanes.into_iter().map(|lane| lane.clamp(i16::MIN as i32, i16::MAX as i32) as i16).collect()
-        };
+        let narrow = |lanes: Vec<i32>| -> Vec<i16> { lanes.into_iter().map(|lane| self.narrow_lane(lane)).collect() };
         let own = narrow(self.refresh(board, side_to_move));
         let opponent = narrow(self.refresh(board, side_to_move.opposite()));
         self.evaluate_lanes(&own, &opponent, false, self.buckets(board))
@@ -2641,11 +2778,11 @@ impl QuantizedPsqNetwork {
         let side_to_move = board.side_to_move();
         let mut inputs = Vec::new();
         for perspective in [side_to_move, side_to_move.opposite()] {
-            // Saturated to i16 first, as the engine's path adds the threat rows.
+            // Narrowed to i16 first, as the engine's path narrows it.
             let activations: Vec<i32> = self
                 .refresh(board, perspective)
                 .into_iter()
-                .map(|lane| self.activation_of(lane.clamp(i16::MIN as i32, i16::MAX as i32) as i16))
+                .map(|lane| self.activation_of(self.narrow_lane(lane)))
                 .collect();
             let (a, b) = if self.pairwise { activations.split_at(activations.len() / 2) } else { (&activations[..], &activations[..]) };
             inputs.extend(a.iter().zip(b).map(|(&a, &b)| product_of(a, b) as i16));
@@ -6002,9 +6139,15 @@ pub(crate) mod tests {
             for network in [&first, &second, &first] {
                 for board in &boards {
                     let expected = network.refresh_by_color(board);
+                    let threat_rows = network.threat_rows_by_color(board);
                     for perspective in [Color::White, Color::Black] {
                         let mut accumulator = vec![0i16; 32];
                         network.refresh_through_cache(layout, &mut accumulator, board, perspective);
+                        // The cache holds piece rows only; an update adds a defence network's
+                        // threats on top (none here: these networks add theirs at evaluation).
+                        for &row in &threat_rows[perspective as usize] {
+                            network.add_row(&mut accumulator, row as usize);
+                        }
                         assert_eq!(accumulator, expected[perspective as usize], "{layout:?}: {}", board.to_fen(1));
                     }
                 }

@@ -2322,6 +2322,10 @@ fn main() {
         threat_parts(psq_network, quantized, &parts_boards, &network, depth.unwrap_or(9));
         return;
     }
+    if let Some(at) = arguments.iter().position(|argument| argument == "--threat-overflow") {
+        threat_overflow(quantized, &selection_positions(&games_dir(at, "--threat-overflow")));
+        return;
+    }
     if let Some(at) = arguments.iter().position(|argument| argument == "--first-layer") {
         let dir = arguments.get(at + 1).filter(|value| !value.starts_with("--") && !value.ends_with(".nnue"));
         let layer_boards = dir.map_or_else(|| boards.clone(), |dir| selection_positions(dir));
@@ -2547,6 +2551,28 @@ fn search_share(network: &Network, depth: u32, whole: f64, part: Option<f64>) {
         ),
         None => println!("  search to depth {depth}: {nodes} nodes in {seconds:.2} s; evaluation at most {evaluation_share:.1}% of it"),
     }
+}
+
+/// `--threat-overflow <dir>`: on the positions of the games under `dir`, how many accumulator lanes
+/// plus threat rows leave `i16` (`threat_lanes_out_of_i16`), the lanes a wrapping sum would get
+/// wrong (threat-shared-accumulator-implementation.md, step 1).
+fn threat_overflow(quantized: &QuantizedPsqNetwork, boards: &[Board]) {
+    assert!(!boards.is_empty(), "no positions found");
+    let (mut lanes_out, mut perspectives_out, mut positions_out) = (0usize, 0usize, 0usize);
+    let mut largest = 0usize;
+    for board in boards {
+        let counts = quantized.threat_lanes_out_of_i16(board);
+        lanes_out += counts[0] + counts[1];
+        perspectives_out += counts.iter().filter(|&&count| count > 0).count();
+        positions_out += usize::from(counts[0] + counts[1] > 0);
+        largest = largest.max(counts[0].max(counts[1]));
+    }
+    let lanes = 2 * boards.len() * quantized.refresh_by_color(&boards[0])[0].len();
+    println!("threat overflow over {} positions, {lanes} lanes:", boards.len());
+    println!("  lanes outside i16:        {lanes_out}");
+    println!("  perspectives with any:    {perspectives_out}");
+    println!("  positions with any:       {positions_out}");
+    println!("  most in one perspective:  {largest}");
 }
 
 /// `--threat-parts` for a halfk network (threat-defence-implementation.md, step 3): its threat rows
