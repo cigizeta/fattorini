@@ -1,5 +1,6 @@
-/* The mini CPW's one stylesheet. Colours are the logo's (logo/logo-*-small.svg, beside this file): cream, deep green
-   and brass in light; deep green, cream and brass in dark. */
+/* The site's one stylesheet, the homepage's and the wiki's. Colours are the logo's
+   (logo/logo-*-small.svg, beside this file): cream, deep green and brass in light; deep green,
+   cream and brass in dark. The top bar and the homepage's hero follow stockfishchess.org's layout. */
 
 :root {
   --bg: #f4efe2;
@@ -11,6 +12,7 @@
   --rule: #ddd4bf;
   --code-bg: #ebe4d2;
   --link-blue: #0072b2;
+  --glow: rgba(138, 102, 38, 0.22);
   color-scheme: light;
 }
 
@@ -25,34 +27,87 @@
     --rule: #34503f;
     --code-bg: #2a4335;
     --link-blue: #56b4e9;
+    --glow: rgba(201, 160, 78, 0.28);
     color-scheme: dark;
   }
 }
 
 * { box-sizing: border-box; }
 
+/* The whole site in one centred column, as stockfishchess.org: the top bar, the hero and the
+   footer share its edges. The background still fills the window: the body's paints the canvas. */
 body {
-  margin: 0;
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
   background: var(--bg);
   color: var(--text);
   /* Generic families only, never a named font: the system's own interface font. */
   font: 17px/1.6 system-ui, sans-serif;
 }
 
+a { color: var(--accent); text-underline-offset: 0.15em; }
+a:hover { color: var(--brass); }
+
+/* The top bar, on every page: the small logo and the name left, a link home; four links right. */
+.topbar { border-bottom: 1px solid var(--rule); }
+.topbar-inner {
+  padding: 0.75rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: bold;
+  text-decoration: none;
+}
+.brand img { width: 32px; height: 32px; }
+.nav { display: flex; flex-wrap: wrap; gap: 0 1.25rem; list-style: none; margin: 0; padding: 0; }
+.nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+}
+.nav a:hover { color: var(--brass); }
+.nav a[aria-current="page"] { color: var(--brass); }
+/* A link leaving the site carries a small arrow, as Stockfish's Docs and Fishtest. */
+.nav a.out::after { content: "\2197"; margin-left: 0.2em; font-size: 0.8em; color: var(--muted); }
+
+/* The homepage's hero: the words left, the large logo right on its glow; stacked on a phone. */
+.hero {
+  padding: 3.5rem 0 3rem;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  align-items: center;
+  gap: 2rem;
+}
+.hero-name { margin: 0; color: var(--brass); font-size: 3.4rem; line-height: 1.1; }
+.hero-tagline { margin: 2rem 0 0; color: var(--muted); font-size: 1.25rem; }
+.hero-logo {
+  display: flex;
+  justify-content: center;
+  background: radial-gradient(closest-side, var(--glow), transparent);
+  padding: 1.5rem;
+}
+.hero-logo img { width: 100%; max-width: 320px; height: auto; }
+
+/* A narrow column below the hero, and the wiki's page. */
 .page {
   max-width: 44rem;
   margin: 0 auto;
-  padding: 0 1rem 3rem;
+  padding-bottom: 1rem;
 }
-
-/* Header: the logo and name, then the four topics. */
-.site-header {
-  border-bottom: 1px solid var(--rule);
-  margin-bottom: 2rem;
-  padding: 1.25rem 0 0.75rem;
-}
-.site-header { text-align: center; }
-.site-title { margin: 0; }
 
 /* The contents: a fold that opens on a tap (<details>, no script), the same on every screen.
    Each entry a full-width link at least 44px tall, a finger's size. */
@@ -80,35 +135,6 @@ body {
 }
 .chapters a:hover { color: var(--brass); background: var(--code-bg); }
 
-/* A subpage's header: a link back home. */
-.page-header {
-  border-bottom: 1px solid var(--rule);
-  margin-bottom: 2rem;
-  padding: 1rem 0 0.75rem;
-}
-.home-link {
-  color: var(--accent);
-  font-weight: bold;
-  text-decoration: none;
-}
-.home-link::before { content: "\2190  "; }
-
-/* The large logo on top, centred, as in the README. */
-.hero { text-align: center; padding-top: 1.5rem; }
-.hero img { width: 240px; max-width: 70%; height: auto; }
-.site-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  margin-top: 0.75rem;
-  font-size: 0.95rem;
-}
-
-a { color: var(--accent); text-underline-offset: 0.15em; }
-a:hover { color: var(--brass); }
-.site-nav a { text-decoration: none; }
-.site-nav a[aria-current="page"] { color: var(--brass); font-weight: bold; }
-
 h1, h2, h3 {
   color: var(--accent);
   line-height: 1.25;
@@ -119,8 +145,14 @@ h3 { font-size: 1.1rem; margin: 1.75rem 0 0.5rem; }
 
 .lead { font-size: 1.1rem; }
 
+/* The line between the hero and the wiki, the column's full width. */
+.divider { border: 0; border-top: 1px solid var(--rule); margin: 0 0 1rem; }
+.section-title { font-size: 1.7rem; text-align: center; }
+
 /* A chapter heading: its title left, a link back to the top right-aligned. */
-h2.chapter {
+.chapter {
+  font-size: 1.35rem;
+  margin: 2.25rem 0 0.75rem;
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -136,8 +168,7 @@ h2.chapter {
 }
 .to-top::after { content: " \2191"; }
 
-/* Contents: one list per topic, each entry a title and one line. An entry not yet written is
-   plain text, muted, never a link. */
+/* Contents: one list per topic, each entry a title and one line. */
 .contents { list-style: none; padding: 0 0 0 1.5rem; margin: 0; }
 .contents li {
   padding: 0.55rem 0;
@@ -172,6 +203,13 @@ pre code { padding: 0; background: none; }
   padding-top: 1rem;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+@media (max-width: 44rem) {
+  .hero { grid-template-columns: 1fr; padding-top: 2rem; gap: 1rem; }
+  .hero-logo { order: -1; }
+  .hero-logo img { max-width: 200px; }
+  .hero-name { font-size: 2.6rem; }
 }
 
 @media (max-width: 30rem) {

@@ -61,6 +61,8 @@ and the Lichess bot is seldom online, so a challenge button would mostly fail.
 
 ## Publishing (GitHub Pages)
 
+- **2026-11-30 (homepage.md):** the wiki's contents are now part of `docs/index.html`,
+  Fattorini's homepage, after its hero, under `#inside`; the paths below still hold.
 - `docs/` on `main`: `index.html`, `style.css`, one folder per topic, `.nojekyll` (served as is).
   A file's path under `docs/` is its address under the site's root.
 - Relative links only (the site lives under the repository's name, not at the domain's root).

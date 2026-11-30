@@ -6,6 +6,9 @@ changed, dropped where nothing uses it, and new techniques added.
 
 ## Layout
 
+**2026-11-30 (homepage.md):** the wiki's contents are now part of `docs/index.html`, Fattorini's
+homepage, after its hero, under `#inside`; the layout below still holds.
+
 ```text
 docs/
   .nojekyll

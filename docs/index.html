@@ -3,37 +3,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Inside Fattorini</title>
-  <meta name="description" content="The techniques the Fattorini chess engine uses, from its neural network and its training to its search and tuning, each explained in plain terms and pseudocode.">
+  <title>Fattorini</title>
+  <meta name="description" content="Fattorini, a UCI chess engine written in Rust, whose neural networks are trained on a limited compute budget, and the techniques it uses, each explained in plain terms and pseudocode.">
   <link rel="icon" href="logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="page" id="top">
 
-<div class="hero">
-  <picture>
-    <source srcset="logo/logo-dark-large.svg" media="(prefers-color-scheme: dark)">
-    <img src="logo/logo-light-large.svg" alt="Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock">
-  </picture>
+<header class="topbar" id="top">
+<div class="topbar-inner">
+  <a class="brand" href="index.html" aria-current="page">
+    <picture>
+      <source srcset="logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases/latest">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
 </div>
-
-<header class="site-header">
-  <h1 class="site-title">Inside Fattorini</h1>
 </header>
 
 <main>
 
-<p class="lead"><a href="https://github.com/cigizeta/fattorini">Fattorini</a> is a chess engine:
-a program that plays chess, talking to chess interfaces through the UCI protocol. It is written in
-Rust, and its neural networks are trained on a limited compute
-budget. It is named after Antonio Fattorini, an Italian immigrant to Yorkshire whose
-<a href="https://en.wikipedia.org/wiki/Fattorini_%26_Sons">family's business</a> is credited with
-making the first chess clock in 1883.</p>
+<section class="hero">
+  <div>
+    <h1 class="hero-name">Fattorini</h1>
+    <p class="hero-tagline">Free and open source, written in Rust, its neural networks trained on a
+    limited compute budget. It speaks UCI, so it plays in any chess interface.</p>
+  </div>
+  <div class="hero-logo">
+    <picture>
+      <source srcset="logo/logo-dark-large.svg" media="(prefers-color-scheme: dark)">
+      <img src="logo/logo-light-large.svg" alt="Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock">
+    </picture>
+  </div>
+</section>
 
-<p>This site is a small chess programming wiki, restricted to the techniques Fattorini uses,
-each explained in plain terms first, then precisely, with a formula or a little pseudocode.</p>
+<hr class="divider">
+
+<div class="page">
+
+<h2 id="inside" class="section-title">Inside Fattorini</h2>
+
+<p class="lead">A small chess programming wiki, restricted to the techniques Fattorini uses, each
+explained in plain terms first, then precisely, with a formula or a little pseudocode.</p>
 
 <nav aria-label="Contents">
 <details class="toc" open>
@@ -48,7 +68,7 @@ each explained in plain terms first, then precisely, with a formula or a little 
 </details>
 </nav>
 
-<h2 id="evaluation" class="chapter">Evaluation <a class="to-top" href="#top">Top</a></h2>
+<h3 id="evaluation" class="chapter">Evaluation <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
   <li class="soon"><span class="title">PeSTO</span><span class="what">A hand-crafted evaluation: tapered piece-square tables, the fixed opponent for new networks.</span></li>
   <li class="soon"><span class="title">The accumulator</span><span class="what">The sparse first layer, updated move by move, one copy per side.</span></li>
@@ -60,9 +80,10 @@ each explained in plain terms first, then precisely, with a formula or a little 
   <li class="soon"><span class="title">Pairwise products</span><span class="what">Halves of the first layer multiplied together.</span></li>
   <li class="soon"><span class="title">Hidden layers</span><span class="what">The small dense layers from the first layer to the score.</span></li>
   <li class="soon"><span class="title">Quantization</span><span class="what">Integer weights and vector instructions for fast inference.</span></li>
-  <li class="soon"><span class="title">Expected score, expected value and centipawns</span><span class="what">Converting between them, on Elo's scale.</span></li></ul>
+  <li class="soon"><span class="title">Expected score, expected value and centipawns</span><span class="what">Converting between them, on Elo's scale.</span></li>
+</ul>
 
-<h2 id="training" class="chapter">Training <a class="to-top" href="#top">Top</a></h2>
+<h3 id="training" class="chapter">Training <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
   <li class="soon"><span class="title">Lc0's games as data</span><span class="what">Positions and evaluations taken from another engine's training games.</span></li>
   <li class="soon"><span class="title">Labels</span><span class="what">Blending a position's evaluation with its game's result.</span></li>
@@ -72,7 +93,7 @@ each explained in plain terms first, then precisely, with a formula or a little 
   <li class="soon"><span class="title">Bounding the first layer</span><span class="what">Keeping weights small enough for integer inference.</span></li>
 </ul>
 
-<h2 id="search" class="chapter">Search <a class="to-top" href="#top">Top</a></h2>
+<h3 id="search" class="chapter">Search <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
   <li class="soon"><span class="title">Terminal positions</span><span class="what">Mate, stalemate, repetition, the fifty-move rule, insufficient material.</span></li>
   <li class="soon"><span class="title">Alpha-beta</span><span class="what">Negamax, fail-soft alpha-beta, principal variation search.</span></li>
@@ -92,25 +113,26 @@ each explained in plain terms first, then precisely, with a formula or a little 
   <li class="soon"><span class="title">Opening books</span><span class="what">Books built from games, their lines judged by search.</span></li>
 </ul>
 
-<h2 id="tuning" class="chapter">Tuning <a class="to-top" href="#top">Top</a></h2>
+<h3 id="tuning" class="chapter">Tuning <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
   <li class="soon"><span class="title">SPSA</span><span class="what">Tuning many search constants at once from game results.</span></li>
   <li class="soon"><span class="title">The pawn scale</span><span class="what">What a pawn is worth in the network's unit, and how the search's margins follow it.</span></li>
 </ul>
 
-<h2 id="trials" class="chapter">Trials <a class="to-top" href="#top">Top</a></h2>
+<h3 id="trials" class="chapter">Trials <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
   <li class="soon"><span class="title">Testing games</span><span class="what">Unbalanced starting positions, colour-reversed pairs, adjudication.</span></li>
   <li class="soon"><span class="title">Elo</span><span class="what">Ratings from game results, and their error.</span></li>
   <li class="soon"><span class="title">Sequential testing</span><span class="what">Stopping a match as soon as the result is clear.</span></li>
-  <li class="soon"><span class="title">Round robin and gate</span><span class="what">Choosing the best of several networks, then checking it.</span></li></ul>
+  <li class="soon"><span class="title">Round robin and gate</span><span class="what">Choosing the best of several networks, then checking it.</span></li>
+</ul>
+
+</div>
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-25. Part of <a href="https://github.com/cigizeta/fattorini">Fattorini</a>,
-  free software under the GNU AGPLv3.
+  Last revised 2026-11-30. Free software under the GNU AGPLv3.
 </footer>
 
-</div>
 </body>
 </html>

@@ -26,7 +26,8 @@ limited compute budget. Each release ships as a single Windows `.exe` with the n
 about 3250 on CCRL Blitz's scale, by Fattorini's own estimate (below).
 
 How Fattorini works, technique by technique, from its networks and their training to its search, is
-explained in its companion website, [Inside Fattorini](https://cigizeta.github.io/fattorini/).
+explained in [Inside Fattorini](https://cigizeta.github.io/fattorini/#inside), a small wiki on
+[Fattorini's homepage](https://cigizeta.github.io/fattorini/).
 
 To build Fattorini or train its networks, see [DEV.md](DEV.md).
 
