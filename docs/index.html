@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fattorini</title>
-  <meta name="description" content="Fattorini, a UCI chess engine written in Rust, whose neural networks are trained on a limited compute budget, and the techniques it uses, each explained in plain terms and pseudocode.">
+  <meta name="description" content="Fattorini, a UCI chess engine written in Rust, whose neural networks are trained on a limited compute budget, and the techniques it uses, each explained briefly in plain terms.">
   <link rel="icon" href="logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="style.css">
@@ -13,13 +13,13 @@
 
 <header class="topbar" id="top">
 <div class="topbar-inner">
-  <a class="brand" href="index.html" aria-current="page">
+  <div class="brand">
     <picture>
       <source srcset="logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
       <img src="logo/logo-light-small.svg" alt="">
     </picture>
     Fattorini
-  </a>
+  </div>
   <nav aria-label="Site">
   <ul class="nav">
     <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
@@ -35,8 +35,7 @@
 <section class="hero">
   <div>
     <h1 class="hero-name">Fattorini</h1>
-    <p class="hero-tagline">Free and open source, written in Rust, its neural networks trained on a
-    limited compute budget. It speaks UCI, so it plays in any chess interface.</p>
+    <p class="hero-tagline">UCI chess engine written in Rust.</p>
   </div>
   <div class="hero-logo">
     <picture>
@@ -48,10 +47,15 @@
 
 <div class="page">
 
-<p id="inside" class="lead">Fattorini is a chess engine: a program that plays chess, talking to
-chess interfaces through the UCI protocol. It judges positions with a neural network, trained on
-positions from Lc0's games, and chooses its moves with an alpha-beta search. What follows is a
-brief explanation of the techniques it uses.</p>
+<p id="inside" class="lead">Fattorini is a chess engine named after Antonio Fattorini, an Italian
+immigrant to Yorkshire whose
+<a href="https://en.wikipedia.org/wiki/Fattorini_%26_Sons">family's business</a> is credited with
+making the first chess clock in 1883. Its evaluation networks are trained on a
+limited compute budget.</p>
+
+<p class="lead">The pages below explain, briefly and in plain terms, the techniques Fattorini uses:
+how its network judges a position, how that network is trained, how its search chooses a move,
+and how both are tuned and tested.</p>
 
 <nav aria-label="Contents">
 <details class="toc" open>
