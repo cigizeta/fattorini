@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Null move pruning - Fattorini</title>
+  <meta name="description" content="Null move pruning: passing the turn to prove a position is good enough.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">Null move pruning</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Null move pruning</h1>
+
+<p class="lead">Null move pruning lets the side to move pass its turn, then searches the result at
+reduced depth. If the position is still good enough even after giving the opponent a free move, it
+is very likely good enough with a real one, and the node is cut without searching any move.</p>
+
+<h2>Why it works</h2>
+
+<p>In almost every chess position, having the move is an advantage: some move is better than doing
+nothing. So passing gives a lower bound on what the side to move can achieve. If that bound is
+already at or above beta, the opponent would avoid this position anyway. Proving it with a shallow
+search is far cheaper than searching every real move.</p>
+
+<h2>The idea</h2>
+
+<pre><code>if not at the root, not in check, the last move was not a null move,
+   remaining ≥ 4, the side to move has a piece other than pawns,
+   and eval ≥ beta:
+    R ← 3 + remaining / 4 + min(3, (eval - beta) / margin)
+    R ← min(R, remaining - 1)
+    make the null move: the opponent moves next
+    score ← -search(child, remaining - R, -beta, -beta + 1)
+    unmake it
+    if score ≥ beta: return score</code></pre>
+
+<p>The reduction grows with the depth left and with how far the evaluation already is above beta: a
+position comfortably winning needs less depth to confirm it. The child always keeps at least one ply
+of its own.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Zugzwang:</strong> in some positions every move makes things worse, and passing would
+  be best, but passing is not legal. Mostly these are king and pawn endings, so null move is off
+  when the side to move has only king and pawns.</li>
+  <li><strong>Never twice in a row:</strong> two passes in a row would leave the same position with
+  less depth, and prove nothing.</li>
+  <li><strong>Not near mates:</strong> a free tempo can let a king escape a mating net, so null move
+  is off when beta is a mate score.</li>
+  <li><strong>The margin</strong> per extra ply is tuned, in the network's unit.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

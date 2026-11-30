@@ -22,7 +22,7 @@
   </a>
   <nav aria-label="Site">
   <ul class="nav">
-    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases/latest">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
     <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
     <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
   </ul>
@@ -46,14 +46,12 @@
   </div>
 </section>
 
-<hr class="divider">
-
 <div class="page">
 
-<h2 id="inside" class="section-title">Inside Fattorini</h2>
-
-<p class="lead">A small chess programming wiki, restricted to the techniques Fattorini uses, each
-explained in plain terms first, then precisely, with a formula or a little pseudocode.</p>
+<p id="inside" class="lead">Fattorini is a chess engine: a program that plays chess, talking to
+chess interfaces through the UCI protocol. It judges positions with a neural network, trained on
+positions from Lc0's games, and chooses its moves with an alpha-beta search. What follows is a
+brief explanation of the techniques it uses.</p>
 
 <nav aria-label="Contents">
 <details class="toc" open>
@@ -70,68 +68,68 @@ explained in plain terms first, then precisely, with a formula or a little pseud
 
 <h3 id="evaluation" class="chapter">Evaluation <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
-  <li class="soon"><span class="title">PeSTO</span><span class="what">A hand-crafted evaluation: tapered piece-square tables, the fixed opponent for new networks.</span></li>
-  <li class="soon"><span class="title">The accumulator</span><span class="what">The sparse first layer, updated move by move, one copy per side.</span></li>
-  <li class="soon"><span class="title">Piece-square inputs</span><span class="what">One input per piece on each square.</span></li>
-  <li class="soon"><span class="title">King-relative inputs</span><span class="what">Pieces seen from each king, the board mirrored, kings grouped into buckets.</span></li>
-  <li class="soon"><span class="title">Threat inputs</span><span class="what">Which pieces attack which of the opponent's.</span></li>
-  <li class="soon"><span class="title">Factorization</span><span class="what">Inputs shared across king buckets while training, folded in at export.</span></li>
-  <li class="soon"><span class="title">Clipped and squared clipped ReLU</span><span class="what">The activations after the first layer.</span></li>
-  <li class="soon"><span class="title">Pairwise products</span><span class="what">Halves of the first layer multiplied together.</span></li>
-  <li class="soon"><span class="title">Hidden layers</span><span class="what">The small dense layers from the first layer to the score.</span></li>
-  <li class="soon"><span class="title">Quantization</span><span class="what">Integer weights and vector instructions for fast inference.</span></li>
-  <li class="soon"><span class="title">Expected score, expected value and centipawns</span><span class="what">Converting between them, on Elo's scale.</span></li>
+  <li><a class="title" href="evaluation/pesto.html">PeSTO</a><span class="what">A hand-crafted evaluation: tapered piece-square tables, the fixed opponent for new networks.</span></li>
+  <li><a class="title" href="evaluation/accumulator.html">The accumulator</a><span class="what">The sparse first layer, updated move by move, one copy per side.</span></li>
+  <li><a class="title" href="evaluation/piece-square-inputs.html">Piece-square inputs</a><span class="what">One input per piece on each square.</span></li>
+  <li><a class="title" href="evaluation/king-relative-inputs.html">King-relative inputs</a><span class="what">Pieces seen from each king, the board mirrored, kings grouped into buckets.</span></li>
+  <li><a class="title" href="evaluation/threat-inputs.html">Threat inputs</a><span class="what">Which pieces attack which of the opponent's.</span></li>
+  <li><a class="title" href="evaluation/factorization.html">Factorization</a><span class="what">Inputs shared across king buckets while training, folded in at export.</span></li>
+  <li><a class="title" href="evaluation/clipped-relu.html">Clipped and squared clipped ReLU</a><span class="what">The activations after the first layer.</span></li>
+  <li><a class="title" href="evaluation/pairwise-products.html">Pairwise products</a><span class="what">Halves of the first layer multiplied together.</span></li>
+  <li><a class="title" href="evaluation/hidden-layers.html">Hidden layers</a><span class="what">The small dense layers from the first layer to the score.</span></li>
+  <li><a class="title" href="evaluation/quantization.html">Quantization</a><span class="what">Integer weights and vector instructions for fast inference.</span></li>
+  <li><a class="title" href="evaluation/expected-score.html">Expected score, expected value and centipawns</a><span class="what">Converting between them, on Elo's scale.</span></li>
 </ul>
 
 <h3 id="training" class="chapter">Training <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
-  <li class="soon"><span class="title">Lc0's games as data</span><span class="what">Positions and evaluations taken from another engine's training games.</span></li>
-  <li class="soon"><span class="title">Labels</span><span class="what">Blending a position's evaluation with its game's result.</span></li>
-  <li class="soon"><span class="title">The lambda polyline</span><span class="what">How much the result counts, by how far the game has gone.</span></li>
-  <li class="soon"><span class="title">Loss and optimizer</span><span class="what">Cross-entropy on the win probability, AdamW, warmup.</span></li>
-  <li class="soon"><span class="title">A fixed training budget</span><span class="what">A set number of passes, a falling learning rate, checkpoints to choose from.</span></li>
-  <li class="soon"><span class="title">Bounding the first layer</span><span class="what">Keeping weights small enough for integer inference.</span></li>
+  <li><a class="title" href="training/lc0-data.html">Lc0's games as data</a><span class="what">Positions and evaluations taken from another engine's training games.</span></li>
+  <li><a class="title" href="training/labels.html">Labels</a><span class="what">Blending a position's evaluation with its game's result.</span></li>
+  <li><a class="title" href="training/lambda-polyline.html">The lambda polyline</a><span class="what">How much the result counts, by how far the game has gone.</span></li>
+  <li><a class="title" href="training/loss-and-optimizer.html">Loss and optimizer</a><span class="what">Cross-entropy on the win probability, AdamW, warmup.</span></li>
+  <li><a class="title" href="training/training-budget.html">A fixed training budget</a><span class="what">A set number of passes, a falling learning rate, checkpoints to choose from.</span></li>
+  <li><a class="title" href="training/bounding-the-first-layer.html">Bounding the first layer</a><span class="what">Keeping weights small enough for integer inference.</span></li>
 </ul>
 
 <h3 id="search" class="chapter">Search <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
-  <li class="soon"><span class="title">Terminal positions</span><span class="what">Mate, stalemate, repetition, the fifty-move rule, insufficient material.</span></li>
-  <li class="soon"><span class="title">Alpha-beta</span><span class="what">Negamax, fail-soft alpha-beta, principal variation search.</span></li>
-  <li class="soon"><span class="title">Iterative deepening</span><span class="what">Searching one ply deeper at a time, with aspiration windows.</span></li>
-  <li class="soon"><span class="title">The transposition table</span><span class="what">Remembering positions already searched.</span></li>
-  <li class="soon"><span class="title">Quiescence search</span><span class="what">Resolving captures before trusting an evaluation.</span></li>
-  <li class="soon"><span class="title">Static exchange evaluation</span><span class="what">Whether a capture sequence wins or loses material.</span></li>
-  <li class="soon"><span class="title">Move ordering</span><span class="what">Trying the best moves first, in stages.</span></li>
-  <li class="soon"><span class="title">History heuristics</span><span class="what">Learning during the search which quiet moves work.</span></li>
-  <li class="soon"><span class="title">Correction history</span><span class="what">Adjusting the evaluation by what searches found before.</span></li>
-  <li class="soon"><span class="title">Pruning</span><span class="what">Skipping moves and positions unlikely to matter.</span></li>
-  <li class="soon"><span class="title">Null move pruning</span><span class="what">Passing the turn to prove a position is good enough.</span></li>
-  <li class="soon"><span class="title">Reductions and extensions</span><span class="what">Searching some moves shallower, others deeper.</span></li>
-  <li class="soon"><span class="title">Lazy SMP</span><span class="what">Several threads sharing one transposition table.</span></li>
-  <li class="soon"><span class="title">Endgame tablebases</span><span class="what">Perfect play with few pieces left, in the search and at the root.</span></li>
-  <li class="soon"><span class="title">Time management</span><span class="what">How long to think on each move.</span></li>
-  <li class="soon"><span class="title">Opening books</span><span class="what">Books built from games, their lines judged by search.</span></li>
+  <li><a class="title" href="search/terminal-positions.html">Terminal positions</a><span class="what">Mate, stalemate, repetition, the fifty-move rule, insufficient material.</span></li>
+  <li><a class="title" href="search/alpha-beta.html">Alpha-beta</a><span class="what">Negamax, fail-soft alpha-beta, principal variation search.</span></li>
+  <li><a class="title" href="search/iterative-deepening.html">Iterative deepening</a><span class="what">Searching one ply deeper at a time, with aspiration windows.</span></li>
+  <li><a class="title" href="search/transposition-table.html">The transposition table</a><span class="what">Remembering positions already searched.</span></li>
+  <li><a class="title" href="search/quiescence-search.html">Quiescence search</a><span class="what">Resolving captures before trusting an evaluation.</span></li>
+  <li><a class="title" href="search/static-exchange-evaluation.html">Static exchange evaluation</a><span class="what">Whether a capture sequence wins or loses material.</span></li>
+  <li><a class="title" href="search/move-ordering.html">Move ordering</a><span class="what">Trying the best moves first, in stages.</span></li>
+  <li><a class="title" href="search/history-heuristics.html">History heuristics</a><span class="what">Learning during the search which quiet moves work.</span></li>
+  <li><a class="title" href="search/correction-history.html">Correction history</a><span class="what">Adjusting the evaluation by what searches found before.</span></li>
+  <li><a class="title" href="search/pruning.html">Pruning</a><span class="what">Skipping moves and positions unlikely to matter.</span></li>
+  <li><a class="title" href="search/null-move-pruning.html">Null move pruning</a><span class="what">Passing the turn to prove a position is good enough.</span></li>
+  <li><a class="title" href="search/reductions-and-extensions.html">Reductions and extensions</a><span class="what">Searching some moves shallower, others deeper.</span></li>
+  <li><a class="title" href="search/lazy-smp.html">Lazy SMP</a><span class="what">Several threads sharing one transposition table.</span></li>
+  <li><a class="title" href="search/endgame-tablebases.html">Endgame tablebases</a><span class="what">Perfect play with few pieces left, in the search and at the root.</span></li>
+  <li><a class="title" href="search/time-management.html">Time management</a><span class="what">How long to think on each move.</span></li>
+  <li><a class="title" href="search/opening-books.html">Opening books</a><span class="what">Books grown from the initial position, their lines judged by search.</span></li>
 </ul>
 
 <h3 id="tuning" class="chapter">Tuning <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
-  <li class="soon"><span class="title">SPSA</span><span class="what">Tuning many search constants at once from game results.</span></li>
-  <li class="soon"><span class="title">The pawn scale</span><span class="what">What a pawn is worth in the network's unit, and how the search's margins follow it.</span></li>
+  <li><a class="title" href="tuning/spsa.html">SPSA</a><span class="what">Tuning many search constants at once from game results.</span></li>
+  <li><a class="title" href="tuning/pawn-scale.html">The pawn scale</a><span class="what">What a pawn is worth in the network's unit, and how the search's margins follow it.</span></li>
 </ul>
 
 <h3 id="trials" class="chapter">Trials <a class="to-top" href="#top">Top</a></h3>
 <ul class="contents">
-  <li class="soon"><span class="title">Testing games</span><span class="what">Unbalanced starting positions, colour-reversed pairs, adjudication.</span></li>
-  <li class="soon"><span class="title">Elo</span><span class="what">Ratings from game results, and their error.</span></li>
-  <li class="soon"><span class="title">Sequential testing</span><span class="what">Stopping a match as soon as the result is clear.</span></li>
-  <li class="soon"><span class="title">Round robin and gate</span><span class="what">Choosing the best of several networks, then checking it.</span></li>
+  <li><a class="title" href="trials/testing-games.html">Testing games</a><span class="what">Unbalanced starting positions, colour-reversed pairs, adjudication.</span></li>
+  <li><a class="title" href="trials/elo.html">Elo</a><span class="what">Ratings from game results, and their error.</span></li>
+  <li><a class="title" href="trials/sequential-testing.html">Sequential testing</a><span class="what">Stopping a match as soon as the result is clear.</span></li>
+  <li><a class="title" href="trials/round-robin-and-gate.html">Round robin and gate</a><span class="what">Choosing the best of several networks, then checking it.</span></li>
 </ul>
 
 </div>
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30. Free software under the GNU AGPLv3.
+  Last revised 2026-11-30.
 </footer>
 
 </body>

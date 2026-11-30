@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pruning - Fattorini</title>
+  <meta name="description" content="Pruning in a chess search: skipping moves and positions unlikely to matter.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">Pruning</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Pruning</h1>
+
+<p class="lead">Alpha-beta only skips what it can prove irrelevant. Pruning goes further: it skips
+moves and whole positions that are very probably irrelevant, judged by the static evaluation or by
+how the move fared elsewhere. It risks an occasional mistake to search much deeper.</p>
+
+<h2>Why it works</h2>
+
+<p>Most of a search tree is spent on positions no sensible player would reach: a side far behind
+trying quiet moves that cannot restore the balance, or far ahead proving what is already clear. With
+little depth left, the static evaluation is a good guide to such cases. The rare position where it
+misleads costs less than the depth gained everywhere else.</p>
+
+<h2>The idea</h2>
+
+<p>Each technique has a margin, tuned, and applies only away from the root, outside check, and never
+when a mate is at stake. <code>remaining</code> is the depth left at the node, <code>eval</code> its
+corrected static evaluation.</p>
+
+<ul>
+  <li><strong>Reverse futility:</strong> with 3 plies or fewer left, if <code>eval - margin ×
+  remaining ≥ beta</code>, the node is good enough already; return without searching.</li>
+  <li><strong>Razoring:</strong> if <code>eval + margin × remaining</code> is still below alpha, drop
+  straight into <a href="quiescence-search.html">quiescence search</a>: only a capture could
+  help.</li>
+  <li><strong>Futility:</strong> with 3 plies or fewer left, a quiet move is skipped if <code>eval +
+  margin × remaining</code> cannot reach alpha.</li>
+  <li><strong>Late-move pruning:</strong> once <code>(3 + remaining²)</code> moves have been tried,
+  half as many when the position is not improving, further quiet moves are skipped.</li>
+  <li><strong>History pruning:</strong> a quiet move whose
+  <a href="history-heuristics.html">history</a> is worse than a tuned multiple of
+  <code>remaining²</code> is skipped.</li>
+  <li><strong>SEE pruning:</strong> any move that loses more than <code>margin × remaining</code> by
+  <a href="static-exchange-evaluation.html">static exchange</a> is skipped, unless it gives
+  check.</li>
+  <li><strong>Mate distance pruning:</strong> a node at ply <code>p</code> cannot do better than mate
+  in <code>p</code> plies, nor worse than being mated there; if that bound is already outside the
+  window, it is cut.</li>
+</ul>
+
+<p>The node's first move is never pruned, so every node searches at least one move. "Improving" means
+the evaluation is higher than it was two plies before, for the same side: such a position deserves
+more moves.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>The margins are the network's:</strong> each is in the evaluation's own unit, and tuned
+  together by <a href="../tuning/spsa.html">SPSA</a>. A new network with a different unit needs them
+  translated: see <a href="../tuning/pawn-scale.html">the pawn scale</a>.</li>
+  <li><strong>Zugzwang:</strong> late-move pruning, like null move, is off when the side to move has
+  only king and pawns, where every move may be bad and the one that is not must be found.</li>
+  <li><strong>Interactions:</strong> pruning techniques overlap; each is judged by games, with the
+  others in place.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

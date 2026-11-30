@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Elo - Fattorini</title>
+  <meta name="description" content="Elo: ratings from game results, and their error.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#trials">Trials</a></li>
+  <li><span aria-current="page">Elo</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Elo</h1>
+
+<p class="lead">Elo turns a match's score into a difference in strength. A 64% score means about 100
+Elo; 50% means none. The difference comes with an error, which says how much the score could move by
+luck alone.</p>
+
+<h2>Why it works</h2>
+
+<p>Elo's model says the expected score depends only on the rating difference, along a fixed curve:
+equal players score 50%, a player 400 points stronger about 91%. Inverting the curve gives a
+difference from any score between 0% and 100%. Differences add up: if A is 50 above B and B 50 above
+C, A is about 100 above C, which is what makes ratings useful across many opponents.</p>
+
+<h2>The idea</h2>
+
+<pre><code>expected_score(D) = 1 / (1 + 10^(-D / 400))
+D(score)          = -400 × log₁₀(1 / score - 1)
+
+the score's error, from P colour-reversed pairs:
+    y_i ← points in pair i / 2              0, 0.25, 0.5, 0.75 or 1
+    score ← mean of the y_i
+    sigma ← standard deviation of the y_i
+    error ← sigma / √P
+    D's margin ≈ the slope of D at score × error × 1.96     (95%)</code></pre>
+
+<p>The error is measured from the pairs themselves: draws and pairs that split 1-1 make the score
+steadier, so a match with many of them needs fewer games for the same precision.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Small differences need many games:</strong> about 800 games still leave a margin of
+  roughly ±20 Elo. A change worth 5 Elo cannot be seen in a few hundred.</li>
+  <li><strong>Self-play inflates:</strong> two versions of one engine share its blind spots, so a gain
+  measured between them is usually larger than the same gain against other engines.</li>
+  <li><strong>The scale is relative:</strong> an Elo difference from one match is not a rating on a
+  list; a list rating needs games against engines already on it.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

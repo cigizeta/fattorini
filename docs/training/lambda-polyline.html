@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The lambda polyline - Fattorini</title>
+  <meta name="description" content="The lambda polyline: how much a game's result counts in a label, measured by how far the game has gone.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#training">Training</a></li>
+  <li><span aria-current="page">The lambda polyline</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>The lambda polyline</h1>
+
+<p class="lead">How much should a game's result count in a <a href="labels.html">label</a>? Fattorini
+does not choose: it measures the best weight, lambda, from the data itself, separately for each stage
+of the game, and joins the measurements into a line.</p>
+
+<h2>Why it works</h2>
+
+<p>Think of the search's evaluation <code>s</code> and the result <code>z</code> as two witnesses to a
+position's true value, each with errors of its own, independent of each other. The best blend trusts
+each in inverse proportion to how noisy it is. Neither error can be seen directly, but what the two
+have in common can only be the true value: their covariance. So whatever of <code>s</code>'s spread
+is not shared with <code>z</code> is the search's noise, and the same for <code>z</code>.</p>
+
+<p>The answer depends on the stage of the game. Early on, a game's result is far away and noisy;
+late, it is nearly certain. A strong search stays accurate throughout, a weak one stays about
+equally wrong, so the two teachers give very different shapes.</p>
+
+<h2>The idea</h2>
+
+<pre><code>lambda* = (Var(s) - Cov(s, z)) / (Var(s) + Var(z) - 2 × Cov(s, z))
+
+split the positions into 10 stages, by progress: 0 at a game's first
+    position, 1 at its last
+for each stage: measure lambda* on its positions
+fit a line through the 10 points
+each position's lambda ← the line at its progress, kept between 0 and 1</code></pre>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>A strong teacher's shape:</strong> with Lc0's evaluations, lambda stays near 0.03 and
+  reaches 0 by the middle of the game: the formula finds almost no noise left to correct.</li>
+  <li><strong>A weak teacher's shape:</strong> with a hand-crafted evaluation as the teacher, it
+  rises from about 0.1 to nearly 1: early the search is trusted, late the result.</li>
+  <li><strong>Independence is an assumption:</strong> the formula assumes the search's errors and
+  the game's are unrelated. A game played by the same engine that searched breaks it a little, since
+  the engine's misjudgments also shape the result.</li>
+  <li><strong>Measured on the training data:</strong> the polyline belongs to one dataset; a new
+  dataset is measured again.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

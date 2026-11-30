@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Factorization - Fattorini</title>
+  <meta name="description" content="Factorization: inputs shared across king buckets while training, folded in at export.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#evaluation">Evaluation</a></li>
+  <li><span aria-current="page">Factorization</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Factorization</h1>
+
+<p class="lead">Factorization trains one extra set of piece-square weights that every king bucket
+shares, beside each bucket's own. When the network is exported, the shared set is added into every
+bucket and disappears: the engine never knows it was there.</p>
+
+<h2>Why it works</h2>
+
+<p>With <a href="king-relative-inputs.html">king-relative inputs</a>, each bucket learns its weights
+only from positions with the king in that bucket. Yet most of what a piece on a square is worth does
+not depend on the king: a knight in the centre is good whatever the king does. Without sharing,
+every bucket must learn that again on its own, and a rarely visited bucket learns it badly.</p>
+
+<p>With a shared set, every position trains the common part, and each bucket's own weights only need
+to learn how its king changes things. Rare buckets inherit the common knowledge from the start.</p>
+
+<h2>The idea</h2>
+
+<pre><code>while training, a piece on a square, king in bucket b, adds:
+    own[b][piece, square] + shared[piece, square]
+
+at export, for every bucket b:
+    weight[b][piece, square] ← own[b][piece, square] + shared[piece, square]</code></pre>
+
+<p>Because the two are only ever added, folding them gives the very same outputs, so the exported
+network has the plain king-relative layout and costs nothing extra at evaluation.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Training only:</strong> the shared weights make each training step a little slower,
+  since every active input also touches the shared row; inference is unchanged.</li>
+  <li><strong>The fold must be exact:</strong> it happens in floating point, before
+  <a href="quantization.html">quantization</a>, so the integers the engine sees already contain
+  it.</li>
+  <li><strong>The bound applies to the sum:</strong> limits on weights, such as
+  <a href="../training/bounding-the-first-layer.html">bounding the first layer</a>, must hold for
+  what the engine will use, the folded weights, not for either part alone.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

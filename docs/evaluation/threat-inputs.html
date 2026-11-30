@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Threat inputs - Fattorini</title>
+  <meta name="description" content="Threat inputs: which pieces attack which of the opponent's, as network inputs.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#evaluation">Evaluation</a></li>
+  <li><span aria-current="page">Threat inputs</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Threat inputs</h1>
+
+<p class="lead">Threat inputs tell the network which pieces attack which: one input for each pair
+of squares, 1 when a piece of one side on the first square attacks a piece of the other side on the
+second.</p>
+
+<h2>Why it works</h2>
+
+<p><a href="piece-square-inputs.html">Piece-square inputs</a> say where everything is, but not what
+it does. Whether a queen is attacked, a knight is hanging or a rook pins nothing, a network fed only
+placements must work out from scratch in its hidden layers, which are small. Telling it directly is
+cheap: a position has few attacks on enemy pieces, so few threat inputs are 1, and the first layer
+can give each one a weight of its own.</p>
+
+<h2>The idea</h2>
+
+<p>Fattorini's threats are deliberately simple. Each is just a pair of squares, from the attacker to
+the attacked, 64 by 64 = 4,096 inputs a side, with no record of which kinds of piece stand on them;
+the piece-square inputs already say that. Only attacks on the opponent's pieces count.</p>
+
+<pre><code>threats(perspective):
+    for each piece p of the side to move, and then of the other side:
+        for each square t that p attacks:
+            if an opponent's piece of p stands on t:
+                turn on input (side of p, square of p, t)</code></pre>
+
+<p>As with the other inputs, squares are seen from the side to move, so "my piece attacks theirs" and
+"their piece attacks mine" are separate inputs.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Recomputed, not updated:</strong> a single move can create or remove attacks anywhere
+  along a line, so the threats are found anew at every evaluation, from the board's attack tables,
+  and added to the <a href="accumulator.html">accumulator</a> then.</li>
+  <li><strong>What is left out:</strong> no defended pieces, no pins, no x-rays through a piece, no
+  attacks on empty squares or near the king. Each would add inputs and time; whether one pays is a
+  question for an experiment.</li>
+  <li><strong>Untyped pairs:</strong> a square pair cannot tell a pawn attacking a queen from a queen
+  attacking a pawn. The network combines the threat with the piece-square inputs to tell them
+  apart.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

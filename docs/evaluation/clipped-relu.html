@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clipped and squared clipped ReLU - Fattorini</title>
+  <meta name="description" content="Clipped ReLU and squared clipped ReLU, the activations after a network's first layer.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#evaluation">Evaluation</a></li>
+  <li><span aria-current="page">Clipped and squared clipped ReLU</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Clipped and squared clipped ReLU</h1>
+
+<p class="lead">An activation is the function a network applies to a layer's outputs before passing
+them on. Clipped ReLU keeps a value between 0 and 1; squared clipped ReLU, SCReLU, then squares it.
+Fattorini's networks use SCReLU after the first layer and clipped ReLU in the small layers after
+it.</p>
+
+<h2>Why it works</h2>
+
+<p>Without an activation, layers stacked on each other collapse into one sum, and the network can
+only add up what each input is worth. Cutting off negative values (a ReLU) lets a neuron stay silent
+until its pattern is present, which is how a network expresses "this matters only if that is also
+true".</p>
+
+<p>The clip at 1 exists for integer arithmetic: a value known to lie between 0 and 1 fits a fixed
+number of bits, so the engine can compute with small integers and never overflow. Squaring gives
+the activation a curve instead of a straight ramp: small values are damped, large ones count more,
+and the next layer receives products of values, a little non-linearity that costs one
+multiplication.</p>
+
+<h2>The idea</h2>
+
+<pre><code>crelu(x)   = min(max(x, 0), 1)
+screlu(x)  = crelu(x) × crelu(x)</code></pre>
+
+<p>In the engine the first layer's values are integers, with 1 standing for some fixed whole number;
+the clip and the square are done on those, and the scale is divided out later, once.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Dead neurons:</strong> a neuron whose input is always below 0 always outputs 0 and
+  stops learning. With many neurons a few always die; many dead ones point to a learning rate too
+  high.</li>
+  <li><strong>The square needs room:</strong> in integers, squaring doubles the number of bits a
+  value needs, so the engine squares after clipping and shifts the result back down before the next
+  layer.</li>
+  <li><strong>Training must match the engine:</strong> the network is trained with the same clip,
+  so that it learns to live within it instead of being cut off only at inference.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

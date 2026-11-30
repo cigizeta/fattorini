@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Time management - Fattorini</title>
+  <meta name="description" content="Time management: how long a chess engine thinks on each move.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">Time management</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Time management</h1>
+
+<p class="lead">Time management decides how long to think on each move. Fattorini sets two limits: a
+soft one, after which it starts no new depth, and a hard one, at which it stops at once. After each
+depth, it stretches or shrinks the soft limit by how settled the search looks.</p>
+
+<h2>Why it works</h2>
+
+<p>Time spent on an easy move is wasted; time saved there is worth spending where the game is decided.
+A search tells how easy a move is: when the same best move keeps winning depth after depth, takes
+most of the search's nodes, and the score holds steady, more time would change nothing. When the
+best move keeps changing or the score drops, the position is hard, and deserves more.</p>
+
+<h2>The idea</h2>
+
+<pre><code>at the start of a move, from the clock and the increment:
+    soft ← a share of the time left, plus most of the increment
+    hard ← a larger share, at most a few times soft
+both reduced by Move Overhead, kept back for lag
+
+after each finished depth:
+    m ← node fraction × score trend × best-move stability
+        × score stability × best-move changes
+    m ← clamp(m, minimum, maximum)
+    stop if the time used exceeds soft × m
+
+during a depth:
+    stop at once if the time used reaches hard</code></pre>
+
+<p>Each factor is a simple function: <strong>node fraction</strong>, the share of nodes spent under
+the best move, large meaning clear; <strong>score trend</strong>, the score against its recent
+average, a drop asking for more time; <strong>best-move stability</strong>, how many depths in a row
+it has stayed the same; <strong>score stability</strong>, how many depths the score has stayed within
+a window; <strong>best-move changes</strong>, how often the best move changed during the depth.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Many constants, tuned:</strong> each factor has a few, tuned together by
+  <a href="../tuning/spsa.html">SPSA</a> in games at a fast control; the overhead and safety margin
+  are not tuned, since a lag-free tune would drive them to zero.</li>
+  <li><strong>Never lose on time:</strong> the hard limit, the overhead, a small fixed margin, and a
+  clock check every 1,024 nodes keep the engine within its clock; depth 1 always completes, so there
+  is always a move to play.</li>
+  <li><strong>Moves to go:</strong> under a control with a fixed number of moves, the time left is
+  split evenly among them instead.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

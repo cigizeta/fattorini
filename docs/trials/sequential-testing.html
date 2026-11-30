@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sequential testing - Fattorini</title>
+  <meta name="description" content="Sequential testing: stopping a match as soon as the result is clear.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#trials">Trials</a></li>
+  <li><span aria-current="page">Sequential testing</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Sequential testing</h1>
+
+<p class="lead">A sequential test checks the result after every pair of games and stops as soon as
+one engine is clearly stronger, instead of always playing a fixed number of games. Fattorini's duel
+does this: an engine wins once its score is far enough past 50%, and the duel is drawn if neither
+gets there within 800 games.</p>
+
+<h2>Why it works</h2>
+
+<p>A large difference shows up in a few dozen games; a small one needs hundreds. Stopping when the
+evidence is enough saves most of the games on clear cases and spends them where they are needed.
+The danger is looking too often: checked after every pair, luck alone will sometimes cross any
+fixed line. The threshold is set high enough, and the number of checks capped, so that two equal
+engines rarely produce a winner.</p>
+
+<h2>The idea</h2>
+
+<pre><code>C ← 3.09                        a 0.1% chance per check that luck crosses it
+after each pair, with P pairs so far:
+    S ← the challenger's mean pair score     0.5 means equal
+    sigma ← the standard deviation of the pair scores
+    if S > 0.5 + C × sigma / √P: the challenger wins
+    if S < 0.5 - C × sigma / √P: the challenger loses
+    if no later result could cross either line: drawn, stop
+at 400 pairs: drawn</code></pre>
+
+<p>The deviation is measured within the duel, so that a duel with many draws, whose pairs vary
+little, reaches a verdict sooner. A little imaginary spread is added at the start, so that a few
+identical early pairs cannot make a lucky streak a win.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>False winners:</strong> with equal engines, the whole duel names a winner less than 5%
+  of the time, measured by simulation.</li>
+  <li><strong>Drawn is not equal:</strong> a drawn duel only says the difference is too small to see
+  in 800 games; the score still leans one way or the other.</li>
+  <li><strong>Curtailed, not guessed:</strong> a duel stops early as drawn only when no possible
+  result could still give a verdict, so stopping never costs a win.</li>
+  <li><strong>The gate is different:</strong> to check a new network against a fixed opponent,
+  Fattorini uses a sequential probability ratio test, SPRT, which weighs "equal" against "this many
+  Elo stronger": see <a href="round-robin-and-gate.html">round robin and gate</a>.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

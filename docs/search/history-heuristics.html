@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>History heuristics - Fattorini</title>
+  <meta name="description" content="History heuristics: learning during the search which quiet moves work.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">History heuristics</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>History heuristics</h1>
+
+<p class="lead">Quiet moves, those that capture nothing, have no obvious sign of quality. The search
+learns one as it goes: every time a quiet move causes a cutoff, it earns credit; every quiet move
+tried before it, which did not, loses some. Three tables keep the record: killers, history and
+continuation history.</p>
+
+<h2>Why it works</h2>
+
+<p>Positions close together in a search tree differ by only a few moves, so a move that refuted one
+often refutes its neighbours. A knight jump to f5 that won in one line will often win in the next.
+The tables carry that experience across the tree, at the cost of a lookup.</p>
+
+<h2>The idea</h2>
+
+<ul>
+  <li><strong>Killers:</strong> for each ply, the last two quiet moves that caused a cutoff there.
+  Tried right after the good captures.</li>
+  <li><strong>History:</strong> one score per moving piece and destination square, for the whole
+  search.</li>
+  <li><strong>Continuation history:</strong> one score per pair, the previous move's piece and square
+  with this move's piece and square: "after that move, this reply works".</li>
+</ul>
+
+<pre><code>when a quiet move causes a cutoff at depth d:
+    bonus ← d × d
+    raise it in history and continuation history by bonus
+    lower every quiet move tried before it by bonus
+    make it this ply's first killer
+
+update with gravity, so that scores stay within ±max:
+    entry ← entry + bonus - entry × |bonus| / max</code></pre>
+
+<p>A move's ordering score is its history plus its continuation history.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Gravity:</strong> the last term pulls a score back as it nears its ceiling, so old
+  successes fade and the table keeps learning; without it scores pile up and stop meaning much.</li>
+  <li><strong>Deeper counts more:</strong> a cutoff found with much depth left is more reliable, and
+  the squared bonus weighs it so.</li>
+  <li><strong>Pruning by history</strong> uses the plain history alone, not the continuation one,
+  which is sparser and noisier: see <a href="pruning.html">pruning</a>.</li>
+  <li><strong>Carried between depths:</strong> the tables survive from one iteration of
+  <a href="iterative-deepening.html">iterative deepening</a> to the next.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

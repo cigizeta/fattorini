@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Round robin and gate - Fattorini</title>
+  <meta name="description" content="Round robin and gate: choosing the best of several networks, then checking it.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#trials">Trials</a></li>
+  <li><span aria-current="page">Round robin and gate</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Round robin and gate</h1>
+
+<p class="lead">At the end of training, the network's checkpoints play a round robin, every one
+against every other, and the winner becomes the candidate. The candidate then faces a gate: a match
+against a fixed opponent, <a href="../evaluation/pesto.html">PeSTO</a>, that a sound network must
+pass.</p>
+
+<h2>Why it works</h2>
+
+<p>Checkpoints near the end of training differ little in test loss, and a loss averages over every
+position, while games turn on a few. Playing them against each other asks the question that matters
+directly. A round robin, rather than a ladder, gives every candidate the same opponents, so their
+scores are directly comparable.</p>
+
+<p>The gate catches what a round robin cannot: a whole training run gone wrong. Every candidate of a
+broken run is broken alike, and one still wins the round robin. A fixed, modest opponent that any
+sound network beats easily exposes it.</p>
+
+<h2>The idea</h2>
+
+<pre><code>round robin, among the checkpoints of the last half of training:
+    every two candidates play the same number of colour-reversed pairs
+        at a fixed depth
+    rank by score: points over games played
+    ties: by points, then by the tied candidates' games against each other,
+        then the earlier checkpoint
+
+gate, the winner against PeSTO:
+    a sequential probability ratio test:
+        H0: the two are equal;  H1: the network is clearly stronger
+    after each pair, update the evidence; stop when it favours one side
+    pass: the network is accepted</code></pre>
+
+<p>In a balanced round robin, ranking by points gives the same order as fitting Elo ratings to every
+game: a fit can only rescale the points, never reorder them.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Balance matters:</strong> until every pairing is complete, candidates have played
+  different numbers of games, so the ranking uses score, not points, and the winner is named only at
+  the end.</li>
+  <li><strong>Noise:</strong> each standing shows its error, from its own pairs. Places within each
+  other's noise are not really ordered; the winner is the best guess, not a proof.</li>
+  <li><strong>A low bar on purpose:</strong> the gate does not show that a network is better than the
+  last; that is the job of a <a href="sequential-testing.html">duel</a> against the previous
+  best.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

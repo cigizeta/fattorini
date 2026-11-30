@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The pawn scale - Fattorini</title>
+  <meta name="description" content="The pawn scale: what a pawn is worth in a network's unit, and how the search's margins follow it.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#tuning">Tuning</a></li>
+  <li><span aria-current="page">The pawn scale</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>The pawn scale</h1>
+
+<p class="lead">A network's centipawns are not a material count. In Fattorini's networks a pawn up
+reads as far fewer than 100 of them. The pawn scale is that number, in percent of a material pawn,
+and it translates the search's hand-chosen margins into the network's unit.</p>
+
+<h2>Why it works</h2>
+
+<p>A network learns from game outcomes, and in strong games a pawn up is far from a sure win: it
+scores perhaps 60%. On the <a href="../evaluation/expected-score.html">expected-score curve</a> that is
+a modest number of centipawns. The search's <a href="../search/pruning.html">pruning</a> margins,
+though, were first written as material: "two pawns", "a knight". Compared with a network's smaller
+numbers, they would be far too generous. Scaling them by the network's own pawn puts them back in
+proportion.</p>
+
+<h2>The idea</h2>
+
+<pre><code>when a network loads:
+    measure how much its evaluation changes for a pawn
+        on a fixed set of positions
+    pawn_scale ← that change, in percent of a material pawn (100)
+
+for an untuned network:
+    each margin ← classical value × pawn_scale / 100
+
+for a tuned network:
+    the tuned values, already in the network's unit, as they are</code></pre>
+
+<p><a href="spsa.html">SPSA</a> tunes the margins directly in the network's unit, so after a tune the
+scale is no longer needed; it gives an untuned network sensible values, and a new tune its starting
+point.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>It follows the data, not the training:</strong> a network trained on a strong engine's
+  games values material as those games do. A small pawn is no bug to fix.</li>
+  <li><strong>Material against material:</strong> static exchange compares material with material,
+  so its margin needs no scaling.</li>
+  <li><strong>A starting point, not an answer:</strong> the right margins also depend on how sharp the
+  network's evaluations are, which a single number cannot capture; a tune finds the rest.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

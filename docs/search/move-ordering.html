@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Move ordering - Fattorini</title>
+  <meta name="description" content="Move ordering: trying the best moves first, in stages.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">Move ordering</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Move ordering</h1>
+
+<p class="lead"><a href="alpha-beta.html">Alpha-beta</a> skips the most work when the best move is
+tried first. A move picker hands the search its moves in stages, most promising first, and generates
+each stage only when the search gets there.</p>
+
+<h2>Why it works</h2>
+
+<p>At most nodes a single good move is enough for a cutoff, after which the other moves are never
+searched. So if the first move tried is that good move, the node costs one move's search instead of
+thirty. Different kinds of moves have different, cheap signs of quality: the table's remembered move,
+a capture of a big piece by a small one, a quiet move that refuted similar positions before.</p>
+
+<p>Generating in stages saves the rest: a node cut off by its first move never generates, scores or
+sorts its quiet moves at all.</p>
+
+<h2>The idea</h2>
+
+<pre><code>1. the transposition table's move, if any
+2. good captures: winning or even by static exchange,
+   best victim first, promotions with them
+3. the two killer moves of this ply
+4. good quiet moves: history score above a threshold, best first
+5. losing captures
+6. the remaining quiet moves, best history first
+
+in check: every evasion, captures first, then the rest by history</code></pre>
+
+<p>The table's move and the killers are tried before their stage's moves are generated, so each is
+first checked to be legal in this position.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>The good-quiet threshold</strong> is tuned: quiet moves with a strong history are
+  worth trying before captures that lose material; weak ones are not.</li>
+  <li><strong>Scored once:</strong> each move's score is computed once per node, then the stage is
+  sorted; rescanning for the best at every pick costs far more.</li>
+  <li><strong>Late-move pruning</strong> can tell the picker to stop handing out quiet moves; the
+  losing captures are still given, since one may be a needed sacrifice.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Labels - Fattorini</title>
+  <meta name="description" content="Training labels: blending a position's evaluation with its game's result.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#training">Training</a></li>
+  <li><span aria-current="page">Labels</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Labels</h1>
+
+<p class="lead">A label is the answer a network is trained to give for a position. Fattorini's blends
+two opinions: <code>s</code>, a strong search's evaluation of the position, and <code>z</code>, the
+result of the game it came from. A weight, lambda, says how much the result counts.</p>
+
+<h2>Why it works</h2>
+
+<p>Both opinions are noisy, in different ways. A search can misjudge a position, but it judges that
+position alone. A game's result is the truth about the game, but a game is decided by many later
+moves, mistakes included, so it says little about any one early position. Blending them cancels some
+of each one's error: the search gives the detail, the result corrects a search that was consistently
+too hopeful or too gloomy.</p>
+
+<h2>The idea</h2>
+
+<pre><code>label = (1 - lambda) × s + lambda × z</code></pre>
+
+<p>Both are expected values, from -1 to 1, from the side to move's point of view, and so is the
+label. Lambda is 0 for the search alone, 1 for the result alone.</p>
+
+<p>How much the result should count is measured, not guessed:
+<a href="lambda-polyline.html">the lambda polyline</a> finds it from the data, one value for each
+stage of the game.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>The teacher sets lambda:</strong> a weak search needs the result's correction more than
+  a strong one, so a lambda that suits one teacher's data is wrong for another's.</li>
+  <li><strong>Draws:</strong> a drawn game gives <code>z = 0</code> to every position in it, a
+  balanced position and a lost one saved by a blunder alike. A large lambda pulls every position of a
+  drawn game toward equal.</li>
+  <li><strong>The loss compares scores:</strong> the label is turned into an
+  <a href="../evaluation/expected-score.html">expected score</a> before it is compared with the
+  network's, as the <a href="loss-and-optimizer.html">loss</a> page explains.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

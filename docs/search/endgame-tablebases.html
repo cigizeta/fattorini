@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Endgame tablebases - Fattorini</title>
+  <meta name="description" content="Endgame tablebases: perfect play with few pieces left, in the search and at the root.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">Endgame tablebases</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Endgame tablebases</h1>
+
+<p class="lead">An endgame tablebase holds the exact result of every position with few pieces: win,
+draw or loss with perfect play, and how far each is from the next capture or pawn move. Fattorini
+reads Syzygy tablebases, up to as many pieces as the files it is given.</p>
+
+<h2>Why it works</h2>
+
+<p>Endgames are where evaluations are weakest and searches need the most depth: a rook ending can be
+won or drawn by a single tempo, decided far beyond any horizon. Tablebases were computed backwards
+from every mate, once, and give the truth in a lookup. A search that reaches a tablebase position no
+longer needs to guess.</p>
+
+<p>Syzygy comes in two kinds of file. <strong>WDL</strong> tells win, draw or loss, small enough to
+probe during the search. <strong>DTZ</strong> tells the distance to the next zeroing move, a capture
+or pawn move, which is what is needed to make progress without running into the fifty-move rule.</p>
+
+<h2>The idea</h2>
+
+<pre><code>in the search, right after a capture or pawn move:
+    if the position has few enough pieces and WDL answers:
+        return a win, draw or loss score, nearer wins scoring higher
+        and store it in the transposition table
+
+at the root, if the position is in the tablebases and DTZ is available:
+    keep only the moves that preserve the best result
+    the search then picks among them</code></pre>
+
+<p>A tablebase win scores below a mate, so that a real mate found by the search is still preferred,
+and above every ordinary evaluation.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>Only after zeroing moves:</strong> WDL's result is exact only when the fifty-move
+  counter is zero, so the search probes right after a capture or pawn move.</li>
+  <li><strong>Optional:</strong> the engine plays correctly with no tablebases, with WDL only, or
+  with both; without DTZ the root is simply not filtered.</li>
+  <li><strong>Converting a win:</strong> without DTZ at the root, a search may shuffle in a won
+  ending until the fifty-move rule draws it. Ranking the root moves by DTZ prevents it.</li>
+  <li><strong>Pruning near tablebase scores:</strong> like mates, tablebase wins switch off the
+  pruning that could hide them.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Static exchange evaluation - Fattorini</title>
+  <meta name="description" content="Static exchange evaluation: whether a capture sequence on one square wins or loses material.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#search">Search</a></li>
+  <li><span aria-current="page">Static exchange evaluation</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Static exchange evaluation</h1>
+
+<p class="lead">Static exchange evaluation, SEE, works out what a capture wins or loses if both sides
+keep capturing on the same square, each with its cheapest piece, and either may stop when going on
+would cost it. It answers without making a single move on the board.</p>
+
+<h2>Why it works</h2>
+
+<p>Most captures are judged by a simple exchange: a pawn taking a defended knight wins two pawns' worth
+even if recaptured; a queen taking a defended pawn loses most of a queen. Counting the attackers and
+defenders of one square, cheapest first, gives that answer in a fraction of the time a search would
+take, and it is exact for the material on that square. The search uses it to put losing captures
+last and to skip moves that throw material away.</p>
+
+<h2>The idea</h2>
+
+<pre><code>see(move): the material the side to move nets on the target square
+    gain[0] ← value of the captured piece
+    piece ← the moving piece, side ← the opponent, d ← 0
+    loop:
+        d ← d + 1
+        gain[d] ← value of piece - gain[d - 1]        capturing it back
+        remove piece from the board's occupancy        uncovering x-ray attackers
+        piece ← side's cheapest attacker of the square, or stop if none
+        side ← the other side
+    while d > 0:
+        gain[d - 1] ← -max(-gain[d - 1], gain[d])     either side may stop
+        d ← d - 1
+    return gain[0]</code></pre>
+
+<p>The search usually needs only a yes or no, "does this move net at least <code>t</code>", which can
+stop as soon as the answer is certain.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>X-rays:</strong> a rook behind a rook, or a bishop behind a queen, joins in once the
+  piece in front has captured; removing each capturer from the occupancy and looking again finds
+  them.</li>
+  <li><strong>What it ignores:</strong> pins, checks, and threats elsewhere on the board. A capture
+  SEE calls losing may win by a discovered attack, which is why pruning by SEE allows a margin that
+  grows with the depth left.</li>
+  <li><strong>Material values:</strong> the classic pawn, knight, bishop, rook, queen values, in the
+  network's unit when compared with an evaluation.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>

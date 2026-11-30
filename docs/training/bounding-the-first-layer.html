@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bounding the first layer - Fattorini</title>
+  <meta name="description" content="Bounding the first layer: keeping a network's weights small enough for integer inference.">
+  <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+<header class="topbar">
+<div class="topbar-inner">
+  <a class="brand" href="../index.html">
+    <picture>
+      <source srcset="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
+      <img src="../logo/logo-light-small.svg" alt="">
+    </picture>
+    Fattorini
+  </a>
+  <nav aria-label="Site">
+  <ul class="nav">
+    <li><a class="out" href="https://github.com/cigizeta/fattorini/releases">Download</a></li>
+    <li><a class="out" href="https://github.com/cigizeta/fattorini">Source</a></li>
+    <li><a class="out" href="https://cigizeta.github.io/">Author</a></li>
+  </ul>
+  </nav>
+</div>
+</header>
+
+<nav class="breadcrumb" aria-label="Breadcrumb">
+<ol>
+  <li><a href="../index.html">Home</a></li>
+  <li><a href="../index.html#training">Training</a></li>
+  <li><span aria-current="page">Bounding the first layer</span></li>
+</ol>
+</nav>
+
+<main class="article">
+
+<h1>Bounding the first layer</h1>
+
+<p class="lead">After every training step, the first layer's weights and biases are clamped to a
+fixed range, and so are the first hidden layer's weights. The bounds are chosen so that the integer
+network the engine builds can never overflow.</p>
+
+<h2>Why it works</h2>
+
+<p>The engine stores the <a href="../evaluation/accumulator.html">accumulator</a> in 16-bit integers,
+which hold at most 32,767. An accumulator lane is a bias plus the weights of every active input, and
+a position has at most a known number of active inputs. If every weight is at most <code>B</code> in
+size, the largest possible sum is known in advance, and <code>B</code> can be chosen so that it fits
+after scaling. Then no position, however strange, can overflow.</p>
+
+<p>Clamping in training, rather than at export, lets the network learn within the bound: it adapts the
+other weights around the ones that would have grown too large, instead of being cut afterwards
+without a chance to compensate.</p>
+
+<h2>The idea</h2>
+
+<pre><code>after each optimizer step:
+    first_layer.weights ← clamp(first_layer.weights, -1.5, 1.5)
+    first_layer.bias    ← clamp(first_layer.bias,    -1.5, 1.5)
+    first_hidden.weights ← clamp(first_hidden.weights, -127/64, 127/64)</code></pre>
+
+<p>The first hidden layer's bound comes from its 8-bit storage: with 64 standing for 1.0, the largest
+8-bit value, 127, is 127/64.</p>
+
+<h2>Parameters and pitfalls</h2>
+
+<ul>
+  <li><strong>The worst case decides:</strong> with <a href="../evaluation/factorization.html">factorization</a>,
+  an exported weight is a bucket's weight plus a shared one, so the bound must hold for twice
+  <code>B</code>; that sets 1.5.</li>
+  <li><strong>A guarantee, not a regularizer:</strong> trained weights stay far below the bound, so
+  it rarely acts; it is there so that no network can ever be refused.</li>
+  <li><strong>Too tight a bound</strong> would cost accuracy, by cutting weights the network needs;
+  the right check is how many weights end up at the bound.</li>
+</ul>
+
+</main>
+
+<footer class="site-footer">
+  Last revised 2026-11-30.
+</footer>
+
+</body>
+</html>
