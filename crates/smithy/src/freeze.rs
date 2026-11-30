@@ -204,19 +204,22 @@ pub(crate) fn read(dir: &str, rows: u64, labelling: &Labelling) -> Result<Vec<Ca
         })
         .collect();
     let mut records = Vec::with_capacity(rows as usize);
-    // A live bar, a box of its own on the page, as the sample and the writing that froze the set:
-    // a resumed run, which only reads it, shows its read as a starting one does (the developer,
-    // 2026-10-27), not as a line of the training box.
-    let progress = progress::bar(manifest.rows, progress::Unit::Count("positions"), "reading the frozen test set");
+    // No bar: on the page the only bar of a training is its rounds' (the developer, 2026-11-30). A
+    // bar here sat just above the round's and read as part of it. The read takes seconds; the log
+    // keeps its trace.
+    let started = std::time::Instant::now();
     for keep in kept {
         let canonical = read_position(&mut positions);
         let labels = labels.iter_mut().map(read_label).collect();
         if keep {
             records.push(CacheRecord { canonical, labels, progress: Progress::UNKNOWN });
         }
-        progress.inc(1);
     }
-    progress.finish();
+    log::info!(
+        "read the frozen test set: {} positions in {:.1}s",
+        progress::grouped(records.len()),
+        started.elapsed().as_secs_f64()
+    );
     Ok(records)
 }
 

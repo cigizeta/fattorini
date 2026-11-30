@@ -123,3 +123,7 @@ training machine after `git pull` there and its smithy restarted.
     expected.
   - The config, and its entry in the config tests' list.
 - **2026-11-30, tests and clippy clean** (the developer).
+- **2026-11-30, aside:** at the attempt's start the page showed "reading the frozen test set" with
+  its own ETA just above the round's bar. The developer: a training's only bar is its rounds'. The
+  bar removed from `freeze::read`, a log line in its place; TODO.md's "not yet seen" item for that
+  box dropped. Takes effect at the next smithy restart. Tests and clippy clean (the developer).
