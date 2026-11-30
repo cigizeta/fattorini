@@ -305,6 +305,8 @@ pairwise against screlu-hidden at 512.
   which a mature project will reach; every way around it (a keepalive commit, the API's re-enable, an
   external converter) was refused, and a link-only badge declined. The badge, the workflow,
   `bin/ccrl-badge` and `badges/` removed; the README's Strength section states the CCRL estimate.
+  **No badges at all (the developer, 2026-11-30):** release, license and Lichess blitz removed too;
+  the README heading is the logo and title alone.
 - **CCRL 40/15, the list of 2026-11-27:** 3228 +73 -73, 36 games (4 wins, 10 losses, 22 draws,
   41.7%). The tournament ("Cloaked In Red") was 44 games for Fattorini, 19 points; the 8 left out
   are those against Isa 4.7 and Myrddin 0.96f, which the list does not rate (4 points of 8, so
