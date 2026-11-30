@@ -332,7 +332,7 @@ fn random_psq_network(embedding_dim: usize, hidden_dims: &[usize], threats: bool
 
     PsqNetwork {
         embedding_dim, transform, transform_bias, hidden, output, step: 0, learning_rate: 0.0, threats, pairwise,
-        screlu, stack: None, material: None, halfk: false, king_layout: halfk::Layout::Squares,
+        screlu, stack: None, material: None, halfk: false, king_layout: halfk::Layout::Squares, defence: false,
     }
 }
 

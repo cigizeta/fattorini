@@ -366,6 +366,7 @@ pub mod psq {
 /// pins are ignored, no x-rays, en passant is not a threat, the king attacks as any piece. Only pairs
 /// a queen or knight move apart can ever be set; the rest of the 64 x 64 rows are never active.
 pub mod psq_threats {
+    use crate::board::bitboard::Bitboard;
     use crate::board::color::Color;
     use crate::board::piece::Piece;
     use crate::board::piece_type::PieceType;
@@ -408,10 +409,24 @@ pub mod psq_threats {
     /// `push_threat_rows` with the threat rows starting at `first_row`, both squares of every
     /// threat mirrored left-right when `mirror` (`halfk`'s, decided by the perspective's king).
     pub fn push_threat_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u16>) {
+        push_attack_rows_from(board, perspective, board.occupancy(perspective.opposite()), first_row, mirror, rows);
+    }
+
+    /// Pushes onto `rows` the defence row of every attack by `perspective`'s pieces on another of
+    /// its own pieces, from `first_row`, mirrored as `push_threat_rows_from`'s: a threat row's form
+    /// and attack rules, the targets the perspective's own pieces. A halfk network's with defence
+    /// (`halfk::Layout::defence_row`).
+    pub fn push_defence_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u16>) {
+        push_attack_rows_from(board, perspective, board.occupancy(perspective), first_row, mirror, rows);
+    }
+
+    /// The row `first_row + 64 * attacker + target` of every attack by `perspective`'s pieces on a
+    /// piece of `targets`, both squares oriented for the perspective and mirrored when `mirror`.
+    /// The one loop behind the threat and the defence rows, so the two share every attack rule.
+    fn push_attack_rows_from(board: &Board, perspective: Color, targets: Bitboard, first_row: usize, mirror: bool, rows: &mut Vec<u16>) {
         let flip = if mirror { 7 } else { 0 };
         let oriented = |square: Square| oriented_square(square, perspective) as usize ^ flip;
         let occupancy = board.all_occupancy();
-        let targets = board.occupancy(perspective.opposite());
         for piece_type in PieceType::ALL {
             for square in board.bitboard(Piece::new(perspective, piece_type)).squares() {
                 let attacks = match piece_type {
@@ -601,6 +616,102 @@ pub mod psq_threats {
             }
             assert!(positions > 1000, "only {positions} positions");
         }
+
+        /// `perspective`'s defence rows of `fen`'s position from row 0, not mirrored, sorted: each
+        /// row `64 * defender + defended`, both oriented for the perspective.
+        fn defences(fen: &str, perspective: Color) -> Vec<u16> {
+            let (board, _) = Board::from_fen(fen).unwrap();
+            let mut rows = Vec::new();
+            push_defence_rows_from(&board, perspective, 0, false, &mut rows);
+            sorted(rows)
+        }
+
+        fn pair(defender: Square, defended: Square) -> u16 {
+            (64 * defender as usize + defended as usize) as u16
+        }
+
+        #[test]
+        fn a_pawn_defending_a_knight_is_a_defence_of_its_own_side_only() {
+            // White's pawn on e4 defends White's knight on d5; Black's lone king defends nothing.
+            let fen = "4k3/8/8/3N4/4P3/8/8/7K w - - 0 1";
+            assert_eq!(defences(fen, Color::White), vec![pair(Square::E4, Square::D5)]);
+            assert!(defences(fen, Color::Black).is_empty());
+        }
+
+        #[test]
+        fn black_defences_are_oriented_for_black() {
+            // Black's pawn on e5 defends Black's knight on d4: from Black's mirrored view, e4 to d5.
+            assert_eq!(defences("7k/8/8/4p3/3n4/8/8/4K3 b - - 0 1", Color::Black), vec![pair(Square::E4, Square::D5)]);
+        }
+
+        #[test]
+        fn a_defence_never_targets_an_opponent_piece_and_a_threat_never_its_own() {
+            // White's rook on a1 defends the knight on a3 and stops there, so Black's queen on a6
+            // is not reached; along the first rank it defends its own king on e1 too.
+            let fen = "4k3/8/q7/8/8/N7/8/R3K3 w - - 0 1";
+            assert_eq!(defences(fen, Color::White), sorted(vec![pair(Square::A1, Square::A3), pair(Square::A1, Square::E1)]));
+            let (board, _) = Board::from_fen(fen).unwrap();
+            let mut threats = Vec::new();
+            push_threat_rows_from(&board, Color::White, 0, false, &mut threats);
+            assert!(threats.is_empty(), "{threats:?}");
+        }
+
+        #[test]
+        fn the_starting_position_defends_alike_for_both_colors() {
+            let white = defences(STARTING_POSITION_FEN, Color::White);
+            assert!(!white.is_empty());
+            assert_eq!(white, defences(STARTING_POSITION_FEN, Color::Black));
+        }
+
+        #[test]
+        fn defences_are_mirrored_with_the_mirror_flag() {
+            // White's knight on a1 defends the pawn on c2; mirrored, h1 defends f2.
+            let (board, _) = Board::from_fen("4k3/8/8/8/8/8/2P5/N6K w - - 0 1").unwrap();
+            let mut rows = Vec::new();
+            push_defence_rows_from(&board, Color::White, 0, true, &mut rows);
+            assert!(rows.contains(&pair(Square::H1, Square::F2)), "{rows:?}");
+            assert!(!rows.contains(&pair(Square::A1, Square::C2)), "{rows:?}");
+        }
+
+        #[test]
+        fn defences_agree_with_see_attackers_and_a_color_swapped_mirror() {
+            // Random games: each color's defence rows are exactly the (own attacker, own target)
+            // pairs SEE's attacker enumeration finds, and a position's color-swapped mirror gives
+            // the same rows from the swapped side.
+            use crate::movegen::legal::legal_moves;
+            let mut seed = 0x2545F4914F6CDD1Du64;
+            let mut positions = 0;
+            for _ in 0..30 {
+                let mut board = Board::from_fen(STARTING_POSITION_FEN).unwrap().0;
+                for _ in 0..120 {
+                    for perspective in [Color::White, Color::Black] {
+                        let mut expected = Vec::new();
+                        for target in board.occupancy(perspective).squares() {
+                            let defenders = attackers_to(&board, target, board.all_occupancy()) & board.occupancy(perspective);
+                            for defender in defenders.squares() {
+                                expected.push(pair(oriented_square(defender, perspective), oriented_square(target, perspective)));
+                            }
+                        }
+                        let mut actual = Vec::new();
+                        push_defence_rows_from(&board, perspective, 0, false, &mut actual);
+                        assert_eq!(sorted(actual), sorted(expected), "{}", board.to_fen(1));
+                    }
+                    positions += 1;
+                    let moves = legal_moves(&board, board.side_to_move());
+                    if moves.is_empty() {
+                        break;
+                    }
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    board.make_move(moves[(seed % moves.len() as u64) as usize]);
+                }
+            }
+            assert!(positions > 1000, "only {positions} positions");
+            let fen = "2r3k1/1q3ppp/p2p4/1p1Pb3/4P3/1P1Q1N2/P4PPP/2R3K1 b - - 0 1";
+            assert_eq!(defences(fen, Color::Black), defences(&color_swapped_mirror(fen), Color::White));
+            assert_eq!(defences(fen, Color::White), defences(&color_swapped_mirror(fen), Color::Black));
+        }
     }
 }
 
@@ -741,7 +852,33 @@ pub mod halfk {
         pub fn training_rows_with_state(self) -> usize {
             self.training_rows() + STATE_ROWS
         }
+
+        /// The first defence row in the engine's layout, right after the state rows: a network
+        /// with defence has the state rows too, and every row of the networks without defence
+        /// keeps its index.
+        pub fn defence_row(self) -> usize {
+            self.rows_with_state()
+        }
+
+        /// The engine's transform with the state and defence rows.
+        pub fn rows_with_defence(self) -> usize {
+            self.defence_row() + DEFENCE_ROWS
+        }
+
+        /// The first defence row in the trainer's layout, after its state rows.
+        pub fn training_defence_row(self) -> usize {
+            self.training_rows_with_state()
+        }
+
+        /// The trainer's transform with the state and defence rows.
+        pub fn training_rows_with_defence(self) -> usize {
+            self.training_defence_row() + DEFENCE_ROWS
+        }
     }
+
+    /// The defence rows (`psq_threats::push_defence_rows_from`), shared by every bucket as the
+    /// threat rows are.
+    pub const DEFENCE_ROWS: usize = 64 * 64;
 
     /// The threat rows, shared by every bucket.
     pub const THREAT_ROWS: usize = 64 * 64;
@@ -894,6 +1031,19 @@ pub mod halfk {
         features
     }
 
+    /// `expand_with_state` for a network with defence: then each perspective's defence rows from
+    /// `defence_base` (`training_defence_row` in the trainer, `defence_row` in the engine).
+    pub fn expand_with_defence(layout: Layout, canonical: &CanonicalPosition, state_base: usize, defence_base: usize) -> PositionFeatures {
+        let mut features = expand_with_state(layout, canonical, state_base);
+        let board = board_from_canonical(canonical);
+        let side_to_move = canonical.side_to_move;
+        for (perspective, rows) in [(side_to_move, &mut features.own), (side_to_move.opposite(), &mut features.opponent)] {
+            let (_, mirrored) = layout.king_bucket(oriented_square(king_square_of(canonical, perspective), perspective));
+            psq_threats::push_defence_rows_from(&board, perspective, defence_base, mirrored, rows);
+        }
+        features
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1026,6 +1176,41 @@ pub mod halfk {
                     let features = expand_with_state(layout, &extract_canonical(&board), layout.castling_row());
                     for rows in [features.own, features.opponent] {
                         assert!(rows.iter().all(|&row| (row as usize) < layout.rows_with_state()), "{layout:?} {fen}: out of range");
+                        let mut unique = sorted(rows.clone());
+                        unique.dedup();
+                        assert_eq!(unique.len(), rows.len(), "{layout:?} {fen}: a row repeats");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn defence_rows_follow_the_state_rows_mirrored_with_their_king_and_never_repeat() {
+            assert_eq!(Layout::Squares.defence_row(), 26_636);
+            assert_eq!(Layout::Squares.rows_with_defence(), 30_732);
+            assert_eq!(Layout::Squares.training_defence_row(), 27_340);
+            assert_eq!(Layout::Squares.training_rows_with_defence(), 31_436);
+            let fens = [
+                STARTING_POSITION_FEN,
+                "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10",
+                "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            ];
+            for layout in Layout::ALL {
+                for fen in fens {
+                    let (board, _) = Board::from_fen(fen).unwrap();
+                    let canonical = extract_canonical(&board);
+                    let with_state = expand_with_state(layout, &canonical, layout.castling_row());
+                    let features = expand_with_defence(layout, &canonical, layout.castling_row(), layout.defence_row());
+                    for (rows, before, perspective) in [
+                        (&features.own, &with_state.own, board.side_to_move()),
+                        (&features.opponent, &with_state.opponent, board.side_to_move().opposite()),
+                    ] {
+                        assert_eq!(rows[..before.len()], before[..], "{layout:?} {fen}: the rows before defence unchanged");
+                        let (_, mirrored) = layout.king_bucket(oriented_square(king_square_of(&canonical, perspective), perspective));
+                        let mut expected = Vec::new();
+                        psq_threats::push_defence_rows_from(&board, perspective, layout.defence_row(), mirrored, &mut expected);
+                        assert_eq!(rows[before.len()..], expected[..], "{layout:?} {fen}");
+                        assert!(rows.iter().all(|&row| (row as usize) < layout.rows_with_defence()), "{layout:?} {fen}: out of range");
                         let mut unique = sorted(rows.clone());
                         unique.dedup();
                         assert_eq!(unique.len(), rows.len(), "{layout:?} {fen}: a row repeats");

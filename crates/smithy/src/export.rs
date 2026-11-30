@@ -115,6 +115,39 @@ pub fn halfk_network_from(
         material: None,
         halfk: true,
         king_layout: layout,
+        defence: false,
+    }
+}
+
+/// `halfk_network_from` for a halfk_threats_screlu_hidden_defence checkpoint: screlu, two hidden
+/// layers, its transform the layout's `training_rows_with_defence`. Folded as the others; the state
+/// and defence rows lie together after the factor rows in training and after the threat rows in the
+/// engine, so they go across as one block, in order.
+pub fn halfk_defence_network_from(
+    vs: &nn::VarStore, layout: halfk::Layout, embedding_dim: i64, hidden_dims: &[i64], step: u64, learning_rate: f64,
+) -> PsqNetwork {
+    assert_eq!(hidden_dims.len(), 2, "a defence network has two hidden layers, not {hidden_dims:?}");
+    let (training, transform_bias, hidden, output) =
+        weights_from(vs, layout.training_rows_with_defence() as i64, embedding_dim, 2 * embedding_dim, hidden_dims, false, false);
+    let dim = embedding_dim as usize;
+    let transform = folded_halfk_transform(&training, layout, true, dim);
+    debug_assert_eq!(transform.len(), layout.rows_with_defence() * dim);
+    PsqNetwork {
+        embedding_dim: dim,
+        transform,
+        transform_bias,
+        hidden,
+        output,
+        step,
+        learning_rate,
+        threats: true,
+        pairwise: false,
+        screlu: true,
+        stack: None,
+        material: None,
+        halfk: true,
+        king_layout: layout,
+        defence: true,
     }
 }
 
@@ -194,6 +227,7 @@ pub fn counted_network_from(
         material: None,
         halfk: true,
         king_layout: layout,
+        defence: false,
     }
 }
 
@@ -218,6 +252,7 @@ fn network_from(
         material: None,
         halfk: false,
         king_layout: halfk::Layout::Squares,
+        defence: false,
     }
 }
 
@@ -260,6 +295,7 @@ pub fn stack_network_from(
         material: None,
         halfk: false,
         king_layout: halfk::Layout::Squares,
+        defence: false,
     }
 }
 
@@ -324,6 +360,7 @@ pub fn kings_network_from(vs: &nn::VarStore, embedding_dim: i64, hidden_dims: &[
         material: None,
         halfk: false,
         king_layout: halfk::Layout::Squares,
+        defence: false,
     }
 }
 
@@ -371,6 +408,7 @@ pub fn hidden_beside_network_from(
         material: None,
         halfk: false,
         king_layout: halfk::Layout::Squares,
+        defence: false,
     }
 }
 
@@ -425,6 +463,7 @@ pub fn material_network_from(
         material: Some(material),
         halfk: false,
         king_layout: halfk::Layout::Squares,
+        defence: false,
     }
 }
 
@@ -470,6 +509,7 @@ pub fn taper_network_from(vs: &nn::VarStore, embedding_dim: i64, step: u64, lear
         material: Some(material),
         halfk: false,
         king_layout: halfk::Layout::Squares,
+        defence: false,
     }
 }
 
@@ -1085,6 +1125,57 @@ mod tests {
             }
             std::fs::remove_file(&path).ok();
         }
+        }
+    }
+
+    #[test]
+    fn the_engines_halfk_defence_forward_pass_agrees_with_tch_through_a_file() {
+        // The training network with the state and defence rows against the folded engine one, in
+        // every king layout, its tag 41, 42 or 43: a defence row read from the wrong place, or the
+        // state and defence block folded out of order, moves the value.
+        use fattorini::nnue::{
+            FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_DEFENCE, FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_DEFENCE,
+            FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE,
+        };
+        for (layout, tag) in [
+            (halfk::Layout::Squares, FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE),
+            (halfk::Layout::Eight, FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_DEFENCE),
+            (halfk::Layout::Ten, FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_DEFENCE),
+        ] {
+            let path = std::env::temp_dir()
+                .join(format!("fattorini-export-halfk-defence-agreement-{tag}-{}.nnue", std::process::id()))
+                .to_str()
+                .unwrap()
+                .to_string();
+            let vs = nn::VarStore::new(tch::Device::Cpu);
+            let feature_set = FeatureSet::HalfKav2HmDefence(layout);
+            let hidden_dims = [16, 32];
+            let oracle = Network::with_options(&vs.root(), feature_set, false, true, HeadShape::Plain, 32, &hidden_dims);
+            assert_eq!(oracle.feature_set(), feature_set);
+            tch::no_grad(|| {
+                let variables = vs.variables();
+                let mut pieces = variables["transform.weight"].narrow(1, 0, layout.halfk_rows() as i64);
+                let _ = pieces.uniform_(-0.05, 0.05);
+                let mut defences =
+                    variables["transform.weight"].narrow(1, layout.training_defence_row() as i64, halfk::DEFENCE_ROWS as i64);
+                let _ = defences.uniform_(-0.2, 0.2);
+                if let Some(first) = variables.get(FIRST_HIDDEN_WEIGHT) {
+                    let _ = first.shallow_clone().uniform_(-3.0, 3.0);
+                }
+            });
+
+            let network = halfk_defence_network_from(&vs, layout, 32, &hidden_dims, 512, 1e-3);
+            network.write(&path).expect("export should succeed");
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), tag, "{layout:?}");
+            let engine = load_psq(&path);
+            assert!(engine.halfk && engine.threats && engine.screlu && engine.defence, "{layout:?}: a defence export loads as one");
+            assert_eq!(engine.king_layout, layout);
+            for fen in AGREEMENT_POSITIONS {
+                let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
+                assert_agrees(engine.evaluate_pawns(&board), oracle_value(&oracle, &board), fen);
+            }
+            std::fs::remove_file(&path).ok();
         }
     }
 

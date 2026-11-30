@@ -217,9 +217,16 @@ pub const FEATURE_SET_HALFK10_THREATS_SCRELU_DUAL: u32 = 37;
 pub const FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT: u32 = 38;
 pub const FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_COUNT: u32 = 39;
 pub const FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_COUNT: u32 = 40;
+/// Halfk_threats_screlu_hidden with the defence rows (`PsqNetwork::defence`): every attack by a
+/// perspective's pieces on its own, after the castling and en passant rows, which it has too
+/// (`halfk::Layout::rows_with_defence`). Its head tag 21's. Its 32-bucket tag, then 8 and 10 king
+/// buckets.
+pub const FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE: u32 = 41;
+pub const FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_DEFENCE: u32 = 42;
+pub const FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_DEFENCE: u32 = 43;
 
 /// Each halfk kind's tags: 32 king buckets, 8, then 10.
-const HALFK_TAGS: [[u32; 3]; 7] = [
+const HALFK_TAGS: [[u32; 3]; 8] = [
     [FEATURE_SET_HALFK_THREATS_SCRELU, FEATURE_SET_HALFK8_THREATS_SCRELU, FEATURE_SET_HALFK10_THREATS_SCRELU],
     [FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN, FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN, FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN],
     [FEATURE_SET_HALFK_THREATS_PAIRWISE_HIDDEN, FEATURE_SET_HALFK8_THREATS_PAIRWISE_HIDDEN, FEATURE_SET_HALFK10_THREATS_PAIRWISE_HIDDEN],
@@ -234,6 +241,11 @@ const HALFK_TAGS: [[u32; 3]; 7] = [
         FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT,
         FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_COUNT,
         FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_COUNT,
+    ],
+    [
+        FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE,
+        FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_DEFENCE,
+        FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_DEFENCE,
     ],
 ];
 
@@ -286,6 +298,7 @@ fn shape_of(feature_set: u32, layout: halfk::Layout) -> Option<(usize, usize)> {
         FEATURE_SET_HALFK_THREATS_PAIRWISE_HIDDEN
         | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL
         | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT => Some((layout.rows_with_state(), 1)),
+        FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE => Some((layout.rows_with_defence(), 2)),
         _ => None,
     }
 }
@@ -329,6 +342,9 @@ fn feature_set_name(feature_set: u32) -> &'static str {
         FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT => "halfk_threats_screlu_hidden_count",
         FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_COUNT => "halfk_threats_screlu_hidden_count with 8 king buckets",
         FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_COUNT => "halfk_threats_screlu_hidden_count with 10 king buckets",
+        FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE => "halfk_threats_screlu_hidden_defence",
+        FEATURE_SET_HALFK8_THREATS_SCRELU_HIDDEN_DEFENCE => "halfk_threats_screlu_hidden_defence with 8 king buckets",
+        FEATURE_SET_HALFK10_THREATS_SCRELU_HIDDEN_DEFENCE => "halfk_threats_screlu_hidden_defence with 10 king buckets",
         _ => "an unknown feature set",
     }
 }
@@ -639,6 +655,11 @@ pub struct PsqNetwork {
     /// A halfk network's king buckets (`halfk::Layout`), which its tag records; `Squares` for every
     /// other kind, which reads none.
     pub king_layout: halfk::Layout,
+    /// Whether a halfk network has the defence rows (`psq_threats::push_defence_rows_from`) after
+    /// its castling and en passant rows, which it then has too: every attack by a perspective's
+    /// pieces on its own, found and added wherever the threat rows are. Screlu with two hidden
+    /// layers only, tags 41 to 43 (`validate`).
+    pub defence: bool,
 }
 
 /// The screlu head: each lane clipped and squared, own first, into `output`. Scalar: the reference,
@@ -671,12 +692,15 @@ impl PsqNetwork {
         PsqNetwork {
             embedding_dim, transform, transform_bias, hidden: Vec::new(), output, step: 0, learning_rate: 0.0, threats: false,
             pairwise: false, screlu: false, stack: None, material: None, halfk: false, king_layout: halfk::Layout::Squares,
+            defence: false,
         }
     }
 
     /// The transform's row count.
     fn rows(&self) -> usize {
-        if self.halfk_state() {
+        if self.halfk && self.defence {
+            self.king_layout.rows_with_defence()
+        } else if self.halfk_state() {
             self.king_layout.rows_with_state()
         } else if self.halfk {
             self.king_layout.rows()
@@ -689,10 +713,15 @@ impl PsqNetwork {
 
     /// Whether the transform has halfk's castling and en passant rows (`halfk::push_state_rows`): a
     /// halfk pairwise network (tag 22 and the pairwise duals), a halfk dual one (screlu dual, tag
-    /// 35) or a halfk counted one (`counted`, tags 32 and 38). Tags 20 and 21, halfk screlu with
-    /// neither, were written without them.
+    /// 35), a halfk counted one (`counted`, tags 32 and 38) or one with defence (tag 41). Tags 20
+    /// and 21, halfk screlu with none of these, were written without them.
     fn halfk_state(&self) -> bool {
-        self.halfk && (self.pairwise || self.dual() || self.counted())
+        self.halfk && (self.pairwise || self.dual() || self.counted() || self.defence)
+    }
+
+    /// Whether this network finds and adds the defence rows beside the threat rows.
+    fn halfk_defence(&self) -> bool {
+        self.halfk && self.defence
     }
 
     /// A halfk network's king layout, `None` for every other kind.
@@ -734,7 +763,7 @@ impl PsqNetwork {
     /// into the piece-square one before the activation.
     fn add_threats(&self, accumulator: &mut [f32], board: &Board, perspective: Color) {
         let mut rows = Vec::with_capacity(32);
-        push_threat_rows(self.halfk_layout(), board, perspective, &mut rows);
+        push_threat_rows(self.halfk_layout(), self.halfk_defence(), board, perspective, &mut rows);
         for row in rows {
             self.add_row(accumulator, row as usize);
         }
@@ -1001,6 +1030,9 @@ impl PsqNetwork {
         if self.stack.is_some() && self.material.is_some() {
             return Err("a network's head is a stack or material sets, not both".to_string());
         }
+        if self.defence && !(self.halfk && self.screlu && !self.pairwise && self.hidden.len() == 2 && self.stack.is_none() && !self.dual()) {
+            return Err("a network with defence is halfk screlu with two hidden layers, its head plain".to_string());
+        }
         if self.counted() {
             return self.validate_counted();
         }
@@ -1238,6 +1270,8 @@ impl PsqNetwork {
             with_layout(FEATURE_SET_HALFK_THREATS_SCRELU_DUAL, self.king_layout)
         } else if self.halfk && self.pairwise {
             with_layout(FEATURE_SET_HALFK_THREATS_PAIRWISE_HIDDEN, self.king_layout)
+        } else if self.halfk_defence() {
+            with_layout(FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE, self.king_layout)
         } else if self.halfk && !self.hidden.is_empty() {
             with_layout(FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN, self.king_layout)
         } else if self.halfk {
@@ -1295,11 +1329,15 @@ fn halfk_state_rows(layout: halfk::Layout, board: &Board, perspective: Color) ->
 }
 
 /// Pushes `perspective`'s threat rows of `board` onto `rows`: psq_threats', or halfk's, after its
-/// piece rows and mirrored with the perspective's king.
-fn push_threat_rows(halfk: Option<halfk::Layout>, board: &Board, perspective: Color, rows: &mut Vec<u16>) {
+/// piece rows and mirrored with the perspective's king, then its defence rows if `defence` (a halfk
+/// network's, `PsqNetwork::defence`), mirrored alike. Everything that adds threat rows adds these.
+fn push_threat_rows(halfk: Option<halfk::Layout>, defence: bool, board: &Board, perspective: Color, rows: &mut Vec<u16>) {
     if let Some(layout) = halfk {
         let (_, mirrored) = halfk_king(layout, board, perspective);
         psq_threats::push_threat_rows_from(board, perspective, layout.threat_row(), mirrored, rows);
+        if defence {
+            psq_threats::push_defence_rows_from(board, perspective, layout.defence_row(), mirrored, rows);
+        }
     } else {
         psq_threats::push_threat_rows(board, perspective, rows);
     }
@@ -1460,6 +1498,8 @@ pub struct QuantizedPsqNetwork {
     halfk: Option<halfk::Layout>,
     /// Whether its transform has halfk's castling and en passant rows (`PsqNetwork::halfk_state`).
     halfk_state: bool,
+    /// Whether it finds and adds the defence rows beside the threats (`PsqNetwork::defence`).
+    defence: bool,
     /// Which quantization this is, for the `RefreshCache`: its entries hold this network's sums.
     cache_id: CacheId,
     transform: Vec<i16>,
@@ -1838,6 +1878,7 @@ impl QuantizedPsqNetwork {
             screlu: network.screlu,
             halfk: network.halfk_layout(),
             halfk_state: network.halfk_state(),
+            defence: network.halfk_defence(),
             cache_id: CacheId::next(),
             transform: to_i16(&network.transform),
             transform_bias: to_i16(&network.transform_bias),
@@ -1902,7 +1943,7 @@ impl QuantizedPsqNetwork {
         let dim = self.embedding_dim;
         let mut rows = piece_square_active_rows(self.halfk, self.halfk_state, board, perspective);
         if self.threats {
-            push_threat_rows(self.halfk, board, perspective, &mut rows);
+            push_threat_rows(self.halfk, self.defence, board, perspective, &mut rows);
         }
         let mut accumulator: Vec<i32> = self.transform_bias.iter().map(|&value| value as i32).collect();
         for row in rows {
@@ -2086,7 +2127,7 @@ impl QuantizedPsqNetwork {
             {
                 copy.resize(lanes.len(), 0);
                 rows.clear();
-                push_threat_rows(self.halfk, board, perspective, rows);
+                push_threat_rows(self.halfk, self.defence, board, perspective, rows);
                 // Summed in i32 and saturated: the threat rows are not in `quantize`'s bound.
                 add_rows_saturating_i16_avx2(copy, lanes, &self.transform, rows);
             }
@@ -3185,7 +3226,8 @@ impl Network {
             | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL
             | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT
             | FEATURE_SET_HALFK_THREATS_SCRELU_DUAL
-            | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT => Some(2),
+            | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT
+            | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE => Some(2),
             _ => None,
         };
         let is_dual = matches!(feature_set, FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL | FEATURE_SET_HALFK_THREATS_SCRELU_DUAL);
@@ -3303,6 +3345,7 @@ impl Network {
                 | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT
                 | FEATURE_SET_HALFK_THREATS_SCRELU_DUAL
                 | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT
+                | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE
         );
         let halfk = matches!(
             feature_set,
@@ -3313,6 +3356,7 @@ impl Network {
                 | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT
                 | FEATURE_SET_HALFK_THREATS_SCRELU_DUAL
                 | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT
+                | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE
         );
         let screlu = matches!(
             feature_set,
@@ -3320,6 +3364,7 @@ impl Network {
                 | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN
                 | FEATURE_SET_HALFK_THREATS_SCRELU_DUAL
                 | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT
+                | FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE
                 | FEATURE_SET_PSQ_THREATS_SCRELU
                 | FEATURE_SET_PSQ_THREATS_SCRELU_MATERIAL
                 | FEATURE_SET_PSQ_THREATS_SCRELU_PHASE
@@ -3337,9 +3382,10 @@ impl Network {
                 | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL
                 | FEATURE_SET_HALFK_THREATS_PAIRWISE_DUAL_COUNT
         ) || (is_stack && !screlu) || (is_material && !screlu);
+        let defence = feature_set == FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE;
         let network = PsqNetwork {
             embedding_dim, transform, transform_bias, hidden, output, step, learning_rate, threats, pairwise, screlu, stack, material,
-            halfk, king_layout,
+            halfk, king_layout, defence,
         };
         network.validate().map_err(|problem| format!("{path}: {problem}"))?;
         Network::from_psq_through(network, &curve_of_version(version)).map_err(|problem| format!("{path}: {problem}"))
@@ -3666,7 +3712,7 @@ pub(crate) mod tests {
 
         PsqNetwork {
             embedding_dim, transform, transform_bias, hidden, output, step: 512, learning_rate: 1e-3, threats, pairwise,
-            screlu: false, stack: None, material: None, halfk: false, king_layout: halfk::Layout::Squares,
+            screlu: false, stack: None, material: None, halfk: false, king_layout: halfk::Layout::Squares, defence: false,
         }
     }
 
@@ -5278,6 +5324,87 @@ pub(crate) mod tests {
         lively_halfk_screlu_hidden_count_network_in(embedding_dim, widths, halfk::Layout::Squares)
     }
 
+    /// A halfk_threats_screlu_hidden_defence sample: `lively_halfk_two_hidden_network_in`'s screlu
+    /// one with the castling and en passant rows, then the defence rows, each distinct and large
+    /// enough that a missing or misplaced one moves the value.
+    fn lively_halfk_screlu_hidden_defence_network_in(embedding_dim: usize, widths: [usize; 2], layout: halfk::Layout) -> PsqNetwork {
+        let mut network = lively_halfk_two_hidden_network_in(embedding_dim, widths, false, layout);
+        let state = (0..halfk::STATE_ROWS * embedding_dim).map(|index| ((index as f32 * 0.377).fract() - 0.5) * 0.2);
+        network.transform.extend(state);
+        let defence = (0..halfk::DEFENCE_ROWS * embedding_dim).map(|index| ((index as f32 * 0.443).fract() - 0.5) * 0.06);
+        network.transform.extend(defence);
+        network.defence = true;
+        network
+    }
+
+    fn lively_halfk_screlu_hidden_defence_network(embedding_dim: usize, widths: [usize; 2]) -> PsqNetwork {
+        lively_halfk_screlu_hidden_defence_network_in(embedding_dim, widths, halfk::Layout::Squares)
+    }
+
+    #[test]
+    fn a_halfk_screlu_hidden_defence_network_survives_a_write_and_a_load_as_its_own_kind() {
+        let path = temp_path("halfk-screlu-hidden-defence-round-trip");
+        let network = lively_halfk_screlu_hidden_defence_network(16, [8, 4]);
+        assert!(network.halfk_defence() && network.halfk_state());
+        network.write(&path).expect("writing a valid halfk_threats_screlu_hidden_defence network should succeed");
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE);
+        let loaded = load_psq(&path);
+        assert!(loaded.defence && loaded.halfk && loaded.screlu && !loaded.pairwise && loaded.halfk_state());
+        assert_eq!(loaded, network);
+        std::fs::remove_file(&path).ok();
+        // Defence on any other head is refused, a kind with no tag; and so is a transform one
+        // defence block short.
+        let mut pairwise = lively_halfk_two_hidden_network(16, [8, 4], true);
+        pairwise.defence = true;
+        assert!(pairwise.validate().is_err());
+        let mut short = network.clone();
+        short.transform.truncate(short.transform.len() - 16);
+        assert!(short.validate().is_err());
+    }
+
+    #[test]
+    fn a_defence_row_reaches_the_value_and_the_threat_rows_stay_where_they_were() {
+        // The defence sample's value moves when its defence rows are zeroed, on a position with
+        // defences; with them zeroed, it equals the same network's rows without defence but its
+        // state rows: the defence rows add exactly their own sum, nothing else.
+        let (board, _) = Board::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10").unwrap();
+        let network = lively_halfk_screlu_hidden_defence_network(16, [8, 8]);
+        let layout = network.king_layout;
+        let mut silent = network.clone();
+        for value in &mut silent.transform[layout.defence_row() * 16..] {
+            *value = 0.0;
+        }
+        assert!((network.evaluate_pawns(&board) - silent.evaluate_pawns(&board)).abs() > 1e-4, "the defence rows go unread");
+        // A screlu two-hidden network without defence has no state rows (tag 21), so the sums are
+        // compared directly: the piece, state and threat rows, the defence ones adding nothing.
+        for perspective in [Color::White, Color::Black] {
+            let mut rows = piece_square_active_rows(Some(layout), true, &board, perspective);
+            push_threat_rows(Some(layout), false, &board, perspective, &mut rows);
+            let mut expected = silent.transform_bias.clone();
+            for row in rows {
+                silent.add_row(&mut expected, row as usize);
+            }
+            assert_eq!(silent.refresh(&board, perspective), expected, "{perspective:?}");
+        }
+    }
+
+    #[test]
+    fn a_quantized_halfk_screlu_hidden_defence_network_stays_close_to_f32_and_its_paths_agree() {
+        for (embedding_dim, widths) in [(32, [16, 32]), (24, [8, 8])] {
+            let network = lively_halfk_screlu_hidden_defence_network(embedding_dim, widths);
+            let quantized = QuantizedPsqNetwork::quantize(&network).expect("a small sample network quantizes");
+            assert!(quantized.halfk_state && quantized.defence && quantized.screlu);
+            for fen in DUAL_COUNT_POSITIONS {
+                let (board, _) = Board::from_fen(fen).unwrap();
+                let (exact, approximate) = (network.evaluate_pawns(&board), quantized.evaluate_pawns(&board));
+                let what = format!("width {embedding_dim}, {fen}");
+                assert!((exact - approximate).abs() <= 0.02, "{what}: {approximate} against {exact}");
+                assert_eq!(quantized.evaluate(&board), centipawns(approximate), "{what}");
+            }
+        }
+    }
+
     #[test]
     fn a_halfk_screlu_hidden_count_network_survives_a_write_and_a_load_as_its_own_kind() {
         let path = temp_path("halfk-screlu-hidden-count-round-trip");
@@ -5727,12 +5854,15 @@ pub(crate) mod tests {
                 (24, "screlu dual"),
                 (32, "screlu hidden count"),
                 (24, "screlu hidden count"),
+                (32, "screlu hidden defence"),
+                (24, "screlu hidden defence"),
             ]
         {
             let sample = match head {
                 "output" => lively_halfk_network_in(embedding_dim, layout),
                 "screlu dual" => lively_halfk_screlu_dual_network_in(embedding_dim, [8, 8], layout),
                 "screlu hidden count" => lively_halfk_screlu_hidden_count_network_in(embedding_dim, [8, 8], layout),
+                "screlu hidden defence" => lively_halfk_screlu_hidden_defence_network_in(embedding_dim, [8, 8], layout),
                 _ => lively_halfk_two_hidden_network_in(embedding_dim, [8, 8], head == "pairwise", layout),
             };
             let network = QuantizedPsqNetwork::quantize(&sample).unwrap();
@@ -5786,8 +5916,8 @@ pub(crate) mod tests {
                 assert!(inside_bucket > 0, "{what}: no king move inside its bucket, so their update went untested");
             }
             assert!(rights_changes > 0 && files_set > 0, "{what}: {rights_changes} rights changes, {files_set} en passant files");
-            let state = matches!(head, "pairwise" | "screlu dual" | "screlu hidden count");
-            assert_eq!(network.halfk_state, state, "{what}: only the pairwise, dual and counted kinds have the state rows");
+            let state = matches!(head, "pairwise" | "screlu dual" | "screlu hidden count" | "screlu hidden defence");
+            assert_eq!(network.halfk_state, state, "{what}: only the pairwise, dual, counted and defence kinds have the state rows");
         }
         }
     }
@@ -5806,6 +5936,7 @@ pub(crate) mod tests {
                 lively_halfk_dual_count_network_in(16, [8, 4], layout),
                 lively_halfk_screlu_dual_network_in(8, [8, 4], layout),
                 lively_halfk_screlu_hidden_count_network_in(8, [8, 4], layout),
+                lively_halfk_screlu_hidden_defence_network_in(8, [8, 4], layout),
             ];
             for (index, network) in kinds.into_iter().enumerate() {
                 let path = temp_path("halfk-layout-round-trip");
@@ -5839,7 +5970,9 @@ pub(crate) mod tests {
         // Screlu dual has them too, its head reading both perspectives' squares.
         assert_eq!(shape_of(FEATURE_SET_HALFK_THREATS_SCRELU_DUAL, squares), Some((halfk::ROWS_WITH_STATE, 2)));
         assert_eq!(shape_of(FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_COUNT, squares), Some((halfk::ROWS_WITH_STATE, 2)));
-        let screlu_dual = QuantizedPsqNetwork::quantize(&lively_halfk_screlu_dual_network(16, [8, 8])).unwrap();
+        // Defence has them, then its 4,096 defence rows.
+        assert_eq!(shape_of(FEATURE_SET_HALFK_THREATS_SCRELU_HIDDEN_DEFENCE, squares), Some((halfk::ROWS_WITH_STATE + 4096, 2)));
+        let screlu_dual =QuantizedPsqNetwork::quantize(&lively_halfk_screlu_dual_network(16, [8, 8])).unwrap();
         let value = |fen: &str| screlu_dual.evaluate_pawns(&Board::from_fen(fen).unwrap().0);
         assert_ne!(value("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"), value("r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1"));
         assert_ne!(value("4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 2"), value("4k3/8/8/3Pp3/8/8/8/4K3 w - - 0 2"));
@@ -6693,6 +6826,7 @@ pub(crate) mod tests {
             material: None,
             halfk: false,
             king_layout: halfk::Layout::Squares,
+            defence: false,
         }
     }
 

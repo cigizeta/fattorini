@@ -17,6 +17,10 @@ pub enum FeatureSet {
     /// (`Layout::training_rows_with_state`, `halfk::push_state_rows`): halfk_threats_pairwise_hidden's
     /// and every dual kind's, halfk_threats_screlu_dual included.
     HalfKav2HmState(halfk::Layout),
+    /// `HalfKav2HmState` with the defence rows after its state rows
+    /// (`Layout::training_rows_with_defence`, `halfk::expand_with_defence`):
+    /// halfk_threats_screlu_hidden_defence's.
+    HalfKav2HmDefence(halfk::Layout),
 }
 
 impl FeatureSet {
@@ -28,7 +32,7 @@ impl FeatureSet {
     /// A halfk feature set's king layout, `None` for the others.
     pub fn layout(self) -> Option<halfk::Layout> {
         match self {
-            FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) => Some(layout),
+            FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) | FeatureSet::HalfKav2HmDefence(layout) => Some(layout),
             FeatureSet::Psq | FeatureSet::PsqThreats => None,
         }
     }
@@ -40,6 +44,13 @@ impl FeatureSet {
             FeatureSet::PsqThreats => psq_threats::ROWS,
             FeatureSet::HalfKav2Hm(layout) => layout.training_rows(),
             FeatureSet::HalfKav2HmState(layout) => layout.training_rows_with_state(),
+            FeatureSet::HalfKav2HmDefence(layout) => layout.training_rows_with_defence(),
         }
+    }
+
+    /// Whether a halfk feature set has the castling and en passant rows: the state one's and the
+    /// defence one's.
+    pub fn has_state(self) -> bool {
+        matches!(self, FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_))
     }
 }

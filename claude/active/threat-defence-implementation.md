@@ -1,0 +1,174 @@
+# Defence in the threats: implementation plan
+
+Status: written 2026-11-30; steps 1, 2, 5 and 6 (the config) applied the same day (the developer:
+"yes"); tests and clippy clean the same day (the developer). Steps 3 and 4 to come. Implements threat-defence.md: the defence rows, the
+network `lc0-halfk-threats-defence-screlu-hidden-512-8-budget`, the cost bench, and the incremental
+threat accumulator before the duel.
+
+## Findings that shape the plan (2026-11-30, from the code)
+
+- **One loop finds the threats** (`psq_threats::push_threat_rows_from`, features.rs): per attacker
+  of the perspective's colour, `attacks & opponent occupancy`, rows `first_row + 64 * attacker +
+  target`, both oriented and mirrored. Defence is the same loop with the perspective's own
+  occupancy as targets.
+- **halfk's row order** (`halfk::Layout`): engine piece rows, threat rows (`threat_row()`), the 12
+  state rows (`castling_row() = rows()`), so `rows_with_state()`; trainer `rows()`, factor rows,
+  then state rows (`training_rows_with_state()`). Appending defence after the state rows in both
+  keeps every existing network and trainer index unchanged. 32 buckets: 26,636 + 4,096 = 30,732,
+  under `u16`.
+- **The trainer's feature sets are an enum** (`FeatureSet`, feature_set.rs), mirrored by
+  `HostBatch` and `DenseBatch` (batch.rs) and matched in nnue_network.rs, candidates.rs and
+  export.rs. `HalfKav2HmState` is the model: a variant, its width, its indices
+  (`halfk_state_indices` over `halfk::expand_with_state`).
+- **The engine's tags are per kind and layout** (`HALFK_TAGS`, nnue.rs, 7 rows, tags 20 to 40).
+  41 up are free. `halfk_state` is `halfk && (pairwise || dual || counted)`.
+- **The engine never keeps threats incrementally:** `evaluate_by_color_cp` finds both perspectives'
+  rows into `THREAT_SCRATCH`, and `add_rows_saturating_i16_avx2` writes the `i16` piece lanes plus
+  the rows, summed in `i32`, saturated, into a scratch copy the head reads. `quantize` leaves
+  threat rows out of its `i16` bound for that reason. `refresh` (both `PsqNetwork` and
+  `QuantizedPsqNetwork`) and `add_threats` find them through the one `push_threat_rows` (nnue.rs).
+- **The search keeps piece accumulators per ply** (`Search::accumulators`, search.rs), each child's
+  updated from its parent's in `update_accumulators`, right after its move is found legal; a node
+  evaluated reads `accumulators[ply]` (`Search::evaluate`). Not every node is evaluated.
+- **`--threat-parts`** (nnue_bench.rs) takes a psq_threats network only: it truncates the
+  transform to `psq::ROWS` to time the head without threats. It needs a halfk path.
+
+## Steps
+
+### 1. The rows (`crates/fattorini/src/features.rs`)
+
+- `psq_threats::push_threat_rows_from`'s body becomes `push_attack_rows_from(board, perspective,
+  targets, first_row, mirror, rows)`; `push_threat_rows_from` calls it with the opponent's
+  occupancy, `push_defence_rows_from` with the perspective's own. Same attack rules, unchanged.
+- `halfk`: `DEFENCE_ROWS = 64 * 64`; `Layout::defence_row()` = `rows_with_state()`,
+  `rows_with_defence()`; `training_defence_row()` = `training_rows_with_state()`,
+  `training_rows_with_defence()`. `expand_with_defence(layout, canonical, state_base,
+  defence_base)`: `expand_with_state`, then each perspective's defence rows, mirrored with its king.
+- **Tests:** the starting position's defences (each side's, oriented alike for both colours); a
+  defence never targets an opponent piece nor its own square; every defence agrees with
+  `attackers_to` restricted to the defender's colour; mirrored with the king as threats are; a
+  colour-swapped mirror gives the same rows; the threats unchanged by the refactor (the existing
+  tests pass as they are).
+
+### 2. The engine (`crates/fattorini/src/nnue.rs`)
+
+- `PsqNetwork::defence: bool` (and the quantized network's): the transform `rows_with_defence()`;
+  `halfk_state` widened to `halfk && (pairwise || dual || counted || defence)`.
+- `push_threat_rows` takes the network's defence flag and pushes the defence rows after the
+  threats, from `defence_row()`, mirrored as the threats. Every caller passes it: both `refresh`es,
+  `add_threats`, `evaluate_by_color_cp`. So defence rows go everywhere threat rows go, and
+  `quantize`'s exclusion from the bound covers them alike (each weight must still fit `i16`).
+- **Tags 41, 42, 43** (32, 8, 10 king buckets), `FEATURE_SET_HALFK*_THREATS_SCRELU_HIDDEN_DEFENCE`:
+  tag 21's network with the state and defence rows. An eighth row of `HALFK_TAGS`; names;
+  `shape_of` (`rows_with_defence`, 2); `write` picks it for a halfk screlu two-hidden network with
+  defence and no count head; `from_bytes` sets `defence`. Other kinds with defence get tags when an
+  experiment needs them, not now.
+- **Tests,** beside tag 21's: a sample with defence writes and loads under each layout's tag; a
+  defence row reaches the accumulator (as `a_threat_row_reaches_the_accumulator`); f32 and
+  quantized close; vectorized equal to scalar; incremental equal to from scratch along random
+  games; its state rows present.
+
+### 3. The cost bench (`benches/nnue_bench.rs`), before training
+
+- `--threat-parts` for halfk networks: the head without threats from a copy whose threat and
+  defence rows are zeroed (not truncated, since halfk's rows are not a prefix). Parts printed: the
+  whole evaluation, the head alone, finding the threats, finding the defences, the copy and add, and
+  the active rows per perspective of each kind.
+- `--random-defence`: a random halfk screlu-hidden-512 network with defence (as
+  `random_psq_network` builds others), so the bench runs before any training. Its weights do not
+  matter to the cost; its row counts come from real positions (trial 37's games).
+- The developer runs it on an idle machine; its figures go to the run log below. They size the
+  gain step 4 should bring, and say whether finding (not adding) dominates.
+
+### 4. The incremental threat accumulator (`nnue.rs`, `search.rs`, `simd.rs`)
+
+For every network with threats, the champion included. Rows incremental, finding from scratch
+(threat-defence.md, step 2's first level).
+
+- **Per ply, per colour:** the sorted rows found last (threats and defences together), their sum
+  as `i32` lanes, the king's bucket and mirror they were found under, and whether the entry is
+  valid. `Search` holds them beside `accumulators`; `update_accumulators` marks the child's entry
+  invalid (a null move too: its rows equal the parent's, so the diff is empty).
+- **At evaluation** (`Search::evaluate` at `ply`): for each colour, the rows found as today and
+  sorted; the nearest valid entry at or above `ply`'s ancestors with the same bucket and mirror
+  (not only the parent: a parent may not have been evaluated); its sums copied, the rows it lacks
+  added and those it has subtracted, the two sorted lists merged once. None found: summed from
+  zero. The entry stored, valid.
+- **Exact:** the head reads the `i16` piece lanes plus the `i32` sums, saturated to `i16`, the same
+  integers `add_rows_saturating_i16_avx2` produces today. New kernels in simd.rs:
+  `add_row_i32_avx2` and `sub_row_i32_avx2` (an `i16` row widened into `i32` lanes) and
+  `saturating_sum_i16_avx2` (`i16` lanes plus `i32` sums, packed with saturation, permuted as
+  today's).
+- **`QuantizedPsqNetwork::evaluate_with_threat_sums(accumulators, sums, board)`** beside
+  `evaluate_by_color_cp`, which stays as the reference.
+- **Tests:** along random games with random subsets of nodes evaluated (so ancestors are skipped),
+  null moves, king moves crossing buckets and mirrors, captures and promotions, the incremental
+  value equal to `evaluate(board)` from scratch, for a threats network without defence and one with
+  it; each kernel against a scalar version, saturated lanes included.
+- **A switch, both paths in one binary** (the developer, 2026-11-30: incremental benched against
+  from scratch): `evaluate_by_color_cp` stays as the reference, the search picks the path by an
+  option, so both are measured on the same build and machine.
+- **Benched, both networks** (the champion, about 1.6 threat rows a side, and a random defence
+  network, where the gain is expected), on one idle machine:
+  - `nnue_bench`: evaluation alone along real games' move sequences (trial 37's), from scratch
+    against incremental, no search noise.
+  - `bench`: nodes per second, from scratch against incremental. The node counts must be equal
+    (exact), which checks it too.
+  If the champion loses and the defence network gains, incremental is used for defence networks
+  only; if neither gains, it is reverted.
+
+### 5. The trainer (`smithy`)
+
+- `FeatureSet::HalfKav2HmDefence(layout)`: the state and defence rows, `training_rows_with_defence()`;
+  `HostBatch` and `DenseBatch` variants; `halfk_defence_indices` over `expand_with_defence(layout,
+  canonical, training_rows(), training_defence_row())`, the factor rows as `with_factor_rows` (the
+  defence rows lie past the piece rows, so get none). Every match over feature sets gains it where
+  `HalfKav2HmState` is.
+- `ArchitectureKind::HalfkThreatsScreluHiddenDefence` (net_config.rs): halfk, screlu, two hidden
+  widths, `HalfKav2HmDefence`, exported as halfk with defence; `candidates.rs`' `feature_set_of`.
+  The state-rows assertion in nnue_network.rs widened as the engine's rule.
+- `export.rs`: the defence flag set on the engine network, so `write` picks tag 41 to 43.
+- **Checked first:** whether the test-set cache (`test_cache.rs`) or any batch cache keys on the
+  feature set; if it does not, a defence run must not reuse a cache built without it.
+- **Tests:** the indices' fill against the element-by-element one (as
+  `psq_threats_from_indices_matches_the_element_by_element_fill_exactly`); the export through a
+  file agreeing with the engine's forward pass (as the screlu-hidden one).
+
+### 6. Config and docs
+
+- `configs/lc0-halfk-threats-defence-screlu-hidden-512-8-budget.yaml`: screlu-hidden-512-8-budget's,
+  the kind changed, `unit: elo`; the config tests' list.
+- DEV.md: `--threat-parts` on halfk, `--random-defence`.
+- TODO.md: the item, written.
+
+## Order
+
+Steps 1, 2 and 5 first, so the training can start on the GPU machine; step 3's bench beside them
+on this one; step 4 while the network trains, finished and measured before the duel.
+
+## Commands for the developer
+
+After any running trial, never beside it:
+
+```bash
+cargo test --workspace --release
+```
+
+```bash
+cargo clippy --workspace --all-targets --release -- -D warnings
+```
+
+## Run log
+
+- **2026-11-30, applied:** steps 1, 2 and 5, and step 6's config and its entry in the config
+  tests' list. As planned, but for:
+  - the trainer's halfk network keeps the feature set it was built with
+    (`Network::HalfKav2Hm(NetworkPsq, FeatureSet)`), returned as is by `feature_set`: first written
+    to tell defence by the transform's width, which the developer found not robust (2026-11-30), so
+    no feature set is deduced any more, the state rows' from the head included. `with_options`
+    still checks the declared one against the head. `FeatureSet::has_state` for the state-rows rule;
+  - export through its own `halfk_defence_network_from`, the other halfk exports unchanged;
+  - **the cache check:** the test cache (`test_cache.rs`) is in memory, one run's, its batches
+    built under that run's feature set; the disk cache holds canonical positions, feature-set
+    free. Nothing to guard.
+- DEV.md and the TODO item wait for steps 3 and 4.

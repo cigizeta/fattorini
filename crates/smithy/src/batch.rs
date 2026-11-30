@@ -24,6 +24,8 @@ pub enum DenseBatch {
     HalfKav2Hm(DenseBatchPsq, halfk::Layout),
     /// At `training_rows_with_state` wide: halfk's, then its castling and en passant rows.
     HalfKav2HmState(DenseBatchPsq, halfk::Layout),
+    /// At `training_rows_with_defence` wide: `HalfKav2HmState`'s, then the defence rows.
+    HalfKav2HmDefence(DenseBatchPsq, halfk::Layout),
 }
 
 impl DenseBatch {
@@ -41,13 +43,18 @@ impl DenseBatch {
             DenseBatch::PsqThreats(_) => FeatureSet::PsqThreats,
             DenseBatch::HalfKav2Hm(_, layout) => FeatureSet::HalfKav2Hm(*layout),
             DenseBatch::HalfKav2HmState(_, layout) => FeatureSet::HalfKav2HmState(*layout),
+            DenseBatch::HalfKav2HmDefence(_, layout) => FeatureSet::HalfKav2HmDefence(*layout),
         }
     }
 
     /// The batch's active rows and buckets, whichever kind: every kind is psq's form.
     pub fn psq(&self) -> &DenseBatchPsq {
         match self {
-            DenseBatch::Psq(batch) | DenseBatch::PsqThreats(batch) | DenseBatch::HalfKav2Hm(batch, _) | DenseBatch::HalfKav2HmState(batch, _) => batch,
+            DenseBatch::Psq(batch)
+            | DenseBatch::PsqThreats(batch)
+            | DenseBatch::HalfKav2Hm(batch, _)
+            | DenseBatch::HalfKav2HmState(batch, _)
+            | DenseBatch::HalfKav2HmDefence(batch, _) => batch,
         }
     }
 
@@ -61,6 +68,7 @@ impl DenseBatch {
             DenseBatch::PsqThreats(batch) => DenseBatch::PsqThreats(batch.to_device(device)),
             DenseBatch::HalfKav2Hm(batch, layout) => DenseBatch::HalfKav2Hm(batch.to_device(device), layout),
             DenseBatch::HalfKav2HmState(batch, layout) => DenseBatch::HalfKav2HmState(batch.to_device(device), layout),
+            DenseBatch::HalfKav2HmDefence(batch, layout) => DenseBatch::HalfKav2HmDefence(batch.to_device(device), layout),
         }
     }
 }
@@ -165,6 +173,8 @@ pub enum HostBatch {
     HalfKav2Hm { layout: halfk::Layout, rows: usize, own: Vec<i32>, opponent: Vec<i32>, label: Vec<f32>, buckets: Vec<i32> },
     /// As halfk's, with the castling and en passant rows (`halfk_state_indices`).
     HalfKav2HmState { layout: halfk::Layout, rows: usize, own: Vec<i32>, opponent: Vec<i32>, label: Vec<f32>, buckets: Vec<i32> },
+    /// As halfk's state, with the defence rows (`halfk_defence_indices`).
+    HalfKav2HmDefence { layout: halfk::Layout, rows: usize, own: Vec<i32>, opponent: Vec<i32>, label: Vec<f32>, buckets: Vec<i32> },
 }
 
 /// Builds `records`' host-side vectors under `feature_set`: all the CPU work of a batch.
@@ -186,6 +196,10 @@ pub fn host_batch(records: &[CacheRecord], feature_set: FeatureSet) -> HostBatch
             let (own, opponent, label, buckets) = halfk_state_indices(layout, records);
             HostBatch::HalfKav2HmState { layout, rows: records.len(), own, opponent, label, buckets }
         }
+        FeatureSet::HalfKav2HmDefence(layout) => {
+            let (own, opponent, label, buckets) = halfk_defence_indices(layout, records);
+            HostBatch::HalfKav2HmDefence { layout, rows: records.len(), own, opponent, label, buckets }
+        }
     }
 }
 
@@ -196,7 +210,8 @@ impl HostBatch {
             HostBatch::Psq { own, opponent, label, buckets, .. }
             | HostBatch::PsqThreats { own, opponent, label, buckets, .. }
             | HostBatch::HalfKav2Hm { own, opponent, label, buckets, .. }
-            | HostBatch::HalfKav2HmState { own, opponent, label, buckets, .. } => {
+            | HostBatch::HalfKav2HmState { own, opponent, label, buckets, .. }
+            | HostBatch::HalfKav2HmDefence { own, opponent, label, buckets, .. } => {
                 (own.len() + opponent.len() + buckets.len()) * std::mem::size_of::<i32>() + label.len() * std::mem::size_of::<f32>()
             }
         }
@@ -218,6 +233,9 @@ pub fn upload(host: &HostBatch, device: Device) -> DenseBatch {
         }
         HostBatch::HalfKav2HmState { layout, rows, own, opponent, label, buckets } => {
             DenseBatch::HalfKav2HmState(psq_on(*rows, layout.training_rows_with_state(), own, opponent, label, buckets, device), *layout)
+        }
+        HostBatch::HalfKav2HmDefence { layout, rows, own, opponent, label, buckets } => {
+            DenseBatch::HalfKav2HmDefence(psq_on(*rows, layout.training_rows_with_defence(), own, opponent, label, buckets, device), *layout)
         }
     }
 }
@@ -263,6 +281,15 @@ fn halfk_state_indices(layout: halfk::Layout, records: &[CacheRecord]) -> (Vec<i
     active_indices(records, layout.training_rows_with_state(), |canonical| {
         // The state rows are past the piece rows, so `with_factor_rows` gives them no factor row.
         let features = halfk::expand_with_state(layout, canonical, layout.training_rows());
+        (with_factor_rows(layout, features.own), with_factor_rows(layout, features.opponent))
+    })
+}
+
+/// `halfk_state_indices` with the defence rows after the state rows, past every piece row, so
+/// `with_factor_rows` gives them no factor row either.
+fn halfk_defence_indices(layout: halfk::Layout, records: &[CacheRecord]) -> (Vec<i32>, Vec<i32>, Vec<f32>, Vec<i32>) {
+    active_indices(records, layout.training_rows_with_defence(), |canonical| {
+        let features = halfk::expand_with_defence(layout, canonical, layout.training_rows(), layout.training_defence_row());
         (with_factor_rows(layout, features.own), with_factor_rows(layout, features.opponent))
     })
 }
@@ -572,7 +599,7 @@ mod tests {
         // Halfk's bags hold its rows, then every piece row's factor row.
         let mut feature_sets = vec![FeatureSet::Psq, FeatureSet::PsqThreats];
         for layout in halfk::Layout::ALL {
-            feature_sets.extend([FeatureSet::HalfKav2Hm(layout), FeatureSet::HalfKav2HmState(layout)]);
+            feature_sets.extend([FeatureSet::HalfKav2Hm(layout), FeatureSet::HalfKav2HmState(layout), FeatureSet::HalfKav2HmDefence(layout)]);
         }
         for feature_set in feature_sets {
             let records = varied_psq_records();
@@ -593,12 +620,13 @@ mod tests {
                             let features = psq_threats::expand(&record.canonical);
                             (features.own, features.opponent)
                         }
-                        FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) => {
-                            // With the state rows, they come after the factor rows, none of their own.
-                            let features = if feature_set == FeatureSet::HalfKav2Hm(layout) {
-                                halfk::expand(layout, &record.canonical)
-                            } else {
-                                halfk::expand_with_state(layout, &record.canonical, layout.training_rows())
+                        FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) | FeatureSet::HalfKav2HmDefence(layout) => {
+                            // With the state rows, they come after the factor rows, none of their own;
+                            // the defence rows after them, none of their own either.
+                            let features = match feature_set {
+                                FeatureSet::HalfKav2Hm(_) => halfk::expand(layout, &record.canonical),
+                                FeatureSet::HalfKav2HmState(_) => halfk::expand_with_state(layout, &record.canonical, layout.training_rows()),
+                                _ => halfk::expand_with_defence(layout, &record.canonical, layout.training_rows(), layout.training_defence_row()),
                             };
                             let with_factors = |rows: Vec<u16>| {
                                 let pieces: Vec<u16> = rows.iter().copied().filter(|&row| (row as usize) < layout.halfk_rows()).collect();

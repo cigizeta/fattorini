@@ -53,8 +53,15 @@ never expanded, loss weight 4, fragment 0 at budget 60, +10 a fragment.
   castling and en passant rows, `unit: elo`; tags 38 to 40; the count buckets now one path for any
   halfk head (pairwise dual count's tags 32 to 34 through it).
   `configs/lc0-halfk-threats-screlu-hidden-count-512-8-budget.yaml`. Tests and clippy clean
-  2026-11-29 (the developer). **Next:** its attempt on the training machine, then its duel at 10+0.1 against
-  `-screlu-hidden-512-8-budget-g1-a1`, both `@untuned`.
+  2026-11-29 (the developer). **Closed 2026-11-30, a draw:** trial 37, 750 games, the champion
+  50.8% (screlu-hidden-count.md, its run log and conclusion). Head changes stay within 15 Elo of
+  screlu-hidden-512; the inputs next.
+- **Next (the developer, 2026-11-30):** implement defence in the threats (below, "Evaluation"),
+  train halfk-threats-screlu with it, check it, then pause and think. Design threat-defence.md,
+  plan threat-defence-implementation.md: the rows, the engine's tags 41 to 43, the trainer and
+  `configs/lc0-halfk-threats-defence-screlu-hidden-512-8-budget.yaml` written 2026-11-30, tests and
+  clippy clean the same day (the developer). **Next:** its attempt on the training machine; beside
+  it, the cost bench and the incremental threat accumulator.
 
 ## 2026-11-26: the morning's list
 
@@ -696,7 +703,10 @@ changes).
   attacker's and the victim's piece types in each threat input, as Stockfish's, Reckless's and
   Gaia's (about 60,000 inputs, updated incrementally). The experiment that measures what the
   simplification costs or saves: untyped against typed, on the same base, by loss and a duel at
-  10+0.1. Incremental updates likely required at that size. A design in `claude/active/` first.
+  10+0.1. **The hypothesis it tests (the developer, 2026-11-30):** the champion may be strong partly
+  because the simplified threats are fast, a speed the mainstream's typed threats give up; not
+  mainstream, so put on a test. Its speed measured too (`nnue_bench`, nodes a second), so a draw
+  can be read as typing's information against its cost. Incremental updates likely required at that size. A design in `claude/active/` first.
 - **X-rays and pins in the threats:** a features experiment of its own, its inference cost timed.
   **Confirmed for the halfk line (the developer, 2026-11-25):** richer threats, x-rays, pins and
   attacks on one's own pieces, on top of the final halfk architecture (pairwise, dual head,

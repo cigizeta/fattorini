@@ -67,8 +67,10 @@ pub enum Network {
     /// the pieces on its squares together.
     PsqThreats(NetworkPsq),
     /// psq_threats_screlu's shape over its layout's `training_rows`: halfk's, then the factor's
-    /// (`with_options` sets their starting weights).
-    HalfKav2Hm(NetworkPsq, halfk::Layout),
+    /// (`with_options` sets their starting weights), and the state and defence rows when its feature
+    /// set has them. The feature set it was built with, kept: which rows a network reads is declared
+    /// once, at construction, never worked out again from its head or its width.
+    HalfKav2Hm(NetworkPsq, FeatureSet),
 }
 
 impl Network {
@@ -112,10 +114,15 @@ impl Network {
         let halfk = feature_set.halfk();
         let dual = matches!(head, HeadShape::Dual | HeadShape::DualCount);
         let counted = matches!(head, HeadShape::DualCount | HeadShape::HiddenCount);
+        let defence = matches!(feature_set, FeatureSet::HalfKav2HmDefence(_));
         assert!(
-            matches!(feature_set, FeatureSet::HalfKav2HmState(_)) == (halfk && (pairwise || dual || counted)),
-            "halfk's castling and en passant rows are a halfk pairwise, dual or counted network's, and it has them: the \
-             engine reads them from those alone (`PsqNetwork::halfk_state`), never from tags 20 and 21"
+            feature_set.has_state() == (halfk && (pairwise || dual || counted || defence)),
+            "halfk's castling and en passant rows are a halfk pairwise, dual, counted or defence network's, and it has \
+             them: the engine reads them from those alone (`PsqNetwork::halfk_state`), never from tags 20 and 21"
+        );
+        assert!(
+            !defence || (screlu && !pairwise && head == HeadShape::Plain && value_head_hidden_dims.len() == 2),
+            "the defence rows are halfk_threats_screlu_hidden_defence's alone: screlu, two hidden layers, a plain head"
         );
         let halfk_activation = match value_head_hidden_dims.len() {
             0 => screlu && !pairwise,
@@ -179,25 +186,22 @@ impl Network {
             FeatureSet::PsqThreats => Network::PsqThreats(NetworkPsq::with_rows(
                 vs, psq_threats::ROWS, pairwise, screlu, head, embedding_dim, value_head_hidden_dims,
             )),
-            FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) => {
+            FeatureSet::HalfKav2Hm(layout) | FeatureSet::HalfKav2HmState(layout) | FeatureSet::HalfKav2HmDefence(layout) => {
                 let rows = feature_set.training_rows();
                 let network = NetworkPsq::with_rows(vs, rows, pairwise, screlu, head, embedding_dim, value_head_hidden_dims);
                 network.start_factorised(layout, rows);
-                Network::HalfKav2Hm(network, layout)
+                Network::HalfKav2Hm(network, feature_set)
             }
         }
     }
 
-    /// The feature set its batches are built under: a halfk pairwise, dual or counted network's has the
-    /// castling and en passant rows (`with_options`).
+    /// The feature set its batches are built under: for halfk, the one it was built with
+    /// (`with_options` checks it against the head).
     pub fn feature_set(&self) -> FeatureSet {
         match self {
             Network::Psq(_) => FeatureSet::Psq,
             Network::PsqThreats(_) => FeatureSet::PsqThreats,
-            Network::HalfKav2Hm(network, layout) if network.pairwise || matches!(network.head, Head::Dual { .. } | Head::Counted { .. }) => {
-                FeatureSet::HalfKav2HmState(*layout)
-            }
-            Network::HalfKav2Hm(_, layout) => FeatureSet::HalfKav2Hm(*layout),
+            Network::HalfKav2Hm(_, feature_set) => *feature_set,
         }
     }
 
@@ -294,7 +298,10 @@ impl Network {
         match (self, batch) {
             (Network::Psq(network), DenseBatch::Psq(batch))
             | (Network::PsqThreats(network), DenseBatch::PsqThreats(batch))
-            | (Network::HalfKav2Hm(network, _), DenseBatch::HalfKav2Hm(batch, _) | DenseBatch::HalfKav2HmState(batch, _)) => {
+            | (
+                Network::HalfKav2Hm(network, _),
+                DenseBatch::HalfKav2Hm(batch, _) | DenseBatch::HalfKav2HmState(batch, _) | DenseBatch::HalfKav2HmDefence(batch, _),
+            ) => {
                 (network, batch)
             }
             _ => panic!("Network/DenseBatch feature-set mismatch"),
@@ -497,10 +504,11 @@ mod tests {
             .map(|fen| super::super::cache::CacheRecord::new(extract_canonical(&Board::from_fen(fen).unwrap().0), 0.3))
             .collect();
         let layout = halfk::Layout::ALL[0];
-        let cases: [(FeatureSet, bool, bool, HeadShape, &[i64]); 3] = [
+        let cases: [(FeatureSet, bool, bool, HeadShape, &[i64]); 4] = [
             (FeatureSet::Psq, false, false, HeadShape::Plain, &[4]),
             (FeatureSet::HalfKav2Hm(layout), false, true, HeadShape::Plain, &[4, 4]),
             (FeatureSet::HalfKav2HmState(layout), true, false, HeadShape::Dual, &[4, 4]),
+            (FeatureSet::HalfKav2HmDefence(layout), false, true, HeadShape::Plain, &[4, 4]),
         ];
         for (feature_set, pairwise, screlu, head, hidden) in cases {
             let vs = nn::VarStore::new(tch::Device::Cpu);
@@ -553,6 +561,11 @@ mod tests {
                 let label = Tensor::zeros([batch_size, 1], (tch::Kind::Float, tch::Device::Cpu));
                 DenseBatch::HalfKav2HmState(DenseBatchPsq::from_dense(&zeros, &zeros, label), layout)
             }
+            FeatureSet::HalfKav2HmDefence(layout) => {
+                let zeros = Tensor::zeros([batch_size, layout.training_rows_with_defence() as i64], (tch::Kind::Float, tch::Device::Cpu));
+                let label = Tensor::zeros([batch_size, 1], (tch::Kind::Float, tch::Device::Cpu));
+                DenseBatch::HalfKav2HmDefence(DenseBatchPsq::from_dense(&zeros, &zeros, label), layout)
+            }
         }
     }
 
@@ -560,12 +573,16 @@ mod tests {
     fn forward_produces_the_expected_shape_for_every_feature_set() {
         let mut feature_sets = vec![FeatureSet::Psq, FeatureSet::PsqThreats];
         for layout in halfk::Layout::ALL {
-            feature_sets.extend([FeatureSet::HalfKav2Hm(layout), FeatureSet::HalfKav2HmState(layout)]);
+            feature_sets.extend([FeatureSet::HalfKav2Hm(layout), FeatureSet::HalfKav2HmState(layout), FeatureSet::HalfKav2HmDefence(layout)]);
         }
         for feature_set in feature_sets {
             let vs = nn::VarStore::new(tch::Device::Cpu);
             let network = if matches!(feature_set, FeatureSet::HalfKav2Hm(_)) {
                 Network::with_options(&vs.root(), feature_set, false, true, HeadShape::Plain, 8, &[])
+            } else if matches!(feature_set, FeatureSet::HalfKav2HmDefence(_)) {
+                let network = Network::with_options(&vs.root(), feature_set, false, true, HeadShape::Plain, 8, &[8, 4]);
+                assert_eq!(network.feature_set(), feature_set, "a defence network keeps the feature set it was built with");
+                network
             } else if matches!(feature_set, FeatureSet::HalfKav2HmState(_)) {
                 Network::with_options(&vs.root(), feature_set, true, false, HeadShape::Plain, 8, &[8, 4])
             } else {
@@ -587,12 +604,12 @@ mod tests {
             let width = match feature_set {
                 FeatureSet::Psq => psq::ROWS,
                 FeatureSet::PsqThreats => psq_threats::ROWS,
-                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) => {
+                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) => {
                     unreachable!("halfk has its own forward test, `forward_produces_the_expected_shape_for_every_feature_set`")
                 }
             };
             let batch = match feature_set {
-                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) => unreachable!(),
+                FeatureSet::HalfKav2Hm(_) | FeatureSet::HalfKav2HmState(_) | FeatureSet::HalfKav2HmDefence(_) => unreachable!(),
                 FeatureSet::Psq => DenseBatch::Psq(DenseBatchPsq::from_dense(
                     &dense_row(&[0, 53, width - 1], width),
                     &Tensor::zeros([1, width as i64], (tch::Kind::Float, tch::Device::Cpu)),
