@@ -12,7 +12,25 @@ Kalo Games from 2026-11-06, its engine Kalo Chess (kalo-chess-rename.md), and Ka
 with no `chess/` level in `data/` or `configs/`, since later that day (kalo-chess-repository.md),
 and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and paths.
 
-## 2026-11-26, evening: next session starts here
+## 2026-11-30: next session starts here
+
+1. **Typed threats, training for its loss** (full-threats.md, its plan full-threats-implementation.md
+   with the run log): `lc0-halfk-full-threats-screlu-hidden-512-8-budget` attempt 1 runs on the
+   training machine, the defence attempt stopped for it. Round 1: test loss 0.629430 (defence
+   0.629582, champion 0.629925), 226.6 s a round against defence's 68 s. Compare its
+   `history.tsv` (local `data/networks/...`, not Drive, which lags) round by round against defence's,
+   the champion's and the count network's. The prediction written beforehand: at round 80 at least
+   0.0002 further ahead of the champion than defence was (defence led by about 0.00026 there), so
+   about 0.6172 or lower. The engine has no typed threats: stop the attempt before its round robin,
+   which fails by design.
+2. **Training step speed** (training-step-speed.md, proposed): the slowdown is read from the code as
+   per-step work over the whole 117k-row transform, mostly AdamW's unfused passes. Next: measure
+   (a profile, or 100 steps timed), then the design of option 1, an in-place AdamW, exact, for every
+   network. Not applied to the running attempt.
+3. Committed and pushed by the developer 2026-11-30: typed threats' trainer side, and the frozen
+   test set's read without a bar.
+
+## 2026-11-26, evening
 
 Two threads, on two machines: the opening book on this one (below), the trainings on the training
 machine (the list of the morning, next section, its items 2 and 3 still open).
