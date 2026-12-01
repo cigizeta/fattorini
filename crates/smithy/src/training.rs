@@ -129,6 +129,67 @@ pub(crate) struct OneArm<M: Model> {
     optimizer_path: String,
     round_progress_path: String,
     steps_per_round: u64,
+    split: StepSplit,
+}
+
+/// One step in this many is timed phase by phase (`StepSplit`).
+const SPLIT_SAMPLE_EVERY: u64 = 64;
+
+/// Where a round's training time goes, forward, backward and optimizer, from one step in
+/// `SPLIT_SAMPLE_EVERY`. A GPU runs a step's work asynchronously, so a phase is timed only by
+/// waiting for the device before each clock read; that stall would slow every step, so only the
+/// sampled steps wait, and their sums stand for the round's. On the CPU the waits are no-ops.
+struct StepSplit {
+    /// The CUDA device to wait for, `None` on the CPU.
+    cuda: Option<usize>,
+    sampled: u64,
+    forward: std::time::Duration,
+    backward: std::time::Duration,
+    optimizer: std::time::Duration,
+}
+
+impl StepSplit {
+    fn new(device: tch::Device) -> StepSplit {
+        let cuda = match device {
+            tch::Device::Cuda(index) => Some(index),
+            _ => None,
+        };
+        StepSplit { cuda, sampled: 0, forward: Default::default(), backward: Default::default(), optimizer: Default::default() }
+    }
+
+    /// Waits for the device, then reads the clock.
+    fn now(&self) -> std::time::Instant {
+        if let Some(index) = self.cuda {
+            tch::Cuda::synchronize(index as i64);
+        }
+        std::time::Instant::now()
+    }
+
+    /// The round's line, `train_secs` its whole training time, and the sums reset for the next. `None`
+    /// when no step of the round was sampled.
+    fn take_line(&mut self, round: u64, train_secs: f64) -> Option<String> {
+        if self.sampled == 0 {
+            return None;
+        }
+        let scale = SPLIT_SAMPLE_EVERY as f64;
+        let [forward, backward, optimizer] = [self.forward, self.backward, self.optimizer].map(|phase| phase.as_secs_f64() * scale);
+        let other = (train_secs - forward - backward - optimizer).max(0.0);
+        let total = (forward + backward + optimizer + other).max(f64::MIN_POSITIVE);
+        let percent = |secs: f64| format!("{:.0}%", secs / total * 100.0);
+        let line = format!(
+            "training: round {round} step time: forward {}, backward {}, optimizer {}, other {} ({} steps sampled, 1 in {SPLIT_SAMPLE_EVERY})",
+            percent(forward),
+            percent(backward),
+            percent(optimizer),
+            percent(other),
+            self.sampled
+        );
+        *self = StepSplit::new(match self.cuda {
+            Some(index) => tch::Device::Cuda(index),
+            None => tch::Device::Cpu,
+        });
+        Some(line)
+    }
 }
 
 impl<M: Model> OneArm<M> {
@@ -150,10 +211,26 @@ impl<M: Model> round::Trainee<M::Batch> for OneArm<M> {
     }
 
     fn train_step(&mut self, batch: &M::Batch) -> Tensor {
+        if !self.run_step().is_multiple_of(SPLIT_SAMPLE_EVERY) {
+            let loss = self.network.training_loss(batch);
+            self.optimizer.zero_grad();
+            loss.backward();
+            self.optimizer.step();
+            return loss.detach();
+        }
+        // The same step, the device waited for at each phase's end (`StepSplit`).
+        let start = self.split.now();
         let loss = self.network.training_loss(batch);
+        let forward_end = self.split.now();
         self.optimizer.zero_grad();
         loss.backward();
+        let backward_end = self.split.now();
         self.optimizer.step();
+        let optimizer_end = self.split.now();
+        self.split.forward += forward_end - start;
+        self.split.backward += backward_end - forward_end;
+        self.split.optimizer += optimizer_end - backward_end;
+        self.split.sampled += 1;
         loss.detach()
     }
 
@@ -211,6 +288,7 @@ pub(crate) fn open_one_arm<M: Model>(
     for (name, bound) in bounds {
         optimizer.bound(name, bound);
     }
+    let split = StepSplit::new(vs.device());
     OneArm {
         network,
         vs,
@@ -219,6 +297,7 @@ pub(crate) fn open_one_arm<M: Model>(
         optimizer_path: arm.optimizer_path.clone(),
         round_progress_path: arm.round_progress_path.clone(),
         steps_per_round,
+        split,
     }
 }
 
@@ -408,6 +487,9 @@ pub(crate) fn train<M: Model, H: Send, T: train_stream::BatchSource + Send, S: t
             line.push_str(&format!("; a new best, loss {:.6}", arm.standing.best_loss));
         }
         log::info!("{line}");
+        if let Some(split) = one.split.take_line(step / steps_per_round, outcome.train_duration_secs) {
+            log::info!("{split}");
+        }
         if arm.standing.finished {
             finish(&arm, &budget);
             return true;
@@ -468,6 +550,24 @@ mod tests {
     use crate::pgn_stream::StreamFile;
     use crate::train_stream::TrainStream;
     use fattorini::pipeline::generation;
+
+    #[test]
+    fn a_step_split_scales_its_samples_to_the_round_and_resets() {
+        use std::time::Duration;
+        let mut split = StepSplit::new(tch::Device::Cpu);
+        assert_eq!(split.take_line(1, 10.0), None, "no step sampled, no line");
+        // Two sampled steps: 1/64 s forward, 2/64 s backward, 1/64 s optimizer between them, so
+        // 1, 2 and 1 s of a 5 s round once scaled, 1 s left to the rest.
+        let sixty_fourth = Duration::from_secs_f64(1.0 / SPLIT_SAMPLE_EVERY as f64);
+        split.forward = sixty_fourth;
+        split.backward = sixty_fourth * 2;
+        split.optimizer = sixty_fourth;
+        split.sampled = 2;
+        let line = split.take_line(7, 5.0).expect("a line");
+        assert!(line.starts_with("training: round 7 step time: forward 20%, backward 40%, optimizer 20%, other 20% (2 steps"), "{line}");
+        assert_eq!(split.sampled, 0, "reset for the next round");
+        assert_eq!(split.take_line(8, 5.0), None);
+    }
 
     #[test]
     fn a_budget_replays_as_unfinished_for_a_run_with_no_history() {

@@ -24,9 +24,12 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
    about 0.6172 or lower. The engine has no typed threats: stop the attempt before its round robin,
    which fails by design.
 2. **Training step speed** (training-step-speed.md, proposed): the slowdown is read from the code as
-   per-step work over the whole 117k-row transform, mostly AdamW's unfused passes. Next: measure
-   (a profile, or 100 steps timed), then the design of option 1, an in-place AdamW, exact, for every
-   network. Not applied to the running attempt.
+   per-step work over the whole 117k-row transform, mostly AdamW's unfused passes. **Written
+   2026-12-01** (training-step-speed-implementation.md), tests and clippy clean: `smithy
+   batch-rows` (rows a batch touches, for sparse Adam), the in-place AdamW (option 1), and a round's
+   step-time split in the log. Next: `batch-rows` where Lc0's buckets are, then the split before and
+   after on the training machine. Fused AdamW: no `tch` binds it; Python a later possibility, no
+   C++. Not applied to the running attempt.
 3. Committed and pushed by the developer 2026-11-30: typed threats' trainer side, and the frozen
    test set's read without a bar.
 
@@ -597,6 +600,12 @@ Each to confirm the first time it happens:
 
 ## To design
 
+- **Upgrade `tch` and libtorch, at some point (the developer, 2026-12-01):** smithy is on `tch` 0.24
+  (PyTorch 2.11); the latest is 0.27 (PyTorch 2.15, 2026-11-10). Not for speed: no version binds
+  libtorch's fused optimizers, since `tch`'s generator skips every `_foreach`, `_fused_adam` and
+  `_fused_sgd` op (training-step-speed.md). Needs the matching libtorch on every machine that runs
+  smithy, the `.fattorini` venv's paths checked, and tests and a scaled attempt after it. Not while
+  an attempt trains.
 - **A scaled run's share of a partial source.** `scaled_share` takes 1/s of the positions that
   exist, so on an incomplete corpus a scaled generation 1 trains on almost nothing. Proposed: 1/s of
   the full corpus's size, capped at what exists. Not decided (the developer, 2026-11-04).

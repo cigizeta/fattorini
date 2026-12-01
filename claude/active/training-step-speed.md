@@ -1,7 +1,8 @@
 # Training step speed on wide transforms: design notes
 
 Status: proposed (2026-11-30), not designed in full, nothing applied. Raised by full-threats.md's
-attempt.
+attempt. Plan for the measurements and option 1: training-step-speed-implementation.md
+(2026-12-01).
 
 ## The observation
 
@@ -34,6 +35,27 @@ position has about 50 of 117,212 training rows active):
 3. **Sparse or lazy Adam,** only the rows a batch touches. The largest gain, but a different
    optimizer (untouched rows skip weight decay and moment decay): it would have to prove itself on
    loss and in duels.
+
+## Fused AdamW: out of reach for now (2026-12-01)
+
+A fused AdamW does the update in one pass over the weights, gradient and moments (about 1.7 GB a
+step on the typed-threat transform), against about 7 GB for option 1's in-place passes: by an
+estimate from pass counts, not measured, 25 to 50 s of a 227 s round.
+
+- **`tch` cannot give it, in any version.** Its generator (`gen/gen.ml`, read on `main` against
+  PyTorch 2.15) skips every op whose name starts with `_foreach`, `_amp_foreach`, `_fused_adam`,
+  `_fused_adagrad` or `_fused_sgd`, so `_fused_adamw_` and the `_foreach_*` kernels are never
+  bound; checked in our 0.24 too. Upgrading `tch` (TODO.md, "To design") is wanted for its own
+  sake, not for this.
+- **No C++** (the developer, 2026-12-01): a shim calling libtorch's `_fused_adamw_` is rejected.
+- **Python, a future possibility, not taken now** (the developer, 2026-12-01): smithy already runs
+  on the `.fattorini` venv's libtorch (`bin/smithy` puts its `torch/lib` on PATH), so an embedded
+  interpreter (`pyo3`, with `pyo3-tch` for tensors) could run `torch._fused_adamw_` on the same
+  tensors, without copies, the rest of the trainer staying in Rust and the checkpoint format
+  unchanged. Its costs: a new dependency, versions to match (`pyo3-tch`, `tch`, the venv's
+  `torch`), the venv needed by the tests too. Rewriting the trainer in Python was set aside as far
+  too large for the gain. To weigh only if, after option 1, the GPU timing still shows the optimizer
+  a large share and sparse Adam is ruled out.
 
 ## Before choosing
 

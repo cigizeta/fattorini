@@ -23,6 +23,7 @@ mod pgn_train_stream;
 mod adamw;
 mod archive;
 mod batch;
+mod batch_rows;
 mod book;
 mod book_scores;
 mod budget;
@@ -86,6 +87,8 @@ fn main() {
         Some(census::COMMAND) => census::run(&rest),
         // What material is worth to Lc0, the results, the labels and a network: run by hand.
         Some(material::COMMAND) => material::run(&rest),
+        // How many of the transform's rows a training batch touches, a check run by hand.
+        Some(batch_rows::COMMAND) => batch_rows::run(&rest),
         // Every player's old, classical tune files into its network's unit: run by hand once, when
         // the search's constants moved into that unit (2026-11-20). In no usage line.
         Some("translate-tunes") if rest.is_empty() => {

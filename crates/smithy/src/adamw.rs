@@ -44,6 +44,9 @@ pub struct AdamW {
     /// Parameters kept within `±bound` after every step (`bound`). Not persisted: the caller sets
     /// them again on every start, from the network's shape.
     bounds: HashMap<String, f64>,
+    /// One working tensor per parameter, its shape, made at its first step and reused, so a step
+    /// allocates nothing. Never persisted: it holds nothing between steps.
+    scratch: HashMap<String, Tensor>,
 }
 
 impl AdamW {
@@ -67,6 +70,7 @@ impl AdamW {
             parameters,
             moments,
             bounds: HashMap::new(),
+            scratch: HashMap::new(),
         }
     }
 
@@ -138,9 +142,8 @@ impl AdamW {
         self.t
     }
 
-    /// One AdamW update, in place, over every tracked parameter's current gradient -- call once per
-    /// batch, after `loss.backward()` has populated gradients.
-    pub fn step(&mut self) {
+    /// Advances the step count and gives the new step's rate and its two bias corrections.
+    fn next_step(&mut self) -> (f64, f64, f64) {
         self.t += 1;
         // `bias_correction` counteracts `m`/`v`'s own zero initialization: without it, early steps
         // would systematically underestimate both moments (nothing to average yet), most visibly at
@@ -152,6 +155,65 @@ impl AdamW {
             Some(budget) => budget.rate(self.t as u64),
             None => self.lr * self.warmup_factor(),
         };
+        (lr, bias_correction1, bias_correction2)
+    }
+
+    /// One AdamW update, in place, over every tracked parameter's current gradient -- call once per
+    /// batch, after `loss.backward()` has populated gradients.
+    ///
+    /// Every operation writes into an existing tensor (the weights, the moments, or the parameter's
+    /// scratch), so a step allocates nothing and makes about a dozen passes over each parameter
+    /// instead of about twice that with a temporary each. What it saves grows with the transform:
+    /// on a typed-threat network's (60M floats) the optimizer was most of a step. libtorch's fused
+    /// AdamW, one pass, would be faster still, but `tch` binds no fused optimizer in any version.
+    /// The arithmetic is today's reference (`step_reference`, kept for the tests) rearranged:
+    /// weight decay applied first equals `param - lr * wd * param` on the old weights, and the step
+    /// size `lr / bias_correction1` is folded into the divisor, so `addcdiv_` needs no scale.
+    pub fn step(&mut self) {
+        let (lr, bias_correction1, bias_correction2) = self.next_step();
+        // The divisor below folds `lr` in, so a zero rate would divide by zero.
+        assert!(lr.is_finite() && lr > 0.0, "a learning rate of {lr} at step {}", self.t);
+        let decay = 1.0 - lr * self.wd;
+        let divisor_scale = -bias_correction1 / lr;
+        let root_correction2 = bias_correction2.sqrt();
+
+        tch::no_grad(|| {
+            for (name, param) in self.parameters.iter_mut() {
+                let grad = param.grad();
+                assert!(grad.defined(), "AdamW::step found an undefined gradient for {name} -- was backward() run first?");
+                let (m, v) = self.moments.get_mut(name.as_str()).expect("moment buffers missing for a tracked parameter");
+                let scratch = self.scratch.entry(name.clone()).or_insert_with(|| param.zeros_like());
+
+                // Decoupled weight decay (the "W" in AdamW), on the weights before the update.
+                let _ = param.g_mul_scalar_(decay);
+                // m = beta1 * m + (1 - beta1) * grad
+                let _ = m.lerp_(&grad, 1.0 - self.beta1);
+                // v = beta2 * v + (1 - beta2) * grad^2; `addcmul_` has no scale, so one factor is
+                // scaled first.
+                scratch.copy_(&grad);
+                let _ = scratch.g_mul_scalar_(1.0 - self.beta2);
+                let _ = v.g_mul_scalar_(self.beta2);
+                let _ = v.addcmul_(&*scratch, &grad);
+                // scratch = -(sqrt(v_hat) + eps) * bias_correction1 / lr, so that
+                // param + m / scratch = param - (lr / bias_correction1) * m / (sqrt(v_hat) + eps).
+                scratch.copy_(&*v);
+                let _ = scratch.sqrt_();
+                let _ = scratch.g_div_scalar_(root_correction2);
+                let _ = scratch.g_add_scalar_(self.eps);
+                let _ = scratch.g_mul_scalar_(divisor_scale);
+                let _ = param.addcdiv_(&*m, &*scratch);
+                if let Some(&bound) = self.bounds.get(name.as_str()) {
+                    let _ = param.clamp_(-bound, bound);
+                }
+            }
+        });
+    }
+
+    /// The update as first written, a temporary per operation: the reference the in-place `step`
+    /// is tested against.
+    #[cfg(test)]
+    fn step_reference(&mut self) {
+        let (lr, bias_correction1, bias_correction2) = self.next_step();
 
         tch::no_grad(|| {
             for (name, param) in self.parameters.iter_mut() {
@@ -448,6 +510,48 @@ mod tests {
         }
         let free_values = Vec::<f32>::try_from(&free).unwrap();
         assert!(free_values.iter().all(|value| value.abs() > 10.0), "an unbounded parameter moves freely: {free_values:?}");
+    }
+
+    #[test]
+    fn the_in_place_step_matches_the_reference_over_many_steps() {
+        // Two optimizers on identical random parameters of several shapes, one of them bounded
+        // tightly enough to be clamped, fed identical random gradients: the in-place `step` and
+        // `step_reference` must agree, weights and moments, at every step.
+        tch::manual_seed(20261201);
+        let shapes: [&[i64]; 3] = [&[3, 4], &[7], &[2, 5]];
+        let initial: Vec<Tensor> = shapes.iter().map(|&shape| Tensor::randn(shape, (Kind::Float, Device::Cpu))).collect();
+        let build = || {
+            let vs = nn::VarStore::new(Device::Cpu);
+            let weights: Vec<Tensor> = initial.iter().enumerate().map(|(i, value)| vs.root().var_copy(&format!("w{i}"), value)).collect();
+            let mut optimizer = AdamW::new(&vs, 0.05);
+            optimizer.bound("w2", 0.5);
+            (vs, weights, optimizer)
+        };
+        let (_in_place_vs, in_place_weights, mut in_place) = build();
+        let (_reference_vs, reference_weights, mut reference) = build();
+
+        for step in 0..20 {
+            let gradients: Vec<Tensor> = shapes.iter().map(|&shape| Tensor::randn(shape, (Kind::Float, Device::Cpu))).collect();
+            let loss_of = |weights: &[Tensor]| -> Tensor {
+                weights.iter().zip(&gradients).map(|(w, g)| (w * g).sum(Kind::Float)).fold(Tensor::from(0.0f32), |sum, term| sum + term)
+            };
+            in_place.zero_grad();
+            loss_of(&in_place_weights).backward();
+            in_place.step();
+            reference.zero_grad();
+            loss_of(&reference_weights).backward();
+            reference.step_reference();
+
+            for (i, (a, b)) in in_place_weights.iter().zip(&reference_weights).enumerate() {
+                assert!(a.allclose(b, 1e-5, 1e-6, false), "step {step}, w{i}: {a:?} against {b:?}");
+                let name = format!("w{i}");
+                let ((m_a, v_a), (m_b, v_b)) = (&in_place.moments[&name], &reference.moments[&name]);
+                assert!(m_a.allclose(m_b, 1e-5, 1e-6, false), "step {step}, m of w{i}");
+                assert!(v_a.allclose(v_b, 1e-5, 1e-6, false), "step {step}, v of w{i}");
+            }
+        }
+        let clamped = Vec::<f32>::try_from(&in_place_weights[2].flatten(0, -1)).unwrap();
+        assert!(clamped.iter().any(|value| value.abs() == 0.5), "the bound was reached, so the clamp is covered: {clamped:?}");
     }
 
     #[test]
