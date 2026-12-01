@@ -432,8 +432,10 @@ cargo-about --locked --features cli` (without `cli`, 0.9.3 installs no binary), 
    and tag the next candidate, never moving a tag anyone has seen.
 7. Once published, the version moved on at once to the month's next (`2026.11.0` released, then
    `2026.11.1`), so every later build, named `Fattorini <version>-dev`, never reads as a build from
-   before the release (the developer, 2026-11-16). A next release in a later month sets that month's
-   `.0` in step 1, the moved-on version never released, which CalVer allows.
+   before the release (the developer, 2026-11-16). When a new month begins, the version moves to
+   that month's `.0` at once, so the development builds already carry the next release's number
+   (the developer, 2026-12-01: `2026.11.1`, never released, to `2026.12.0`); step 1 then finds it
+   set. A moved-on version never released is allowed by CalVer.
 
 ## Tuning search and time parameters
 
