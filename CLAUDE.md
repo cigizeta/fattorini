@@ -29,6 +29,26 @@ it names the file and line instead. When the developer's message or pasted outpu
 prompt with the user name, a path, a schedule), Claude says so in one line, without repeating it,
 so the developer can be more careful next time.
 
+## Network notation (the developer, 2026-12-01)
+
+Every NNUE architecture is written, in files and in conversation alike, as:
+
+```
+(N +> 512) * 2 -> 16 -> 32 -> 1
+```
+
+- `+>` is the sparse first layer: a table of `N` rows, the rows of the active features **summed**
+  into the accumulator (and updated incrementally, move by move). It is not a matrix
+  multiplication, and `N` sets no cost of an evaluation: only the table's memory and training's
+  time a step.
+- `* 2`, outside the parentheses: the same table for each perspective, the two accumulators joined
+  before the head.
+- `->` is a dense layer, a true matrix multiplication.
+- `N[k]` gives the active count `k` when it matters to the point: it, not `N`, is what an
+  evaluation pays for.
+
+Never write `N -> 512` for the first layer: it reads as a matrix multiplication, which it is not.
+
 ## No autonomous writes allowed
 
 The development of this project assumes that access to NotebookEdit, Bash,

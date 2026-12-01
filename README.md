@@ -144,7 +144,9 @@ move from the first shape toward the second, with no schedule to design.
   x-rays). Both sides' inputs feed 256 neurons each, squared after clipping (SCReLU), straight to
   the output. It was trained on Leela Chess Zero's data (see Acknowledgments), the likely main
   source of its strength. The piece-square part is updated incrementally; the threats are
-  recomputed at each evaluation.
+  recomputed at each evaluation. Written as Fattorini writes every network:
+  `(4,876 +> 256) * 2 -> 1`, where `+>` is the sparse first layer, the rows of a position's
+  active inputs summed into each side's 256 values, and `->` a dense layer.
 - **Search parameters:** the pruning and reduction margins tuned by SPSA with the network they ship
   with.
 - **Endgames:** Syzygy tablebases, both WDL and DTZ.
