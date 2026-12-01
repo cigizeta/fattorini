@@ -62,10 +62,54 @@ estimate from pass counts, not measured, 25 to 50 s of a 227 s round.
 
 - **Option 1, the in-place AdamW:** written (training-step-speed-implementation.md).
 - **Option 2, the transform stored as `[rows, embedding]`:** adopted, the next step. Bullet's layout
-  (below). Its design (the checkpoint layout, old checkpoints, the export) is still to write.
+  (below). Its design: "Option 2's design", proposed, to discuss before its plan.
 - **Option 3, sparse or lazy Adam: dropped.** A batch touches about a third of the rows
   (`batch-rows`, training-step-speed-implementation.md's run log), and Bullet, a mature trainer for
   engines with large inputs, updates densely every step.
+
+## Option 2's design (proposed 2026-12-01)
+
+**Today.** `NetworkPsq::transform` is an `nn::Linear`: `transform.weight`, `[embedding, rows]`, and
+`transform.bias`, `[embedding]`. `sparse_transform` copies the weight transposed every step
+(`ws.tr().contiguous()`) for `embedding_bag`, which wants `[rows, embedding]`; the backward
+transposes the gradient back. Each is a full pass over the transform's 240 MB on typed threats,
+read and written.
+
+**Proposed.** The transform becomes a plain table, `[rows, embedding]`, each row one feature's
+vector, contiguous: what `embedding_bag` reads and what the engine stores (`row * embedding +
+column`). No copy forward, and `embedding_bag`'s dense gradient lands in the table's own gradient
+with no transpose back.
+
+1. **A new name, `transform.table`.** The bias keeps `transform.bias`. A new name, not the old one
+   with a new shape: a shape check alone cannot tell the layouts apart when rows equal embedding,
+   and a misread transform is a well-formed file of scrambled weights (export.rs's own warning).
+2. **Its starting weights unchanged in distribution.** `nn::linear` draws the weight by Kaiming
+   uniform over its fan-in, the rows: `U(-sqrt(6 / rows), sqrt(6 / rows))`, and the bias
+   `U(-1 / sqrt(rows), 1 / sqrt(rows))` (`tch` 0.24, `nn/init.rs`, `nn/linear.rs`). The table is
+   drawn with those bounds explicitly, since Kaiming on `[rows, embedding]` would take the
+   embedding as its fan-in. `start_factorised`'s zeroing moves from columns (`narrow(1, ..)`) to
+   rows (`narrow(0, ..)`).
+3. **Old checkpoints read, never rewritten.** Every `.vs` and `.opt` written before holds
+   `transform.weight` (and `m.transform.weight`, `v.transform.weight`). One function upgrades a
+   loaded file's tensors: `transform.weight` becomes `transform.table`, transposed, the moments the
+   same. Every load goes through it: a training resumed (training.rs), a candidate exported
+   (candidates.rs), a teacher's weights seeded (smithy.rs), and `AdamW::load`. A file with both
+   names, or neither, is refused. A resumed attempt reads its old files and writes new ones at its
+   next backup, so the running typed-threat attempt can restart on the new build.
+4. **The export reads the table as the engine lays it out.** Its seven readers of
+   `transform.weight` and the halfk factor merging (`narrow(1, ..)` on the weight) read
+   `transform.table` instead, without the transpose they do today. The `.nnue` files do not
+   change, so the engine and the arena are untouched. export.rs's transpose tests become tests of
+   the upgrade: an old-layout store exports the same `.nnue` bytes as its upgraded twin.
+5. **The tests' dense reference** (`dense_pawns`, `apply(&network.transform)`) becomes a matmul
+   with the table, `dense.matmul(table) + bias`.
+6. **Not for other kinds.** The transformer network has no such transform and is untouched.
+
+**What it costs:** a binary older than this change cannot read a checkpoint written by it. Only
+smithy reads checkpoints, so every smithy that trains or exports moves to the new build together.
+
+**Expected gain** (an estimate): about 2 GB a step on typed threats, of about 19, so about a tenth
+of a round; little on the champion's smaller transform.
 
 ## Bullet, for comparison (read 2026-12-01)
 
