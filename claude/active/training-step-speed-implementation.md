@@ -110,6 +110,28 @@ option 2 (no transposed copy) and, with part 1, option 3.
   with `tch::Cuda::synchronize` before each clock read, its line logged after the round's timing
   line; "other" is the round's training time less the three scaled phases. One unit test of the
   line. Tests and clippy clean, the whole crate, 2026-12-01 (the developer).
-- **Next:** `batch-rows` on the typed-threat config, where Lc0's buckets are; then, on the
-  training machine when free, a short attempt of the typed-threat config on the old and new
+- 2026-12-01: this machine has no Lc0 buckets (`data/buckets/lc0 holds no buckets`) and the
+  training machine is not available, so `batch-rows --test-set` added: Lc0's frozen test set on
+  the remote, read only, batches drawn at random under a fixed seed (the set is stored game by
+  game, whose neighbouring positions would understate the count). A proxy for the buckets' batches,
+  the same corpus. Tests and clippy clean (the developer, 2026-12-01).
+- **2026-12-01, `batch-rows --test-set`, `lc0-halfk-full-threats-screlu-hidden-512-8-budget`**
+  (4,194,304 test positions, 64 batches of 8192):
+  - transform rows 117,212; lookups 1,453,502 a batch (about 177 a position, both perspectives);
+  - rows touched a batch: mean 33.6%, min 33.1%, median 33.6%, max 34.0%;
+  - rows touched by any of the 64 batches: 85,722 (73.1%).
+
+  **Reading (estimates, not measured):**
+  - Option 3 falls in the grey zone (25% to 75%). A lazy update over a third of the rows saves at
+    most about two thirds of the optimizer's traffic, less after the cost of gathering and
+    scattering by index. It would also change the optimizer: a quarter of the rows go 64 batches
+    untouched, skipping weight decay and moment decay meanwhile. Not designed until the GPU split
+    says the optimizer is still a large share after option 1.
+  - The lookups were missing from the earlier traffic estimate. Each reads one 512-float row
+    forward and scatter-adds one backward: about 3 GB each way a step, about 12 transforms' worth.
+    So about 19 GB a step, not 13, a large share in `embedding_bag`, which no optimizer change
+    touches. It scales with the features a position has, the price of typed threats. If the split
+    shows forward and backward dominating, the lever is fewer lookups a position, a feature design
+    question (full-threats.md), measured against defence's count with the same command.
+- **Next:** on the training machine when free, a short attempt of the typed-threat config on the old and new
   builds, round time and split compared, here.
