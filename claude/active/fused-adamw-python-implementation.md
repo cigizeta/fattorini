@@ -121,3 +121,18 @@ written and the design is revisited.
 - 2026-12-01: the scaled attempt (`-a2`, resumed) trains on CUDA through the fused step (the
   developer). Seen on its page: elapsed and ETA look wrong for a scaled attempt, not yet looked
   into. **Next:** the typed-threat attempt 1 resumed, two clean rounds.
+- **2026-12-01, the training machine, typed-threat attempt 1 resumed on the fused step** (from
+  `history.tsv`): round 10 mixed (resumed mid-round, 133.3 s training); **round 11, the first clean:
+  training 110.9 s, test 4.3 s, between 1.8 s, 117.1 s a round** against rounds 4 to 9 on the
+  in-place step, training 169.0 to 169.5 s, about 175 s a round: training a third faster, as
+  estimated (about 115 s). A full attempt of 592 rounds about 19 h, against about 29 h. The loss
+  goes on as before (0.621119 at round 11). Its step split not yet read; round 12 to confirm.
+- **Round 12 confirms:** training 110.9 s, test 3.8 s, between 1.2 s, 115.9 s a round; test loss
+  0.620732. Two clean rounds within 0.04 s of training time.
+- **The step split, rounds 11 and 12:** forward 21%, backward 49%, optimizer 22% and 21%, other 8%
+  (64 steps sampled each). In seconds of the 110.9 s, against round 4's split of 169.3 s: optimizer
+  about 23 s (was about 83 s), forward about 23 s (about 24 s), backward about 54 s (about 54 s),
+  other about 9 s (about 8 s). The fused step removed about 60 s of optimizer and touched nothing
+  else, as designed. Backward, mostly `embedding_bag`'s scatter-add over about 177 lookups a
+  position, is now half the step: the next lever, if any, is fewer lookups (a feature design
+  question, full-threats.md), not the optimizer.
