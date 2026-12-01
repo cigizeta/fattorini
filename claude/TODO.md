@@ -12,32 +12,34 @@ Kalo Games from 2026-11-06, its engine Kalo Chess (kalo-chess-rename.md), and Ka
 with no `chess/` level in `data/` or `configs/`, since later that day (kalo-chess-repository.md),
 and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and paths.
 
-## 2026-12-01: next session starts here
+## 2026-12-02: next session starts here
 
-All of the day's work committed and pushed by the developer (the step speed's code, option 2, the
-network notation, version 2026.12.0, then the roadmap and the threat table bench, clippy clean).
+**State at the end of 2026-12-01, everything committed and pushed by the developer:**
 
-**The plan from here (typed-threats-roadmap.md, agreed 2026-12-01):** training time measured; if
-acceptable, train and judge the loss; if not, the fused optimizer in Python, then the loss; only a
-huge loss drop leads to the work on inference speed. Items 1 and 2 below are its first steps.
-
-**Step speed measured 2026-12-01:** round 4 on the new build 174.9 s against about 231 s, the
-optimizer still 49% of the step. The developer chose the fused AdamW in Python next, ahead of the
-loss: designed in fused-adamw-python.md (agreed), its plan fused-adamw-python-implementation.md
-(written, waiting for the developer's reading before any code).
-
-**The training page's time (2026-12-01, written, not yet seen working):** `history.tsv`'s new
-`between_secs` (each round's checkpoint and copies, in the next row), elapsed growing at every poll
-while a round runs, and the speed in rounds/s under a second a round. **To keep in mind (the
-developer, hard to reproduce):** a scaled attempt once showed 0.8 s/round, judged wrong. Rows from
-before `between_secs`, and each resume's first round, count no bookkeeping, so the average pace
-reads low until new rows outweigh them; if it still looks wrong on a fresh attempt, look again.
-
-**Typed threats' loss (the developer, 2026-12-01): all 592 rounds, monitored, the verdict at the
-end** (typed-threats-roadmap.md, "The loss gate", its readings table). About 19 h on the fused step.
-At round 25: 0.00033 ahead of the champion, widening slowly; watch the train-against-test gap.
-A weak result means investigate, never drop (the developer: "Typed threats cannot fail"): the
-roadmap's "Not enough" branch lists what to check.
+- **Typed threats training:** `lc0-halfk-full-threats-screlu-hidden-512-8-budget` attempt 1 on the
+  training machine, about 116 s a round, all 592 rounds (about 19 h from round 0; round 38 reached
+  in the evening). **Verdict at the end, monitored on the way** (typed-threats-roadmap.md, "The loss
+  gate", its readings table: read `history.tsv`, local `data/networks/...`, against the champion's
+  on Drive and defence's local, in windows of rounds). At round 38 the lead over the champion was
+  0.00053 (window 34 to 38) and widening; no overfitting. A weak result means investigate, never
+  drop (the developer: "Typed threats cannot fail"). Stop the attempt before its round robin, which
+  fails by design (the engine has no typed threats yet). After a success: Lc0's 10B positions.
+- **The fused AdamW, done and measured** (fused-adamw-python.md, revised to TorchScript; its plan's
+  run log): `crates/smithy/src/fused_adamw.py` compiled by `build.rs`, run through `tch::CModule`,
+  no Python at run time. 175 s a round to 116 s; the optimizer 83 s to 23 s; backward now half the
+  step (54 s), the next lever if ever: fewer lookups a position. The embedded-Python attempt
+  (`pyo3`) failed and was removed. **For the developer to move to `done/`:**
+  fused-adamw-python.md, fused-adamw-python-implementation.md, training-step-speed.md,
+  training-step-speed-implementation.md.
+- **The page's time:** `history.tsv` has `between_secs` (old files upgraded at their next append);
+  elapsed and ETA credible (the developer). Every smithy reading these attempts must run this build.
+- **One progress line for every bar** (progress-line.md): `progressLine` in `page.html`, units from
+  the closed `UNITS` table, the `progress` crate sending numbers. Tests clean; seen only on the
+  training page so far: the other bars to look at as their jobs next run (the list in its
+  "Checks"). To keep in mind: a scaled attempt once showed 0.8 s/round, judged wrong, hard to
+  reproduce.
+- **Attempt 2 (`-a2`) of the typed-threat config:** a scaled attempt used to test the fused step on
+  CUDA, stopped; to delete on Drive and locally.
 
 **From 2026-12-02 (the developer): typed threats' engine side, while the attempt trains**, ahead of
 the verdict, accepting the work is lost if they are dropped. Design first, in `claude/active/`:
@@ -47,9 +49,9 @@ threat deltas from the move, the prerequisite the bench found (threat-table-benc
 an evaluation over the champion's summed from scratch). Then nodes/s against Stockfish and the
 champion (run 2 of the reading, still to do).
 
-**Open from the roadmap, for the developer to decide:** the acceptable round time (Claude proposed
-about 120 s, a full attempt about 20 hours) and the loss gate's thresholds (0.0015 ahead of the
-champion by round 80 a huge drop, under 0.0008 dropped), both Claude's proposals, unconfirmed.
+**Open from the roadmap, for the developer to decide:** the loss gate's thresholds (0.0015 ahead
+of the champion a huge drop, under 0.0008 "investigate"), Claude's proposals, unconfirmed, now read
+at the end of the attempt, not at round 80. The round time (116 s) is under the 120 s proposed.
 
 **Also written 2026-12-01, for step 3 later:**
 
@@ -68,19 +70,7 @@ champion by round 80 a huge drop, under 0.0008 dropped), both Claude's proposals
   (the `nps` shell helper, in typed-threats-roadmap.md's step 3; the champion through its snapshot `.exe` in
   Drive's `data/snapshots/`, which embeds the network). Then a profile of the halfk network.
 
-1. **Measure the step speed on the training machine, when it is free**
-   (training-step-speed-implementation.md, its run log's "Next"). `git pull` there, smithy and
-   arenas restarted on the new build (every smithy that trains or exports moves together: older
-   builds cannot read a checkpoint in the table's layout). Then either restart the typed-threat
-   attempt on it (its backup is upgraded on load) or run a short attempt of its config: the round
-   time against round 1's 226.6 s, and the new "step time" line (forward, backward, optimizer,
-   other). Estimated about 160 s a round, unmeasured. The split decides what comes next: the
-   optimizer's share for the move to Python ("To design"), "other" for the upload pipeline
-   (Bullet's pinned, double-buffered one, training-step-speed.md).
-2. **Typed threats' loss** (item 1 of 2026-11-30, below) decides whether they stay, rounds 40 to
-   80 against the prediction. The developer, 2026-12-01: they might stay; the threat bits are
-   summed by the accumulator, not concatenated, so typing them costs no evaluation arithmetic.
-3. **To write in full-threats.md** (offered 2026-12-01, not done): why simplified threats aimed at
+1. **To write in full-threats.md** (offered 2026-12-01, not done): why simplified threats aimed at
    fewer bits and why that does not bind; the open cost, the table's memory in the engine (about
    60M weights, far beyond any cache), to measure by `nnue_bench` and nodes/s once the engine side
    exists; training's factor rows double the threat lookups, the engine's do not.

@@ -79,10 +79,24 @@ read at the end; to be revisited before the end if the trend says they no longer
 | 13 to 17 | -0.00023 | about 0 |
 | 18 to 21 | -0.00027 | -0.00002 |
 | 22 to 25 | -0.00033 | -0.00007 |
+| 26 to 29 | -0.00033 | -0.00002 |
+| 30 to 33 | -0.00043 | -0.00001 |
+| 34 to 38 | -0.00053 | -0.00001 |
 
 Typed threats hold at round 25 the lead defence reached at round 80, and it is widening slowly.
 To watch: their train loss leads by more than their test loss (0.00049 against 0.00023 at round
 25); a widening train lead with a stalling test lead would be overfitting, not slow learning.
+**Round 38:** test 0.618441 against the champion's 0.619139 (-0.00070, the largest single round
+yet); the train lead (-0.00063) now below the test lead, so no sign of overfitting. The window
+means grew from -0.00022 (rounds 8 to 12) to -0.00053 (34 to 38): the lead is widening, about
+0.0001 every 4 to 5 rounds lately.
+
+**After a success (the developer, 2026-12-01): Lc0's 10B positions expected to help too**
+(lc0-ten-billion.md). Why it fits typed threats in particular: 117k rows, a third touched a batch,
+so rare threat types are data-starved; twice the positions is twice the examples of each. To read
+before deciding: the train-against-test gap at the end of this attempt (a test lead larger than
+the train lead says data, not capacity, limits), and the cost, 4 passes over 10B about twice this
+attempt's rounds, about 38 h at today's speed.
 
 ## Step 3: speed at inference
 
