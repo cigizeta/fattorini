@@ -48,7 +48,8 @@ estimate from pass counts, not measured, 25 to 50 s of a 227 s round.
   bound; checked in our 0.24 too. Upgrading `tch` (TODO.md, "To design") is wanted for its own
   sake, not for this.
 - **No C++** (the developer, 2026-12-01): a shim calling libtorch's `_fused_adamw_` is rejected.
-- **Python, a future possibility, not taken now** (the developer, 2026-12-01): smithy already runs
+- **Python, decided later the same day, not immediately** (the developer, 2026-12-01: "we will
+  move to Python"; TODO.md, "To design"): the optimization goes on in `tch` first. The first note: smithy already runs
   on the `.fattorini` venv's libtorch (`bin/smithy` puts its `torch/lib` on PATH), so an embedded
   interpreter (`pyo3`, with `pyo3-tch` for tensors) could run `torch._fused_adamw_` on the same
   tensors, without copies, the rest of the trainer staying in Rust and the checkpoint format
@@ -56,6 +57,57 @@ estimate from pass counts, not measured, 25 to 50 s of a 227 s round.
   `torch`), the venv needed by the tests too. Rewriting the trainer in Python was set aside as far
   too large for the gain. To weigh only if, after option 1, the GPU timing still shows the optimizer
   a large share and sparse Adam is ruled out.
+
+## Decided (the developer, 2026-12-01)
+
+- **Option 1, the in-place AdamW:** written (training-step-speed-implementation.md).
+- **Option 2, the transform stored as `[rows, embedding]`:** adopted, the next step. Bullet's layout
+  (below). Its design (the checkpoint layout, old checkpoints, the export) is still to write.
+- **Option 3, sparse or lazy Adam: dropped.** A batch touches about a third of the rows
+  (`batch-rows`, training-step-speed-implementation.md's run log), and Bullet, a mature trainer for
+  engines with large inputs, updates densely every step.
+
+## Bullet, for comparison (read 2026-12-01)
+
+Bullet (https://github.com/jw1912/bullet, `main`), the Rust NNUE trainer many engines use, read
+for inspiration. Read from source unless marked inferred.
+
+- **No libtorch.** Its own tensor IR with autograd (`crates/compiler`); kernels generated as CUDA
+  or HIP C source and compiled at run time (NVRTC, HIPRTC, inferred from the link flags), cuBLAS or
+  rocBLAS for the dense layers (`crates/gpu/build.rs`). No CPU training backend.
+- **The transform.** Active features an `i32` index list a position, padded with `-1` to
+  `max_active`, expanded on the CPU by loader threads (`crates/bullet_lib/src/value.rs`). Weights
+  `hidden x inputs`, column-major, so a feature's hidden vector is contiguous (inferred from the
+  strides and `docs/4-saved-networks.md`): the forward gathers with no transposed copy, our option
+  2. The backward writes a dense gradient of the whole matrix by scatter-add
+  (`SparseMatmulBwd`, `crates/compiler/src/tensor/operation/linear/sparse.rs`), as our
+  `embedding_bag` does. The GPU kernels themselves were not read.
+- **The optimizer** (`crates/trainer/src/optimiser/adam.rs`): one generated kernel a tensor, one
+  pass over weight, gradient and both moments, the clip inside:
+
+  ```
+  weight = weight * (1 - decay * rate)
+  momentum = beta1 * momentum + (1 - beta1) * grad
+  velocity = beta2 * velocity + (1 - beta2) * grad * grad
+  weight = clamp(weight - rate * momentum / (sqrt(velocity) + 1e-8), min, max)
+  ```
+
+  No bias correction. Dense: every row decayed and updated every step, nothing lazy. Defaults decay
+  0.01, betas 0.9 and 0.999 (ours), clip +/-1.98. Also RAdam and Ranger (RAdam with a lookahead
+  every 6 steps).
+- **The data pipeline** (`crates/trainer/src/run.rs`, `dataloader.rs`): loader threads into a
+  bounded channel, reused pinned host buffers, double buffering on the device with separate copy
+  and compute streams, so the upload overlaps compute. Batch 16,384 in the example, a "superbatch"
+  of 6,104 batches the unit of checkpoints and schedules.
+- **Large inputs:** nothing threat-specific; more inputs are more columns and a wider `max_active`.
+  Factoriser features double `max_active` and are merged into the real rows at save, as ours are.
+  No throughput figures published.
+
+What it tells us: the fused optimizer is Bullet's one real advantage over our step, obtained by
+compiling its own CUDA, which is no route for us; option 2 is its layout; sparse Adam is not used
+even there; its pinned, double-buffered upload is to compare with ours if the step split's "other"
+share is large. Nothing in it makes the lookups cheaper: about 3 GB each way a step on typed threats
+is a feature-design question.
 
 ## Before choosing
 

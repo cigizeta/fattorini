@@ -600,6 +600,12 @@ Each to confirm the first time it happens:
 
 ## To design
 
+- **Move training to Python, not immediately (the developer, 2026-12-01):** for PyTorch's fused
+  AdamW (`torch.optim.AdamW(fused=True)`, `torch._fused_adamw_`), which `tch` never binds
+  (training-step-speed.md). The optimization goes on in `tch` first (option 2, then the GPU
+  split). How far the move goes is to design: Python for the optimizer step alone, embedded in
+  smithy (`pyo3`, on the venv's libtorch, no copies, the `.opt` format unchanged), or the trainer
+  rewritten in Python. First check the venv's `torch` has the fused kernel.
 - **Upgrade `tch` and libtorch, at some point (the developer, 2026-12-01):** smithy is on `tch` 0.24
   (PyTorch 2.11); the latest is 0.27 (PyTorch 2.15, 2026-11-10). Not for speed: no version binds
   libtorch's fused optimizers, since `tch`'s generator skips every `_foreach`, `_fused_adam` and
