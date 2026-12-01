@@ -168,5 +168,15 @@ binaries unable to read new checkpoints is accepted; the name `transform.table` 
   its twin, an old-layout checkpoint exporting the same `.nnue` bytes. The scrambled-transform
   check now reads the table transposed. All 504 tests pass, clippy clean after one fix
   (the developer, 2026-12-01).
-- **Next:** on the training machine when free, a short attempt of the typed-threat config on the old and new
-  builds, round time and split compared, here.
+- **2026-12-01, the training machine, `lc0-halfk-full-threats-screlu-hidden-512-8-budget` attempt 1,
+  resumed on the new build (parts 1 to 4) in round 3:**
+  - old build, rounds 1 and 2: 231.8 s and 230.5 s a round (training 226.6 s and 225.2 s, test about 5.2 s);
+  - round 3, mixed: resumed 2,702 steps into it, so its 211.9 s and its split (other 75%, 21 steps
+    sampled) mix the two builds and the resume; not a reading;
+  - **round 4, the first clean one: 174.9 s a round (training 169.3 s, test 5.6 s), about 24% faster;
+    step time forward 14%, backward 32%, optimizer 49%, other 5%** (64 steps sampled).
+
+  **Reading:** near the estimate of about 160 s. The optimizer is still half of the step, about
+  83 s a round, so the fused optimizer ("To design", Python) is the next lever; forward and backward
+  together about 78 s. One round only: to confirm on rounds 5 and 6. The acceptable round time is
+  still the developer's to set (Claude proposed about 120 s).

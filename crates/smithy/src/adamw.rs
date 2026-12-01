@@ -4,6 +4,7 @@ use tch::nn;
 use tch::Tensor;
 
 use super::budget::Budget;
+use super::fused_adamw::{FusedStep, Hyperparameters};
 
 /// A hand-rolled AdamW (Loshchilov & Hutter, "Decoupled Weight Decay Regularization"), reimplementing
 /// `tch`'s own built-in `nn::AdamW`/`nn::Optimizer` rather than using it directly. The reason: that
@@ -44,9 +45,9 @@ pub struct AdamW {
     /// Parameters kept within `±bound` after every step (`bound`). Not persisted: the caller sets
     /// them again on every start, from the network's shape.
     bounds: HashMap<String, f64>,
-    /// One working tensor per parameter, its shape, made at its first step and reused, so a step
-    /// allocates nothing. Never persisted: it holds nothing between steps.
-    scratch: HashMap<String, Tensor>,
+    /// The parameters and moments handed to Python for libtorch's fused step, made at the first
+    /// step (after any `load`, which writes the moments in place) and kept. Never persisted.
+    fused: Option<FusedStep>,
 }
 
 impl AdamW {
@@ -70,7 +71,7 @@ impl AdamW {
             parameters,
             moments,
             bounds: HashMap::new(),
-            scratch: HashMap::new(),
+            fused: None,
         }
     }
 
@@ -158,53 +159,50 @@ impl AdamW {
         (lr, bias_correction1, bias_correction2)
     }
 
-    /// One AdamW update, in place, over every tracked parameter's current gradient -- call once per
-    /// batch, after `loss.backward()` has populated gradients.
+    /// One AdamW update over every tracked parameter's current gradient -- call once per batch,
+    /// after `loss.backward()` has populated gradients.
     ///
-    /// Every operation writes into an existing tensor (the weights, the moments, or the parameter's
-    /// scratch), so a step allocates nothing and makes about a dozen passes over each parameter
-    /// instead of about twice that with a temporary each. What it saves grows with the transform:
-    /// on a typed-threat network's (60M floats) the optimizer was most of a step. libtorch's fused
-    /// AdamW, one pass, would be faster still, but `tch` binds no fused optimizer in any version.
-    /// The arithmetic is today's reference (`step_reference`, kept for the tests) rearranged:
-    /// weight decay applied first equals `param - lr * wd * param` on the old weights, and the step
-    /// size `lr / bias_correction1` is folded into the divisor, so `addcdiv_` needs no scale.
+    /// libtorch's fused AdamW (`fused_adamw.rs`), one pass over each parameter, its gradient and
+    /// both moments, where an update written in `tch` ops makes about a dozen: on a typed-threat
+    /// network (60M weights in its transform) the optimizer was half of a step. Its arithmetic is
+    /// `step_reference`'s (weight decay `param * (1 - lr * wd)` first, step size
+    /// `lr / bias_correction1`, divisor `sqrt(v) / sqrt(bias_correction2) + eps`), so the moments
+    /// mean the same and a checkpoint resumes across either. The bounds are clamped here, after it.
     pub fn step(&mut self) {
-        let (lr, bias_correction1, bias_correction2) = self.next_step();
-        // The divisor below folds `lr` in, so a zero rate would divide by zero.
+        let (lr, _, _) = self.next_step();
         assert!(lr.is_finite() && lr > 0.0, "a learning rate of {lr} at step {}", self.t);
-        let decay = 1.0 - lr * self.wd;
-        let divisor_scale = -bias_correction1 / lr;
-        let root_correction2 = bias_correction2.sqrt();
+        // Nothing to update, as the loop over parameters this replaced: some tests build the
+        // optimizer before the network adds its variables.
+        if self.parameters.is_empty() {
+            return;
+        }
+
+        if self.fused.is_none() {
+            let mut order: Vec<String> = self.parameters.keys().cloned().collect();
+            order.sort();
+            let params: Vec<&Tensor> = order.iter().map(|name| &self.parameters[name]).collect();
+            let moment = |name: &String| self.moments.get(name).expect("moment buffers missing for a tracked parameter");
+            let exp_avgs: Vec<&Tensor> = order.iter().map(|name| &moment(name).0).collect();
+            let exp_avg_sqs: Vec<&Tensor> = order.iter().map(|name| &moment(name).1).collect();
+            self.fused = Some(FusedStep::new(order.clone(), &params, &exp_avgs, &exp_avg_sqs));
+        }
+        let fused = self.fused.as_mut().expect("made above");
+        let grads: Vec<Tensor> = fused
+            .order
+            .iter()
+            .map(|name| {
+                let grad = self.parameters[name].grad();
+                assert!(grad.defined(), "AdamW::step found an undefined gradient for {name} -- was backward() run first?");
+                grad
+            })
+            .collect();
+        let hyperparameters = Hyperparameters { lr, beta1: self.beta1, beta2: self.beta2, weight_decay: self.wd, eps: self.eps };
+        fused.step(&grads, self.t, &hyperparameters);
 
         tch::no_grad(|| {
-            for (name, param) in self.parameters.iter_mut() {
-                let grad = param.grad();
-                assert!(grad.defined(), "AdamW::step found an undefined gradient for {name} -- was backward() run first?");
-                let (m, v) = self.moments.get_mut(name.as_str()).expect("moment buffers missing for a tracked parameter");
-                let scratch = self.scratch.entry(name.clone()).or_insert_with(|| param.zeros_like());
-
-                // Decoupled weight decay (the "W" in AdamW), on the weights before the update.
-                let _ = param.g_mul_scalar_(decay);
-                // m = beta1 * m + (1 - beta1) * grad
-                let _ = m.lerp_(&grad, 1.0 - self.beta1);
-                // v = beta2 * v + (1 - beta2) * grad^2; `addcmul_` has no scale, so one factor is
-                // scaled first.
-                scratch.copy_(&grad);
-                let _ = scratch.g_mul_scalar_(1.0 - self.beta2);
-                let _ = v.g_mul_scalar_(self.beta2);
-                let _ = v.addcmul_(&*scratch, &grad);
-                // scratch = -(sqrt(v_hat) + eps) * bias_correction1 / lr, so that
-                // param + m / scratch = param - (lr / bias_correction1) * m / (sqrt(v_hat) + eps).
-                scratch.copy_(&*v);
-                let _ = scratch.sqrt_();
-                let _ = scratch.g_div_scalar_(root_correction2);
-                let _ = scratch.g_add_scalar_(self.eps);
-                let _ = scratch.g_mul_scalar_(divisor_scale);
-                let _ = param.addcdiv_(&*m, &*scratch);
-                if let Some(&bound) = self.bounds.get(name.as_str()) {
-                    let _ = param.clamp_(-bound, bound);
-                }
+            for (name, &bound) in &self.bounds {
+                let param = self.parameters.get_mut(name).expect("a bound names a tracked parameter");
+                let _ = param.clamp_(-bound, bound);
             }
         });
     }
@@ -515,9 +513,9 @@ mod tests {
     }
 
     #[test]
-    fn the_in_place_step_matches_the_reference_over_many_steps() {
+    fn the_fused_step_matches_the_reference_over_many_steps() {
         // Two optimizers on identical random parameters of several shapes, one of them bounded
-        // tightly enough to be clamped, fed identical random gradients: the in-place `step` and
+        // tightly enough to be clamped, fed identical random gradients: the fused `step` and
         // `step_reference` must agree, weights and moments, at every step.
         tch::manual_seed(20261201);
         let shapes: [&[i64]; 3] = [&[3, 4], &[7], &[2, 5]];
@@ -554,6 +552,44 @@ mod tests {
         }
         let clamped = Vec::<f32>::try_from(&in_place_weights[2].flatten(0, -1)).unwrap();
         assert!(clamped.iter().any(|value| value.abs() == 0.5), "the bound was reached, so the clamp is covered: {clamped:?}");
+    }
+
+    #[test]
+    fn a_checkpoint_of_the_reference_step_resumes_the_same_under_the_fused_one() {
+        // Checkpoints written before the fused step hold the same moments: three reference steps,
+        // saved, loaded into a fresh optimizer on the same weights; the next fused step there must
+        // equal the next reference step of the original.
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("smithy-adamw-fused-resume-test-{pid}.optstate"));
+        let coefficients = Tensor::from_slice(&[0.5f32, 1.0, -1.5]);
+        let take_gradient = |w: &Tensor, optimizer: &mut AdamW| {
+            optimizer.zero_grad();
+            (w * w * &coefficients).sum(Kind::Float).backward();
+        };
+
+        let vs = nn::VarStore::new(Device::Cpu);
+        let w = vs.root().var_copy("w", &Tensor::from_slice(&[1.0f32, -2.0, 3.0]));
+        let mut reference = AdamW::new(&vs, 0.1);
+        for _ in 0..3 {
+            take_gradient(&w, &mut reference);
+            reference.step_reference();
+        }
+        reference.save(path.to_str().unwrap());
+
+        let vs2 = nn::VarStore::new(Device::Cpu);
+        let w2 = vs2.root().var_copy("w", &w.detach().copy());
+        let mut fused = AdamW::new(&vs2, 0.1);
+        fused.load(path.to_str().unwrap());
+
+        take_gradient(&w, &mut reference);
+        reference.step_reference();
+        take_gradient(&w2, &mut fused);
+        fused.step();
+
+        assert!(w.allclose(&w2, 1e-6, 1e-6, false), "{w:?} against {w2:?}");
+        let ((m_a, v_a), (m_b, v_b)) = (&reference.moments["w"], &fused.moments["w"]);
+        assert!(m_a.allclose(m_b, 1e-6, 1e-7, false) && v_a.allclose(v_b, 1e-6, 1e-7, false), "the moments");
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

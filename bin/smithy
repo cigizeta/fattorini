@@ -48,7 +48,19 @@ if [ ! -d "$TORCH_LIB_DIR" ]; then
          "section" >&2
     exit 1
 fi
-export PATH="$TORCH_LIB_DIR:$PATH"
+# smithy embeds the venv's Python for its fused optimizer step. A Windows venv holds no Python DLL
+# and no standard library: both are in the base install its `pyvenv.cfg` names (`home = C:\...`).
+# So that directory goes on PATH (the DLL), it is PYTHONHOME (the standard library), and the venv's
+# site-packages is PYTHONPATH (torch). Both variables in Windows form, for a native program.
+PYTHON_HOME="$(sed -n 's/^home *= *//p' "$REPO_ROOT/.fattorini/pyvenv.cfg" | tr -d '\r')"
+if [ -z "$PYTHON_HOME" ]; then
+    echo "smithy: no home line in $REPO_ROOT/.fattorini/pyvenv.cfg -- see DEV.md's \"Setting up a" \
+         "machine\" section" >&2
+    exit 1
+fi
+export PATH="$TORCH_LIB_DIR:$(cygpath -u "$PYTHON_HOME"):$PATH"
+export PYTHONHOME="$(cygpath -w "$PYTHON_HOME")"
+export PYTHONPATH="$(cygpath -w "$REPO_ROOT/.fattorini/Lib/site-packages")"
 
 # smithy's own `configs/`/`data/` paths (`preprocessing_config.rs`/`net_config.rs`) are all
 # relative, so it only reads/writes the right files when actually run from the repo root --

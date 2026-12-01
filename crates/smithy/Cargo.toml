@@ -32,7 +32,16 @@ flate2.workspace = true
 shakmaty.workspace = true
 # `tch`'s build script (`torch-sys`) searches for a real `libtorch` install at build time. Only this
 # crate depends on it, so `fattorini` and `arena` never need `libtorch` to build.
-tch = "0.24"
+#
+# `python-extension` adds `Tensor::pyobject_wrap`, which hands a tensor to Python as a
+# `torch.Tensor` on the same storage, for the fused optimizer step (`fused_adamw.rs`).
+tch = { version = "0.24", features = ["python-extension"] }
+# Embeds the `.fattorini` venv's Python, for one call: libtorch's fused AdamW, which `tch` binds in no
+# version (`fused_adamw.rs`). `auto-initialize` starts the interpreter on first use. Not through
+# `pyo3-tch`, which turns on `extension-module`, meant for a Python extension rather than an
+# embedded interpreter; its one conversion is `pyobject_wrap` above.
+# 0.27, not the 0.24 `pyo3-tch` pins: the venv's Python is 3.14, which 0.24 refuses.
+pyo3 = { version = "0.27", features = ["auto-initialize"] }
 # The global allocator, as the arena's (`main.rs`): the bench every clocked test and tune scales the
 # arenas' clocks by (`loaded_bench`) allocates on half the cores at once, and under Windows' system
 # heap it read about a third below the arena's on the same idle machine (2026-11-13: 732,000 nodes

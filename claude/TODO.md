@@ -21,6 +21,11 @@ network notation, version 2026.12.0, then the roadmap and the threat table bench
 acceptable, train and judge the loss; if not, the fused optimizer in Python, then the loss; only a
 huge loss drop leads to the work on inference speed. Items 1 and 2 below are its first steps.
 
+**Step speed measured 2026-12-01:** round 4 on the new build 174.9 s against about 231 s, the
+optimizer still 49% of the step. The developer chose the fused AdamW in Python next, ahead of the
+loss: designed in fused-adamw-python.md (agreed), its plan fused-adamw-python-implementation.md
+(written, waiting for the developer's reading before any code).
+
 **Open from the roadmap, for the developer to decide:** the acceptable round time (Claude proposed
 about 120 s, a full attempt about 20 hours) and the loss gate's thresholds (0.0015 ahead of the
 champion by round 80 a huge drop, under 0.0008 dropped), both Claude's proposals, unconfirmed.

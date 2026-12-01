@@ -22,6 +22,7 @@ mod pgn_train_stream;
 
 mod adamw;
 mod archive;
+mod fused_adamw;
 mod batch;
 mod batch_rows;
 mod book;
