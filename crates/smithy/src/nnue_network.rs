@@ -55,8 +55,59 @@ pub const FIRST_HIDDEN_WEIGHT: &str = "value_head.hidden0.weight";
 /// the bound guarantees without regularising.
 pub const TRANSFORM_BOUND: f64 = 1.5;
 
+/// The name `VarStore` files every NNUE network's transform weights under: `[rows, embedding]`, a
+/// row a feature, as `embedding_bag` reads it and the engine stores it.
+pub const TRANSFORM_TABLE: &str = "transform.table";
+
+/// The name of the transform's bias, `[embedding]`.
+pub const TRANSFORM_BIAS: &str = "transform.bias";
+
+/// The name the transform's weights had before they became a table (2026-12-01): an `nn::Linear`'s
+/// weight, `[embedding, rows]`, its transpose. Every checkpoint and optimizer file written before
+/// holds it; `upgrade_transform` reads them.
+pub const OLD_TRANSFORM_WEIGHT: &str = "transform.weight";
+
 /// The names `VarStore` files every NNUE network's transform under, and their bound.
-pub const TRANSFORM_BOUNDS: [(&str, f64); 2] = [("transform.weight", TRANSFORM_BOUND), ("transform.bias", TRANSFORM_BOUND)];
+pub const TRANSFORM_BOUNDS: [(&str, f64); 2] = [(TRANSFORM_TABLE, TRANSFORM_BOUND), (TRANSFORM_BIAS, TRANSFORM_BOUND)];
+
+/// `tensors`, a loaded checkpoint's or optimizer file's named tensors, with the transform in today's
+/// layout: a weight under its old name (`OLD_TRANSFORM_WEIGHT`, `prefix` before it: `""` for a
+/// checkpoint, `"m."` and `"v."` for an optimizer file's moments) becomes the table, transposed. A
+/// file holding both names is refused: it is no file either layout wrote. Files are never rewritten:
+/// old ones are read through this every time, and the next save writes the new layout.
+pub fn upgrade_transform(tensors: Vec<(String, Tensor)>, prefixes: &[&str], path: &str) -> Result<Vec<(String, Tensor)>, String> {
+    for prefix in prefixes {
+        let (old, new) = (format!("{prefix}{OLD_TRANSFORM_WEIGHT}"), format!("{prefix}{TRANSFORM_TABLE}"));
+        if tensors.iter().any(|(name, _)| *name == old) && tensors.iter().any(|(name, _)| *name == new) {
+            return Err(format!("{path} holds both {old} and {new}: neither layout writes both"));
+        }
+    }
+    Ok(tensors
+        .into_iter()
+        .map(|(name, tensor)| match prefixes.iter().find(|prefix| name == format!("{prefix}{OLD_TRANSFORM_WEIGHT}")) {
+            Some(prefix) => (format!("{prefix}{TRANSFORM_TABLE}"), tensor.tr().contiguous()),
+            None => (name, tensor),
+        })
+        .collect())
+}
+
+/// Loads the checkpoint at `path` into `vs`, as `VarStore::load` does (every variable of `vs` copied
+/// from its name, a missing or misshapen one an error), the transform upgraded from the old layout
+/// first (`upgrade_transform`). Every NNUE checkpoint is loaded through it.
+pub fn load_store(vs: &mut nn::VarStore, path: &str) -> Result<(), String> {
+    let tensors = Tensor::load_multi(path).map_err(|error| format!("failed to load {path}: {error}"))?;
+    let tensors: std::collections::HashMap<String, Tensor> = upgrade_transform(tensors, &[""], path)?.into_iter().collect();
+    tch::no_grad(|| {
+        for (name, mut variable) in vs.variables() {
+            let loaded = tensors.get(&name).ok_or_else(|| format!("{path} has no {name}"))?;
+            if loaded.size() != variable.size() {
+                return Err(format!("{path}: {name} is {:?}, the network's {:?}", loaded.size(), variable.size()));
+            }
+            variable.copy_(loaded);
+        }
+        Ok(())
+    })
+}
 
 /// Fattorini's own eval network, one variant per feature set (there is no bypass, no
 /// piece-square-table term, and no MoE mixture any more).
@@ -295,8 +346,8 @@ impl Network {
     pub fn dense_pawns(&self, batch: &DenseBatch) -> Tensor {
         let (network, batch) = self.matched(batch);
         let (own_dense, opponent_dense) = batch.dense();
-        let own = Activation::ClippedRelu.apply(&own_dense.apply(&network.transform));
-        let opponent = Activation::ClippedRelu.apply(&opponent_dense.apply(&network.transform));
+        let own = Activation::ClippedRelu.apply(&(own_dense.matmul(&network.table) + &network.bias));
+        let opponent = Activation::ClippedRelu.apply(&(opponent_dense.matmul(&network.table) + &network.bias));
         network.head_pawns(own, opponent, batch.buckets())
     }
 
@@ -335,7 +386,10 @@ impl Network {
 /// clipped ReLU; the head reads `2 * embedding_dim` squares. The engine computes it as a pairwise
 /// product of a lane with itself.
 pub struct NetworkPsq {
-    transform: nn::Linear,
+    /// The transform's weights, `[rows, embedding]` (`TRANSFORM_TABLE`), a row a feature.
+    table: Tensor,
+    /// The transform's bias, `[embedding]` (`TRANSFORM_BIAS`).
+    bias: Tensor,
     head: Head,
     pairwise: bool,
     screlu: bool,
@@ -370,7 +424,15 @@ impl NetworkPsq {
         vs: &nn::Path, rows: usize, pairwise: bool, screlu: bool, shape: HeadShape, embedding_dim: i64, value_head_hidden_dims: &[i64],
     ) -> NetworkPsq {
         assert!(!pairwise || embedding_dim % 2 == 0, "pairwise products need an even embedding_dim, not {embedding_dim}");
-        let transform = nn::linear(vs / "transform", rows as i64, embedding_dim, Default::default());
+        // Drawn as `nn::linear(rows, embedding_dim)` drew its weight and bias before the transform
+        // became a table: Kaiming uniform over the fan-in, the rows, `sqrt(3) * sqrt(2) / sqrt(rows)`,
+        // and the bias within `1 / sqrt(rows)` (`tch` 0.24, `nn/init.rs` and `nn/linear.rs`). Kaiming
+        // itself would read the table's fan-in as its embedding, its second dimension.
+        let path = vs / "transform";
+        let weight_bound = (6.0 / rows as f64).sqrt();
+        let bias_bound = 1.0 / (rows as f64).sqrt();
+        let table = path.var("table", &[rows as i64, embedding_dim], nn::Init::Uniform { lo: -weight_bound, up: weight_bound });
+        let bias = path.var("bias", &[embedding_dim], nn::Init::Uniform { lo: -bias_bound, up: bias_bound });
         let head_input = if pairwise { embedding_dim } else { embedding_dim * 2 };
         let head = match shape {
             HeadShape::Stack => Head::Stack(StackHead::new(&(vs / "value_head"), head_input, value_head_hidden_dims)),
@@ -407,7 +469,7 @@ impl NetworkPsq {
                 Head::Plain(ValueHead::new(&(vs / "value_head"), head_input, value_head_hidden_dims, Activation::ClippedRelu))
             }
         };
-        NetworkPsq { transform, head, pairwise, screlu, s_pawns: S_PAWNS }
+        NetworkPsq { table, bias, head, pairwise, screlu, s_pawns: S_PAWNS }
     }
 
     /// A halfk network's starting weights, factorised: its piece rows (`layout`'s) at zero, so that every
@@ -425,32 +487,27 @@ impl NetworkPsq {
     fn start_factorised(&self, layout: halfk::Layout, rows: usize, full: bool) {
         let scale = (rows as f64 / psq_threats::ROWS as f64).sqrt();
         tch::no_grad(|| {
-            let mut weight = self.transform.ws.shallow_clone();
-            let _ = weight.g_mul_scalar_(scale);
-            let _ = weight.narrow(1, 0, layout.halfk_rows() as i64).zero_();
+            let mut table = self.table.shallow_clone();
+            let _ = table.g_mul_scalar_(scale);
+            let _ = table.narrow(0, 0, layout.halfk_rows() as i64).zero_();
             if full {
-                let _ = weight.narrow(1, layout.training_full_threat_row() as i64, full_threats::ROWS as i64).zero_();
+                let _ = table.narrow(0, layout.training_full_threat_row() as i64, full_threats::ROWS as i64).zero_();
             }
-            if let Some(bias) = &self.transform.bs {
-                let _ = bias.shallow_clone().g_mul_scalar_(scale);
-            }
+            let _ = self.bias.shallow_clone().g_mul_scalar_(scale);
         });
     }
 
     /// Both perspectives of `batch` through the transform and its clipped ReLU, `[batch, embedding]`
     /// each: the dense product as a sum of the active weight columns, every active input being
-    /// exactly 1.0. The weight is `[embedding, width]`; as a `[width, embedding]` table, one
-    /// `embedding_bag` sums both perspectives' columns at once (the bags are the own rows, then the
-    /// opponent's). It fuses the gather and the sum, so the `[nnz, embedding]` gather never exists.
-    /// Its gradient is dense, zero on the rows no position touched, as the matmul's.
+    /// exactly 1.0. The table is `[width, embedding]`, as `embedding_bag` reads it, so no copy is made
+    /// a step (it was a transposed weight's until 2026-12-01: a full pass each way on a wide
+    /// transform). One `embedding_bag` sums both perspectives' rows at once (the bags are the own
+    /// rows, then the opponent's). It fuses the gather and the sum, so the `[nnz, embedding]` gather
+    /// never exists. Its gradient is dense, zero on the rows no position touched, as the matmul's.
     fn sparse_transform(&self, batch: &DenseBatchPsq) -> (Tensor, Tensor) {
-        let table = self.transform.ws.tr().contiguous();
         let (sums, _, _, _) =
-            Tensor::embedding_bag(&table, batch.features(), batch.offsets(), false, 0, false, None::<Tensor>, false);
-        let sums = match &self.transform.bs {
-            Some(bias) => sums + bias,
-            None => sums,
-        };
+            Tensor::embedding_bag(&self.table, batch.features(), batch.offsets(), false, 0, false, None::<Tensor>, false);
+        let sums = sums + &self.bias;
         let both = Activation::ClippedRelu.apply(&sums);
         let rows = batch.rows();
         (both.narrow(0, 0, rows), both.narrow(0, rows, rows))
@@ -754,18 +811,77 @@ mod tests {
         for layout in halfk::Layout::ALL {
             let vs = nn::VarStore::new(tch::Device::Cpu);
             let _ = Network::with_options(&vs.root(), FeatureSet::HalfKav2Hm(layout), false, true, HeadShape::Plain, 64, &[]);
-            let weight = &vs.variables()["transform.weight"];
-            assert_eq!(weight.size(), [64, layout.training_rows() as i64]);
-            let pieces = weight.narrow(1, 0, layout.halfk_rows() as i64);
+            let weight = &vs.variables()[TRANSFORM_TABLE];
+            assert_eq!(weight.size(), [layout.training_rows() as i64, 64]);
+            let pieces = weight.narrow(0, 0, layout.halfk_rows() as i64);
             assert_eq!(pieces.abs().max().double_value(&[]), 0.0, "{layout:?}: every bucket starts as the factor");
             // The rest within a fresh psq_threats transform's bound, and filling it, not
             // `1 / sqrt(training_rows)`'s narrower one.
-            let rest = weight.narrow(1, layout.halfk_rows() as i64, (layout.training_rows() - layout.halfk_rows()) as i64);
+            let rest = weight.narrow(0, layout.halfk_rows() as i64, (layout.training_rows() - layout.halfk_rows()) as i64);
             let reference = nn::VarStore::new(tch::Device::Cpu);
             let _ = Network::with_options(&reference.root(), FeatureSet::PsqThreats, false, true, HeadShape::Plain, 64, &[]);
-            let bound = reference.variables()["transform.weight"].abs().max().double_value(&[]);
+            let bound = reference.variables()[TRANSFORM_TABLE].abs().max().double_value(&[]);
             let largest = rest.abs().max().double_value(&[]);
             assert!(largest <= bound * 1.001 && largest > bound * 0.9, "{layout:?}: {largest} against psq_threats' {bound}");
+        }
+    }
+
+    #[test]
+    fn an_old_transform_weight_is_upgraded_to_the_table_transposed() {
+        // [embedding 2, rows 3], as an `nn::Linear` stored it.
+        let old = Tensor::from_slice(&[1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]).view([2, 3]);
+        let bias = Tensor::from_slice(&[0.5f32, -0.5]);
+        let tensors = vec![(OLD_TRANSFORM_WEIGHT.to_string(), old.shallow_clone()), (TRANSFORM_BIAS.to_string(), bias.shallow_clone())];
+        let upgraded: std::collections::HashMap<String, Tensor> = upgrade_transform(tensors, &[""], "old.vs").unwrap().into_iter().collect();
+        assert!(!upgraded.contains_key(OLD_TRANSFORM_WEIGHT));
+        let table = &upgraded[TRANSFORM_TABLE];
+        assert_eq!(table.size(), [3, 2]);
+        assert!(table.is_contiguous());
+        assert_eq!(Vec::<f32>::try_from(&table.flatten(0, -1)).unwrap(), vec![1.0, 4.0, 2.0, 5.0, 3.0, 6.0], "row r is the old column r");
+        assert!(upgraded[TRANSFORM_BIAS].equal(&bias), "the bias untouched");
+
+        // An optimizer file's moments, by their prefixes; a name of today's layout passes untouched.
+        let moments = vec![
+            (format!("m.{OLD_TRANSFORM_WEIGHT}"), old.shallow_clone()),
+            (format!("v.{OLD_TRANSFORM_WEIGHT}"), old.shallow_clone()),
+            ("m.value_head.output.weight".to_string(), old.shallow_clone()),
+        ];
+        let upgraded: std::collections::HashMap<String, Tensor> = upgrade_transform(moments, &["m.", "v."], "old.opt").unwrap().into_iter().collect();
+        assert_eq!(upgraded[&format!("m.{TRANSFORM_TABLE}")].size(), [3, 2]);
+        assert_eq!(upgraded[&format!("v.{TRANSFORM_TABLE}")].size(), [3, 2]);
+        assert_eq!(upgraded["m.value_head.output.weight"].size(), [2, 3], "another parameter untouched");
+    }
+
+    #[test]
+    fn a_file_with_both_transform_names_is_refused() {
+        let tensor = Tensor::zeros([2, 2], (Kind::Float, tch::Device::Cpu));
+        let both = vec![(OLD_TRANSFORM_WEIGHT.to_string(), tensor.shallow_clone()), (TRANSFORM_TABLE.to_string(), tensor)];
+        let error = upgrade_transform(both, &[""], "both.vs").expect_err("refused");
+        assert!(error.contains("both.vs holds both"), "{error}");
+    }
+
+    #[test]
+    fn an_old_checkpoint_loads_into_a_new_network_as_its_transposed_twin() {
+        // A network's store saved under the old name and layout, as every checkpoint before the table
+        // was, loads into a fresh network with every parameter equal, the table the old weight's
+        // transpose.
+        let path = std::env::temp_dir().join(format!("smithy-old-transform-{}.vs", std::process::id()));
+        let path = path.to_str().unwrap();
+        let source = nn::VarStore::new(tch::Device::Cpu);
+        let _ = Network::with_options(&source.root(), FeatureSet::PsqThreats, false, true, HeadShape::Plain, 8, &[]);
+        let named: Vec<(String, Tensor)> = source
+            .variables()
+            .into_iter()
+            .map(|(name, tensor)| if name == TRANSFORM_TABLE { (OLD_TRANSFORM_WEIGHT.to_string(), tensor.tr().contiguous()) } else { (name, tensor) })
+            .collect();
+        Tensor::save_multi(&named, path).unwrap();
+
+        let mut target = nn::VarStore::new(tch::Device::Cpu);
+        let _ = Network::with_options(&target.root(), FeatureSet::PsqThreats, false, true, HeadShape::Plain, 8, &[]);
+        load_store(&mut target, path).unwrap();
+        std::fs::remove_file(path).ok();
+        for (name, tensor) in source.variables() {
+            assert!(target.variables()[&name].equal(&tensor), "{name} differs after the load");
         }
     }
 
@@ -826,8 +942,8 @@ mod tests {
             let vs = nn::VarStore::new(tch::Device::Cpu);
             let network = Network::with_pairwise(&vs.root(), feature_set, true, 8, &[]);
             let variables = vs.variables();
-            let (weight, bias) = (&variables["transform.weight"], &variables["transform.bias"]);
-            let clipped = |dense: &Tensor| -> Tensor { (dense.matmul(&weight.tr()) + bias).clamp(0.0, 1.0) };
+            let (weight, bias) = (&variables[TRANSFORM_TABLE], &variables["transform.bias"]);
+            let clipped = |dense: &Tensor| -> Tensor { (dense.matmul(weight) + bias).clamp(0.0, 1.0) };
             let (own, opponent) = (clipped(&own_dense), clipped(&opponent_dense));
             let products = Tensor::cat(
                 &[own.narrow(1, 0, 4) * own.narrow(1, 4, 4), opponent.narrow(1, 0, 4) * opponent.narrow(1, 4, 4)],
@@ -854,12 +970,12 @@ mod tests {
         let network = Network::with_pairwise(&vs.root(), FeatureSet::Psq, true, 8, &[]);
         tch::no_grad(|| {
             let _ = vs.variables()["transform.bias"].shallow_clone().fill_(0.5);
-            let _ = vs.variables()["transform.weight"].shallow_clone().fill_(0.01);
+            let _ = vs.variables()[TRANSFORM_TABLE].shallow_clone().fill_(0.01);
         });
         network.training_loss(&batch).backward();
-        let gradient = vs.variables()["transform.weight"].grad();
+        let gradient = vs.variables()[TRANSFORM_TABLE].grad();
         for (half, lanes) in [("first", 0..4), ("second", 4..8)] {
-            let magnitude = f64::try_from(gradient.narrow(0, lanes.start, 4).abs().sum(Kind::Float)).unwrap();
+            let magnitude = f64::try_from(gradient.narrow(1, lanes.start, 4).abs().sum(Kind::Float)).unwrap();
             assert!(magnitude > 0.0, "no gradient reached the {half} half");
         }
     }
@@ -882,8 +998,8 @@ mod tests {
     fn a_screlu_networks_value_is_its_squares_through_the_head() {
         let (vs, network, batch, own_dense, opponent_dense) = screlu_network_and_batch();
         let variables = vs.variables();
-        let (weight, bias) = (&variables["transform.weight"], &variables["transform.bias"]);
-        let squared = |dense: &Tensor| -> Tensor { (dense.matmul(&weight.tr()) + bias).clamp(0.0, 1.0).square() };
+        let (weight, bias) = (&variables[TRANSFORM_TABLE], &variables["transform.bias"]);
+        let squared = |dense: &Tensor| -> Tensor { (dense.matmul(weight) + bias).clamp(0.0, 1.0).square() };
         let squares = Tensor::cat(&[squared(&own_dense), squared(&opponent_dense)], 1);
         assert_eq!(variables["value_head.output.weight"].size(), [1, 16], "the head reads 2 * embedding_dim squares");
         let expected = squares.matmul(&variables["value_head.output.weight"].tr()) + &variables["value_head.output.bias"];
@@ -897,7 +1013,7 @@ mod tests {
         let (vs, network, batch, own_dense, opponent_dense) = screlu_network_and_batch();
         let variables = vs.variables();
         tch::no_grad(|| {
-            let _ = variables["transform.weight"].shallow_clone().fill_(0.01);
+            let _ = variables[TRANSFORM_TABLE].shallow_clone().fill_(0.01);
             // Lanes 0 to 5 inside the clamp, 6 below it, 7 above it.
             let biases = Tensor::from_slice(&[0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, -2.0, 3.0]);
             variables["transform.bias"].shallow_clone().copy_(&biases);
@@ -906,7 +1022,7 @@ mod tests {
         let gradient = Vec::<f32>::try_from(&variables["transform.bias"].grad()).unwrap();
         let output = Vec::<f32>::try_from(&variables["value_head.output.weight"].view([-1])).unwrap();
         let lanes = |dense: &Tensor| -> Vec<f32> {
-            let z = dense.matmul(&variables["transform.weight"].tr()) + &variables["transform.bias"];
+            let z = dense.matmul(&variables[TRANSFORM_TABLE]) + &variables["transform.bias"];
             Vec::<f32>::try_from(&z.view([-1]).detach()).unwrap()
         };
         let (own, opponent) = (lanes(&own_dense), lanes(&opponent_dense));
@@ -935,15 +1051,15 @@ mod tests {
         assert_eq!(variables["value_head.output.weight"].size(), [1, 2 * 4 + 16]);
         tch::no_grad(|| {
             // Lanes inside the clamp, so the squares and their gradient show.
-            let _ = variables["transform.weight"].shallow_clone().fill_(0.01);
+            let _ = variables[TRANSFORM_TABLE].shallow_clone().fill_(0.01);
             variables["transform.bias"].shallow_clone().copy_(&Tensor::from_slice(&[0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]));
             // The hidden layer inside its clamp too: at random, all four of its values could fall
             // outside it, and then none of its weights would have a gradient.
             let _ = variables["value_head.hidden0.weight"].shallow_clone().fill_(0.1);
             let _ = variables["value_head.hidden0.bias"].shallow_clone().fill_(0.1);
         });
-        let (weight, bias) = (&variables["transform.weight"], &variables["transform.bias"]);
-        let squared = |dense: &Tensor| -> Tensor { (dense.matmul(&weight.tr()) + bias).clamp(0.0, 1.0).square() };
+        let (weight, bias) = (&variables[TRANSFORM_TABLE], &variables["transform.bias"]);
+        let squared = |dense: &Tensor| -> Tensor { (dense.matmul(weight) + bias).clamp(0.0, 1.0).square() };
         let squares = Tensor::cat(&[squared(&own_dense), squared(&opponent_dense)], 1);
         let values = (squares.matmul(&variables["value_head.hidden0.weight"].tr()) + &variables["value_head.hidden0.bias"]).clamp(0.0, 1.0);
         let inputs = Tensor::cat(&[values.shallow_clone(), values.square(), squares.shallow_clone()], 1);
@@ -955,7 +1071,7 @@ mod tests {
         // Each lane z inside the clamp passes back 2z times the output's weight on its square.
         let gradient = Vec::<f32>::try_from(&variables["transform.bias"].grad()).unwrap();
         let on_squares = Vec::<f32>::try_from(&variables["value_head.output.weight"].narrow(1, 8, 16).view([-1])).unwrap();
-        let lanes = |dense: &Tensor| -> Vec<f32> { Vec::<f32>::try_from(&(dense.matmul(&weight.tr()) + bias).view([-1]).detach()).unwrap() };
+        let lanes = |dense: &Tensor| -> Vec<f32> { Vec::<f32>::try_from(&(dense.matmul(weight) + bias).view([-1]).detach()).unwrap() };
         let (own, opponent) = (lanes(&own_dense), lanes(&opponent_dense));
         for lane in 0..8 {
             let expected = 2.0 * own[lane] * on_squares[lane] + 2.0 * opponent[lane] * on_squares[8 + lane];
@@ -982,16 +1098,16 @@ mod tests {
         assert_eq!(variables["value_head.output.weight"].size(), [1, 2 * 4 + 8]);
         tch::no_grad(|| {
             // Lanes inside the clamp, so the products and their gradient show.
-            let _ = variables["transform.weight"].shallow_clone().fill_(0.01);
+            let _ = variables[TRANSFORM_TABLE].shallow_clone().fill_(0.01);
             variables["transform.bias"].shallow_clone().copy_(&Tensor::from_slice(&[0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]));
             // The hidden layer inside its clamp too: at random, all four of its values could fall
             // outside it, and then none of its weights would have a gradient.
             let _ = variables["value_head.hidden0.weight"].shallow_clone().fill_(0.1);
             let _ = variables["value_head.hidden0.bias"].shallow_clone().fill_(0.1);
         });
-        let (weight, bias) = (&variables["transform.weight"], &variables["transform.bias"]);
+        let (weight, bias) = (&variables[TRANSFORM_TABLE], &variables["transform.bias"]);
         let multiplied = |dense: &Tensor| -> Tensor {
-            let lanes = (dense.matmul(&weight.tr()) + bias).clamp(0.0, 1.0);
+            let lanes = (dense.matmul(weight) + bias).clamp(0.0, 1.0);
             lanes.narrow(1, 0, 4) * lanes.narrow(1, 4, 4)
         };
         let products = Tensor::cat(&[multiplied(&own_dense), multiplied(&opponent_dense)], 1);
@@ -1006,7 +1122,7 @@ mod tests {
         // and lane i + 4 the same weight times lane i, each perspective's own.
         let gradient = Vec::<f32>::try_from(&variables["transform.bias"].grad()).unwrap();
         let on_products = Vec::<f32>::try_from(&variables["value_head.output.weight"].narrow(1, 8, 8).view([-1])).unwrap();
-        let lanes = |dense: &Tensor| -> Vec<f32> { Vec::<f32>::try_from(&(dense.matmul(&weight.tr()) + bias).view([-1]).detach()).unwrap() };
+        let lanes = |dense: &Tensor| -> Vec<f32> { Vec::<f32>::try_from(&(dense.matmul(weight) + bias).view([-1]).detach()).unwrap() };
         let (own, opponent) = (lanes(&own_dense), lanes(&opponent_dense));
         for (lane, &got) in gradient.iter().enumerate() {
             let (product, partner) = (lane % 4, if lane < 4 { lane + 4 } else { lane - 4 });

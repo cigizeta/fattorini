@@ -2,8 +2,8 @@
 //!
 //! The only place the two representations meet. Everything about the file format itself lives in
 //! `fattorini::nnue`, so this module is purely the extraction: pull each parameter out of the store by
-//! name, put the feature transform into the orientation the engine's gather wants, and hand over a
-//! plain struct.
+//! name (the feature transform already in the orientation the engine's gather wants, a row a feature),
+//! fold what training factorises, and hand over a plain struct.
 
 use std::collections::HashMap;
 
@@ -16,7 +16,7 @@ use fattorini::stack_buckets::TAPER_SETS;
 #[cfg(test)]
 use fattorini::stack_buckets::{COUNT_BUCKETS, MATERIAL_BUCKETS, PHASE_BUCKETS};
 
-use super::nnue_network::{FIRST_HIDDEN_WEIGHT, FIRST_HIDDEN_WEIGHT_BOUND};
+use super::nnue_network::{FIRST_HIDDEN_WEIGHT, FIRST_HIDDEN_WEIGHT_BOUND, TRANSFORM_BIAS, TRANSFORM_TABLE};
 use super::stack_head::{BUCKETS, STAGES};
 
 /// One parameter, by the name `VarStore` filed it under.
@@ -41,6 +41,20 @@ fn parameter<'a>(variables: &'a HashMap<String, Tensor>, name: &str) -> &'a Tens
 /// A parameter's values, flattened row-major.
 fn values(tensor: &Tensor) -> Vec<f32> {
     Vec::try_from(&tensor.contiguous().view([-1])).expect("failed to read a parameter's values")
+}
+
+/// The transform's weights, `[rows, embedding_dim]` row-major, and its bias, as the engine reads
+/// them. Training stores the table in the engine's layout (`TRANSFORM_TABLE`), a row a feature, so
+/// each row's whole contribution is one contiguous run for the engine's gather and nothing is
+/// transposed. A store loaded from a checkpoint of the old layout was upgraded on the load
+/// (`nnue_network::load_store`).
+fn transform_from(variables: &HashMap<String, Tensor>, rows: i64, embedding_dim: i64) -> (Vec<f32>, Vec<f32>) {
+    let table = parameter(variables, TRANSFORM_TABLE);
+    assert_eq!(
+        table.size(), [rows, embedding_dim],
+        "{TRANSFORM_TABLE} has an unexpected shape -- does this checkpoint match the config's architecture?"
+    );
+    (values(table), values(parameter(variables, TRANSFORM_BIAS)))
 }
 
 /// Builds the engine-side network from a `VarStore` already loaded with a psq checkpoint:
@@ -183,14 +197,9 @@ pub fn counted_network_from(
     assert_eq!(pairwise, dual, "the counted kinds are pairwise dual and screlu two-hidden");
     let variables = vs.variables();
     let training_rows = layout.training_rows_with_state() as i64;
-    let transform_weight = parameter(&variables, "transform.weight");
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, training_rows],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
+    let (training, transform_bias) = transform_from(&variables, training_rows, embedding_dim);
     let dim = embedding_dim as usize;
-    let transform = folded_halfk_transform(&values(&transform_weight.transpose(0, 1)), layout, true, dim);
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let transform = folded_halfk_transform(&training, layout, true, dim);
 
     let buckets = fattorini::stack_buckets::COUNT_BUCKETS as i64;
     let sets = |name: &str, in_dim: i64, out_dim: i64| -> Vec<Layer> {
@@ -265,14 +274,8 @@ pub fn stack_network_from(
 ) -> PsqNetwork {
     assert_eq!(hidden_dims.len(), 2, "a stack has two hidden layers, not {hidden_dims:?}");
     let variables = vs.variables();
-    let transform_weight = parameter(&variables, "transform.weight");
     let rows = if threats { psq_threats::ROWS } else { psq::ROWS };
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, rows as i64],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
-    let transform = values(&transform_weight.transpose(0, 1));
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let (transform, transform_bias) = transform_from(&variables, rows as i64, embedding_dim);
 
     let widths = [embedding_dim, hidden_dims[0], hidden_dims[1], 1];
     let mut stages: Vec<Vec<Layer>> =
@@ -329,13 +332,7 @@ pub fn kings_network_from(vs: &nn::VarStore, embedding_dim: i64, hidden_dims: &[
     assert_eq!(hidden_dims.len(), 1, "a kings head has one hidden width, a side's, not {hidden_dims:?}");
     let width = hidden_dims[0];
     let variables = vs.variables();
-    let transform_weight = parameter(&variables, "transform.weight");
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, psq_threats::ROWS as i64],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
-    let transform = values(&transform_weight.transpose(0, 1));
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let (transform, transform_bias) = transform_from(&variables, psq_threats::ROWS as i64, embedding_dim);
 
     let l1 = summed_stage(&variables, STAGES[0], embedding_dim, width, BUCKETS[0]);
     let l2 = summed_stage(&variables, STAGES[1], embedding_dim, width, BUCKETS[1]);
@@ -375,13 +372,7 @@ pub fn hidden_beside_network_from(
     assert_eq!(hidden_dims.len(), 1, "a hidden-beside head has one hidden layer, not {hidden_dims:?}");
     let width = hidden_dims[0];
     let variables = vs.variables();
-    let transform_weight = parameter(&variables, "transform.weight");
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, psq_threats::ROWS as i64],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
-    let transform = values(&transform_weight.transpose(0, 1));
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let (transform, transform_bias) = transform_from(&variables, psq_threats::ROWS as i64, embedding_dim);
 
     let layer = |name: &str, in_dim: i64, out_dim: i64| -> Layer {
         let weight = parameter(&variables, &format!("value_head.{name}.weight"));
@@ -422,13 +413,7 @@ pub fn material_network_from(
     vs: &nn::VarStore, screlu: bool, buckets: usize, embedding_dim: i64, step: u64, learning_rate: f64,
 ) -> PsqNetwork {
     let variables = vs.variables();
-    let transform_weight = parameter(&variables, "transform.weight");
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, psq_threats::ROWS as i64],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
-    let transform = values(&transform_weight.transpose(0, 1));
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let (transform, transform_bias) = transform_from(&variables, psq_threats::ROWS as i64, embedding_dim);
 
     let buckets = buckets as i64;
     let get =|part: &str, shape: &[i64]| -> Tensor {
@@ -473,13 +458,7 @@ pub fn material_network_from(
 /// endgame, which it blends by the phase (`fattorini::stack_buckets::taper`).
 pub fn taper_network_from(vs: &nn::VarStore, embedding_dim: i64, step: u64, learning_rate: f64) -> PsqNetwork {
     let variables = vs.variables();
-    let transform_weight = parameter(&variables, "transform.weight");
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, psq_threats::ROWS as i64],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
-    let transform = values(&transform_weight.transpose(0, 1));
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let (transform, transform_bias) = transform_from(&variables, psq_threats::ROWS as i64, embedding_dim);
 
     let (sets, in_dim) = (TAPER_SETS as i64, 2 * embedding_dim);
     let weight = parameter(&variables, "value_head.output.weight");
@@ -513,7 +492,7 @@ pub fn taper_network_from(vs: &nn::VarStore, embedding_dim: i64, step: u64, lear
     }
 }
 
-/// The extraction: the transform (transposed), its bias, each head layer and the output.
+/// The extraction: the transform (`transform_from`), its bias, each head layer and the output.
 /// `head_input` is what the first head layer reads; `bounded` when training kept its weights within
 /// `FIRST_HIDDEN_WEIGHT_BOUND` (`Network::weight_bounds`). With `dual`, the second hidden layer
 /// reads the first's outputs but the last, each twice (`nnue::dual_head`).
@@ -521,19 +500,7 @@ fn weights_from(
     vs: &nn::VarStore, rows: i64, embedding_dim: i64, head_input: i64, hidden_dims: &[i64], bounded: bool, dual: bool,
 ) -> (Vec<f32>, Vec<f32>, Vec<Layer>, Layer) {
     let variables = vs.variables();
-
-    // `nn::linear` stores its weight as `[out, in]`, so the transform arrives as
-    // `[embedding_dim, rows]`. The engine wants `[rows, embedding_dim]`: its first layer is a
-    // gather over the handful of active feature rows, and each row's whole contribution has to be
-    // one contiguous run rather than a strided column walk. Transposed once here instead of at
-    // every evaluation for the rest of the network's life.
-    let transform_weight = parameter(&variables, "transform.weight");
-    assert_eq!(
-        transform_weight.size(), [embedding_dim, rows],
-        "transform.weight has an unexpected shape -- does this checkpoint match the config's architecture?"
-    );
-    let transform = values(&transform_weight.transpose(0, 1));
-    let transform_bias = values(parameter(&variables, "transform.bias"));
+    let (transform, transform_bias) = transform_from(&variables, rows, embedding_dim);
 
     let mut hidden = Vec::with_capacity(hidden_dims.len());
     let mut input_dim = head_input;
@@ -580,7 +547,7 @@ mod tests {
     use super::super::batch::to_dense_batch;
     use super::super::cache::CacheRecord;
     use super::super::feature_set::FeatureSet;
-    use super::super::nnue_network::{HeadShape, Network};
+    use super::super::nnue_network::{load_store, HeadShape, Network, OLD_TRANSFORM_WEIGHT};
 
     /// One randomly initialised psq network, and the store holding it.
     ///
@@ -1094,7 +1061,7 @@ mod tests {
             // folded into the wrong row, moves the value.
             tch::no_grad(|| {
                 let variables = vs.variables();
-                let mut pieces = variables["transform.weight"].narrow(1, 0, layout.halfk_rows() as i64);
+                let mut pieces = variables[TRANSFORM_TABLE].narrow(0, 0, layout.halfk_rows() as i64);
                 let _ = pieces.uniform_(-0.05, 0.05);
                 if let Some(first) = variables.get(FIRST_HIDDEN_WEIGHT) {
                     let _ = first.shallow_clone().uniform_(-3.0, 3.0);
@@ -1154,10 +1121,10 @@ mod tests {
             assert_eq!(oracle.feature_set(), feature_set);
             tch::no_grad(|| {
                 let variables = vs.variables();
-                let mut pieces = variables["transform.weight"].narrow(1, 0, layout.halfk_rows() as i64);
+                let mut pieces = variables[TRANSFORM_TABLE].narrow(0, 0, layout.halfk_rows() as i64);
                 let _ = pieces.uniform_(-0.05, 0.05);
                 let mut defences =
-                    variables["transform.weight"].narrow(1, layout.training_defence_row() as i64, halfk::DEFENCE_ROWS as i64);
+                    variables[TRANSFORM_TABLE].narrow(0, layout.training_defence_row() as i64, halfk::DEFENCE_ROWS as i64);
                 let _ = defences.uniform_(-0.2, 0.2);
                 if let Some(first) = variables.get(FIRST_HIDDEN_WEIGHT) {
                     let _ = first.shallow_clone().uniform_(-3.0, 3.0);
@@ -1237,7 +1204,7 @@ mod tests {
         let vs = nn::VarStore::new(tch::Device::Cpu);
         let _ = Network::with_options(&vs.root(), FeatureSet::HalfKav2Hm(halfk::Layout::Squares), false, true, HeadShape::Plain, 8, &[]);
         tch::no_grad(|| {
-            for name in ["transform.weight", "transform.bias"] {
+            for name in [TRANSFORM_TABLE, TRANSFORM_BIAS] {
                 let _ = vs.variables()[name].shallow_clone().fill_(value);
             }
         });
@@ -1259,10 +1226,11 @@ mod tests {
 
     #[test]
     fn the_agreement_test_would_actually_notice_a_scrambled_transform() {
-        // A test that only ever passes proves nothing, so this checks the check: skipping the
-        // transpose is the single most likely real mistake on this path, and it produces a file of
-        // exactly the right size full of misplaced weights. Reconstructing that mistake here must
-        // make the comparison fail.
+        // A test that only ever passes proves nothing, so this checks the check: reading the
+        // transform in the wrong layout (the table's transpose, the layout it had before 2026-12-01)
+        // is the single most likely real mistake on this path, and it produces a file of exactly the
+        // right size full of misplaced weights. Reconstructing that mistake here must make the
+        // comparison fail.
         // The weights are random and unseeded, and a draw whose hidden layers saturate answers the
         // same value whatever its input (seen 2026-11-26): such a draw is drawn again.
         let embedding_dim = 16;
@@ -1275,14 +1243,14 @@ mod tests {
                 continue;
             }
             let mut engine = psq_network_from(&vs, false, embedding_dim, &hidden_dims, 0, 0.0);
-            engine.transform = values(parameter(&vs.variables(), "transform.weight"));
+            engine.transform = values(&parameter(&vs.variables(), TRANSFORM_TABLE).tr());
             let noticed = boards
                 .iter()
                 .zip(&truths)
                 .any(|(board, &truth)| (engine.evaluate_pawns(board) - truth).abs() > 1e-4 * truth.abs().max(1.0));
             assert!(
                 noticed,
-                "an untransposed transform agreed with tch on every position -- the agreement test cannot tell \
+                "a transposed transform agreed with tch on every position -- the agreement test cannot tell \
                  the two apart, so it is not testing what it claims to"
             );
             return;
@@ -1291,26 +1259,58 @@ mod tests {
     }
 
     #[test]
-    fn the_transform_comes_out_transposed_element_for_element() {
-        // The one layout change between the two representations, and the one that no shape check
-        // could catch on its own: `[embedding_dim, ROWS]` and `[ROWS, embedding_dim]` hold the same
-        // count of floats, so a missed transpose produces a perfectly well-formed file whose
-        // weights are scrambled. Checked exhaustively at a small width rather than spot-checked.
+    fn the_transform_comes_out_row_for_row() {
+        // The table is the engine's layout, `[ROWS, embedding_dim]`, so the export copies it as it
+        // is: `[embedding_dim, ROWS]` holds the same count of floats, so a stray transpose would
+        // produce a perfectly well-formed file whose weights are scrambled. Checked exhaustively at a
+        // small width rather than spot-checked.
         let embedding_dim = 3;
         let (vs, _) = store(embedding_dim, &[4]);
-        let trained = values(parameter(&vs.variables(), "transform.weight"));
+        let table = parameter(&vs.variables(), TRANSFORM_TABLE).shallow_clone();
+        assert_eq!(table.size(), [psq::ROWS as i64, embedding_dim]);
+        let trained = values(&table);
 
         let network = psq_network_from(&vs, false, embedding_dim, &[4], 512, 1e-3);
 
         for row in 0..psq::ROWS {
             for column in 0..embedding_dim as usize {
-                assert_eq!(
-                    network.transform[row * embedding_dim as usize + column],
-                    trained[column * psq::ROWS + row],
-                    "transform mismatch at row {row}, column {column}"
-                );
+                let index = row * embedding_dim as usize + column;
+                assert_eq!(network.transform[index], trained[index], "transform mismatch at row {row}, column {column}");
             }
         }
+    }
+
+    #[test]
+    fn an_old_layout_checkpoint_exports_the_same_file_as_its_twin() {
+        // A checkpoint written before the transform became a table (`transform.weight`,
+        // `[embedding, rows]`) and the same network in today's layout export byte for byte the same
+        // `.nnue`: the upgrade on load (`load_store`) is the whole of the change for old networks.
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let (old_path, twin_nnue, old_nnue) = (
+            dir.join(format!("fattorini-export-old-layout-{pid}.vs")),
+            dir.join(format!("fattorini-export-old-layout-twin-{pid}.nnue")),
+            dir.join(format!("fattorini-export-old-layout-old-{pid}.nnue")),
+        );
+        let (old_path, twin_nnue, old_nnue) = (old_path.to_str().unwrap(), twin_nnue.to_str().unwrap(), old_nnue.to_str().unwrap());
+
+        let (vs, _) = store(16, &[8]);
+        psq_network_from(&vs, false, 16, &[8], 512, 1e-3).write(twin_nnue).expect("export should succeed");
+        let old_layout: Vec<(String, Tensor)> = vs
+            .variables()
+            .into_iter()
+            .map(|(name, tensor)| if name == TRANSFORM_TABLE { (OLD_TRANSFORM_WEIGHT.to_string(), tensor.tr().contiguous()) } else { (name, tensor) })
+            .collect();
+        Tensor::save_multi(&old_layout, old_path).unwrap();
+
+        let (mut loaded, _) = store(16, &[8]);
+        load_store(&mut loaded, old_path).unwrap();
+        psq_network_from(&loaded, false, 16, &[8], 512, 1e-3).write(old_nnue).expect("export should succeed");
+        let same = std::fs::read(twin_nnue).unwrap() == std::fs::read(old_nnue).unwrap();
+        for path in [old_path, twin_nnue, old_nnue] {
+            std::fs::remove_file(path).ok();
+        }
+        assert!(same, "an old-layout checkpoint exported differently from its twin");
     }
 
     #[test]

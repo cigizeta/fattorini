@@ -27,7 +27,9 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
    per-step work over the whole 117k-row transform, mostly AdamW's unfused passes. **Written
    2026-12-01** (training-step-speed-implementation.md), tests and clippy clean: `smithy
    batch-rows` (rows a batch touches, for sparse Adam), the in-place AdamW (option 1), and a round's
-   step-time split in the log. Next: `batch-rows` where Lc0's buckets are, then the split before and
+   step-time split in the log; then option 2, the transform as a table (`transform.table`, old
+   checkpoints upgraded on load, the `.nnue` unchanged; a checkpoint it writes is unreadable by
+   older smithy builds, accepted). Option 3 dropped. Next: `batch-rows` where Lc0's buckets are, then the split before and
    after on the training machine. Fused AdamW: no `tch` binds it; Python a later possibility, no
    C++. Not applied to the running attempt.
 3. Committed and pushed by the developer 2026-11-30: typed threats' trainer side, and the frozen

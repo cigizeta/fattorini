@@ -265,7 +265,8 @@ pub(crate) fn open_one_arm<M: Model>(
     let steps_per_round = config.training.steps_per_round;
     let resumed = std::path::Path::new(&arm.model_path).exists();
     if resumed {
-        vs.load(&arm.model_path).unwrap_or_else(|error| panic!("failed to load {}: {error}", arm.model_path));
+        // Through the transform's upgrade: a run's backup may predate the table (`load_store`).
+        nnue_network::load_store(&mut vs, &arm.model_path).unwrap_or_else(|message| panic!("{message}"));
     } else {
         starting_weights(&mut vs);
     }

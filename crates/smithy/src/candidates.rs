@@ -117,7 +117,7 @@ pub(crate) fn write_engine_network(config: &NetConfig, checkpoint_path: &str, ou
     let mut vs = tch::nn::VarStore::new(tch::Device::Cpu);
     let feature_set = feature_set_for(&config.architecture);
     let _ = nnue_network::Network::of(&vs.root(), feature_set, &config.architecture);
-    vs.load(checkpoint_path).unwrap_or_else(|error| panic!("failed to load {checkpoint_path}: {error}"));
+    nnue_network::load_store(&mut vs, checkpoint_path).unwrap_or_else(|message| panic!("{message}"));
 
     // The format version says the unit the network was trained in (`NetConfig::network_version`).
     let version = config.network_version();

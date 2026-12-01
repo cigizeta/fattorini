@@ -89,6 +89,34 @@ On the CPU the synchronize is a no-op and the line still appears, so the tests c
 after part 2, the round time and the split compared; the result in this plan's run log. It decides
 option 2 (no transposed copy) and, with part 1, option 3.
 
+## Part 4: the transform as a table (option 2)
+
+Design: training-step-speed.md, "Option 2's design", accepted 2026-12-01 (the developer: older
+binaries unable to read new checkpoints is accepted; the name `transform.table` kept).
+
+1. **nnue_network.rs.** `NetworkPsq::transform` becomes `table: Tensor` (`vs / "transform"`,
+   `"table"`, `[rows, embedding]`, `Init::Uniform` at `+/- sqrt(6 / rows)`) and `bias: Tensor`
+   (`"bias"`, `[embedding]`, `+/- 1 / sqrt(rows)`), as `nn::linear` drew them. `TRANSFORM_BOUNDS`
+   names `transform.table`. `sparse_transform` hands the table to `embedding_bag` as it is.
+   `start_factorised` zeroes rows (`narrow(0, ..)`). `dense_pawns` multiplies by the table.
+2. **The upgrade, one function** (`nnue_network::upgrade_transform`, over a loaded file's named
+   tensors): `transform.weight` to `transform.table`, transposed and made contiguous; for an
+   optimizer file, `m.transform.weight` and `v.transform.weight` likewise. Both names present: an
+   error. Unit tests: an old store upgraded equals the transposed weight; a new one passes
+   untouched; both names refused.
+3. **Every load through it.** A helper `load_store(vs, path)` (`Tensor::load_multi`, the upgrade,
+   then each of `vs`'s variables copied from its name, a missing or misshapen one an error, as
+   `VarStore::load` does) replaces `vs.load` in training.rs (resume), candidates.rs (export) and
+   smithy.rs (`seed`). `AdamW::load` upgrades its file the same way.
+4. **export.rs.** Each reader of `transform.weight` reads `transform.table`, its shape check now
+   `[rows, embedding]`, without the transpose; the halfk merging narrows rows (`narrow(0, ..)`).
+   The transpose tests replaced: the table exported row for row, and an old-layout store (written
+   with `transform.weight`) exports the same `.nnue` bytes as its upgraded twin.
+5. **Tests** reading `transform.weight` (nnue_network.rs's gradient and bound tests) read
+   `transform.table`, transposed where they compare with a dense matmul.
+6. **Checks:** `cargo test -p smithy`, clippy; then, on the training machine, the step split before
+   and after (part 3's line).
+
 ## Order and checks
 
 1. Part 1, then its run here on what buckets exist.
@@ -133,5 +161,12 @@ option 2 (no transposed copy) and, with part 1, option 3.
     touches. It scales with the features a position has, the price of typed threats. If the split
     shows forward and backward dominating, the lever is fewer lookups a position, a feature design
     question (full-threats.md), measured against defence's count with the same command.
+- 2026-12-01: part 4 written: `transform.table` and `transform.bias` in nnue_network.rs,
+  `upgrade_transform` and `load_store` there, the three loads and `AdamW::load` through them;
+  export.rs's seven readers one helper, `transform_from`, no transpose. New tests: the upgrade (a
+  transposed table, the moments by prefix, both names refused), an old checkpoint loaded equal to
+  its twin, an old-layout checkpoint exporting the same `.nnue` bytes. The scrambled-transform
+  check now reads the table transposed. All 504 tests pass, clippy clean after one fix
+  (the developer, 2026-12-01).
 - **Next:** on the training machine when free, a short attempt of the typed-threat config on the old and new
   builds, round time and split compared, here.

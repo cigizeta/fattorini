@@ -260,8 +260,10 @@ impl AdamW {
     /// `path`, in place. Panics loudly (CLAUDE.md rule 4) if `path` was saved from a differently
     /// shaped network -- a mismatched checkpoint is a real bug, never something to silently ignore.
     pub fn load(&mut self, path: &str) {
-        let loaded: HashMap<String, Tensor> = Tensor::load_multi(path)
-            .unwrap_or_else(|error| panic!("failed to load optimizer state from {path}: {error}"))
+        let loaded = Tensor::load_multi(path).unwrap_or_else(|error| panic!("failed to load optimizer state from {path}: {error}"));
+        // A file written before the transform became a table holds its moments in the old layout.
+        let loaded: HashMap<String, Tensor> = super::nnue_network::upgrade_transform(loaded, &["m.", "v."], path)
+            .unwrap_or_else(|message| panic!("{message}"))
             .into_iter()
             .collect();
 

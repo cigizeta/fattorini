@@ -3710,7 +3710,8 @@ impl Attempt<'_> {
     /// random initialisation. Says which.
     fn seed(&self, vs: &mut tch::nn::VarStore, teacher_vs: &str) {
         if Path::new(teacher_vs).exists() {
-            vs.load(teacher_vs).unwrap_or_else(|error| panic!("failed to load {teacher_vs}: {error}"));
+            // Through the transform's upgrade: a teacher may predate the table (`load_store`).
+            nnue_network::load_store(vs, teacher_vs).unwrap_or_else(|message| panic!("{message}"));
             log::info!("training: starting from the teacher, {teacher_vs}");
         } else if let Some(source) = self.config.source {
             log::info!("training: starting from random weights ({})", source.corpus());
