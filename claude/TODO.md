@@ -14,14 +14,33 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
 
 ## 2026-12-01: next session starts here
 
-All of the day's work committed by the developer (the step speed's code, option 2, the network
-notation, version 2026.12.0).
+All of the day's work committed and pushed by the developer (the step speed's code, option 2, the
+network notation, version 2026.12.0, then the roadmap and the threat table bench, clippy clean).
 
 **The plan from here (typed-threats-roadmap.md, agreed 2026-12-01):** training time measured; if
 acceptable, train and judge the loss; if not, the fused optimizer in Python, then the loss; only a
-huge loss drop leads to the work on inference speed. The items below are its first steps. Also
-written 2026-12-01: the threat table bench (threat-table-bench.md, its first run in the run log),
-and a first nodes/s reading against Stockfish (in the roadmap's step 3).
+huge loss drop leads to the work on inference speed. Items 1 and 2 below are its first steps.
+
+**Open from the roadmap, for the developer to decide:** the acceptable round time (Claude proposed
+about 120 s, a full attempt about 20 hours) and the loss gate's thresholds (0.0015 ahead of the
+champion by round 80 a huge drop, under 0.0008 dropped), both Claude's proposals, unconfirmed.
+
+**Also written 2026-12-01, for step 3 later:**
+
+- **Threat table bench** (threat-table-bench.md, `benches/threat_table_bench.rs`): summing typed
+  threats' 42 rows from the 100 MB table costs about 519 ns an evaluation over the champion's
+  (walk); count and memory about half each; `i8` alone buys 25 ns. So incremental deltas from the
+  move are a prerequisite. Its run log lacks the machine's role and whether it was idle; the cold
+  runs of lines A, B, D, E not run (not needed for the reading).
+- **Nodes/s against Stockfish, first reading** (each engine's own bench, one thread): Stockfish
+  2.07M, the champion 1.59M through `bin/fattorini bench-network` on Drive's
+  `data/networks/lc0-halfk-threats-screlu-hidden-512-8-budget/attempt-1/gen-1/lambda-polyline/candidate.nnue`.
+  `bin/fattorini bench` alone measures PeSTO (a development build embeds no network: 5.39M, not
+  comparable). Stockfish's path is in the gitignored `data/engines.yaml`, its `stockfish` entry
+  (`SF=$(sed -n 14p data/engines.yaml | cut -d'"' -f2)`); a `universal` build, version not yet
+  read. Still to run: its version, and run 2, both engines on the same four positions at 10 s each
+  (the `nps` shell helper, in typed-threats-roadmap.md's step 3; the champion through its snapshot `.exe` in
+  Drive's `data/snapshots/`, which embeds the network). Then a profile of the halfk network.
 
 1. **Measure the step speed on the training machine, when it is free**
    (training-step-speed-implementation.md, its run log's "Next"). `git pull` there, smithy and

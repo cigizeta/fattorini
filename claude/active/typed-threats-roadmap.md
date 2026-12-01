@@ -57,7 +57,7 @@ aside. First reading, 2026-12-01, each engine's own bench, one thread: Stockfish
 champion network 1.59M (Stockfish's version and its `universal` build's code path still to check).
 
 1. **Know the gap today:** Stockfish's version; both engines on the same positions at equal time
-   (run 2); a profile of the champion halfk network, as speed-profile.md did for psq. Where the
+   (run 2, the helper below); a profile of the champion halfk network, as speed-profile.md did for psq. Where the
    time goes decides what follows; nothing below is committed before it.
 2. **The champion's own costs**, measured by the profile: finding threats, `ChangedRows::between`,
    move picking, accumulator refreshes; Stockfish's lazy accumulator updates and refresh cache as
@@ -67,3 +67,12 @@ champion network 1.59M (Stockfish's version and its `universal` build's code pat
    smaller table) once real games' access pattern is measured; `i8` threat weights only with the
    rest, since alone they bought 25 ns in the bench.
 4. **Then** `nnue_bench`, nodes/s, and the duels: depth 9, then 10+0.1, which is what decides.
+
+**Run 2's helper** (Git Bash): one thread, 64 MB, 10 s on each of four positions (opening,
+Kiwipete, a middlegame, an endgame), the last `nps` each search reports. Called as `nps "$SF"`
+and `nps <the champion's snapshot .exe>`; not `bin/fattorini`, whose development build embeds no
+network and so measures PeSTO.
+
+```
+nps() { for fen in "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1" "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP1B1PPP/R2QKB1R w KQ - 0 8" "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"; do (printf 'uci\nsetoption name Threads value 1\nsetoption name Hash value 64\nisready\nposition fen %s\ngo movetime 10000\n' "$fen"; sleep 11; echo quit) | "$@" | grep -o 'nps [0-9]*' | tail -1; done; }
+```
