@@ -5,7 +5,11 @@ use std::io::{BufRead, BufReader, Write};
 /// The literal first line of every `history.tsv` -- written once, by `append`'s very first call
 /// for a given `path`, and checked (not just skipped) by `read_all`, so a genuinely unexpected
 /// column layout fails loudly (CLAUDE.md rule 4) instead of being silently misparsed as data.
-const HEADER: &str = "step\tlearning_rate\ttrain_loss\ttest_loss\ttrain_duration_secs\ttest_duration_secs";
+const HEADER: &str = "step\tlearning_rate\ttrain_loss\ttest_loss\ttrain_duration_secs\ttest_duration_secs\tbetween_secs";
+
+/// The header before `between_secs` (2026-12-01). Such a file reads with `between_secs` 0, and is
+/// rewritten with the column, 0 in every row, at its next `append`.
+const OLD_HEADER: &str = "step\tlearning_rate\ttrain_loss\ttest_loss\ttrain_duration_secs\ttest_duration_secs";
 
 /// One evaluation round's own recorded losses -- everything a later "pick the best N
 /// checkpoints" step needs to rank every round a run ever completed, without reloading each
@@ -21,6 +25,12 @@ const HEADER: &str = "step\tlearning_rate\ttrain_loss\ttest_loss\ttrain_duration
 /// something to reconstruct later from terminal scrollback (CLAUDE.md rule 5: speed is measured,
 /// not assumed). `learning_rate` is the rate the round trained at, for reading: which stage of the
 /// run's list it was in is replayed from the test losses (`stages.rs`), never from this column.
+///
+/// `between_secs` is the wall-clock time between the previous round's test pass and this round's
+/// training: the previous round's history row, checkpoint, backup and copies. A row is written
+/// before its round's checkpoint, so that time lands in the next row. Without it the page's elapsed
+/// time and ETA left it out, most of a scaled round (2026-12-01: 9 s shown, minutes run). 0 for the
+/// first round of each process (a resume) and for rows written before the column existed.
 pub struct EvalRecord {
     pub step: u64,
     pub learning_rate: f64,
@@ -28,6 +38,7 @@ pub struct EvalRecord {
     pub test_loss: f64,
     pub train_duration_secs: f64,
     pub test_duration_secs: f64,
+    pub between_secs: f64,
 }
 
 /// Appends one line to `path` (creating it, with `HEADER` as its first line, if this is the first
@@ -40,6 +51,9 @@ pub fn append(path: &str, record: &EvalRecord) {
     // since the file exists by the time it's checked) -- the header belongs only at the very
     // start of a brand new file, never repeated on a later, resumed invocation's own first append.
     let file_is_new = !std::path::Path::new(path).exists();
+    if !file_is_new {
+        upgrade(path);
+    }
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -49,10 +63,26 @@ pub fn append(path: &str, record: &EvalRecord) {
         writeln!(file, "{HEADER}").unwrap_or_else(|error| panic!("failed to write the header to {path}: {error}"));
     }
     writeln!(
-        file, "{}\t{:e}\t{}\t{}\t{}\t{}", record.step, record.learning_rate, record.train_loss, record.test_loss,
-        record.train_duration_secs, record.test_duration_secs
+        file, "{}\t{:e}\t{}\t{}\t{}\t{}\t{}", record.step, record.learning_rate, record.train_loss, record.test_loss,
+        record.train_duration_secs, record.test_duration_secs, record.between_secs
     )
     .unwrap_or_else(|error| panic!("failed to append to {path}: {error}"));
+}
+
+/// Rewrites a file under `OLD_HEADER` with `between_secs`, 0 in every row; any other file is left
+/// as it is. Through a temporary file and a rename, so a crash leaves one whole file or the other.
+fn upgrade(path: &str) {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("failed to read {path}: {error}"));
+    if text.lines().next() != Some(OLD_HEADER) {
+        return;
+    }
+    let mut upgraded = format!("{HEADER}\n");
+    for line in text.lines().skip(1).filter(|line| !line.is_empty()) {
+        upgraded.push_str(&format!("{line}\t0\n"));
+    }
+    let temporary = format!("{path}.upgrade");
+    std::fs::write(&temporary, upgraded).unwrap_or_else(|error| panic!("failed to write {temporary}: {error}"));
+    std::fs::rename(&temporary, path).unwrap_or_else(|error| panic!("failed to replace {path}: {error}"));
 }
 
 /// The piece counts of `pieces.tsv`'s columns, kings included: 3 to 32, K vs K (2) being never
@@ -105,7 +135,8 @@ pub fn read_all(path: &str) -> Vec<EvalRecord> {
         .next()
         .unwrap_or_else(|| panic!("{path} is empty, expected a header row"))
         .unwrap_or_else(|error| panic!("failed to read {path}'s own header row: {error}"));
-    assert_eq!(header, HEADER, "{path} has an unexpected header row: {header:?}");
+    let old = header == OLD_HEADER;
+    assert!(old || header == HEADER, "{path} has an unexpected header row: {header:?}");
 
     let mut records = Vec::new();
     for line in lines {
@@ -118,6 +149,7 @@ pub fn read_all(path: &str) -> Vec<EvalRecord> {
             test_loss: parse_column(&line, path, columns.next(), "test_loss"),
             train_duration_secs: parse_column(&line, path, columns.next(), "train_duration_secs"),
             test_duration_secs: parse_column(&line, path, columns.next(), "test_duration_secs"),
+            between_secs: if old { 0.0 } else { parse_column(&line, path, columns.next(), "between_secs") },
         });
     }
     records
@@ -132,24 +164,43 @@ pub fn read_complete(path: &str) -> Vec<EvalRecord> {
     let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
     let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
     let mut lines = whole.lines();
-    if lines.next() != Some(HEADER) {
-        return Vec::new();
-    }
+    let old = match lines.next() {
+        Some(HEADER) => false,
+        Some(OLD_HEADER) => true,
+        _ => return Vec::new(),
+    };
     let mut records = Vec::new();
     for line in lines {
         let columns: Vec<&str> = line.split('\t').collect();
-        let [step, learning_rate, train_loss, test_loss, train_duration_secs, test_duration_secs] = columns.as_slice() else { break };
-        let (Ok(step), Ok(learning_rate), Ok(train_loss), Ok(test_loss), Ok(train_duration_secs), Ok(test_duration_secs)) = (
+        let (columns, between) = match (old, columns.as_slice()) {
+            (true, [a, b, c, d, e, f]) => ([*a, *b, *c, *d, *e, *f], "0"),
+            (false, [a, b, c, d, e, f, g]) => ([*a, *b, *c, *d, *e, *f], *g),
+            _ => break,
+        };
+        let [step, learning_rate, train_loss, test_loss, train_duration_secs, test_duration_secs] = columns;
+        let (
+            Ok(step),
+            Ok(learning_rate),
+            Ok(train_loss),
+            Ok(test_loss),
+            Ok(train_duration_secs),
+            Ok(test_duration_secs),
+            Ok(between_secs),
+        ) = (
             step.parse(),
             learning_rate.parse(),
             train_loss.parse(),
             test_loss.parse(),
             train_duration_secs.parse(),
             test_duration_secs.parse(),
-        ) else {
+            between.parse(),
+        )
+        else {
             break;
         };
-        records.push(EvalRecord { step, learning_rate, train_loss, test_loss, train_duration_secs, test_duration_secs });
+        records.push(EvalRecord {
+            step, learning_rate, train_loss, test_loss, train_duration_secs, test_duration_secs, between_secs,
+        });
     }
     records
 }
@@ -172,7 +223,31 @@ mod tests {
     fn sample(step: u64, test_loss: f64) -> EvalRecord {
         EvalRecord {
             step, learning_rate: 1.0e-3, train_loss: 1.0, test_loss, train_duration_secs: 9.0, test_duration_secs: 1.0,
+            between_secs: 0.5,
         }
+    }
+
+    #[test]
+    fn an_old_history_reads_with_no_between_time_and_is_upgraded_at_its_next_append() {
+        let pid = std::process::id();
+        let path = std::env::temp_dir().join(format!("smithy-history-test-{pid}-old.tsv"));
+        let path = path.to_str().unwrap();
+        std::fs::write(path, format!("{OLD_HEADER}\n0\t0e0\tNaN\t0.69\t0\t5\n4096\t1e-3\t0.64\t0.63\t226\t5\n")).unwrap();
+
+        for records in [read_all(path), read_complete(path)] {
+            assert_eq!(records.iter().map(|record| (record.step, record.between_secs)).collect::<Vec<_>>(), vec![(0, 0.0), (4096, 0.0)]);
+        }
+
+        append(path, &sample(8192, 0.62));
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert_eq!(contents.lines().next(), Some(HEADER));
+        let records = read_all(path);
+        assert_eq!(
+            records.iter().map(|record| (record.step, record.train_duration_secs, record.between_secs)).collect::<Vec<_>>(),
+            vec![(0, 0.0, 0.0), (4096, 226.0, 0.0), (8192, 9.0, 0.5)]
+        );
+        assert_eq!(read_complete(path).len(), 3);
+        std::fs::remove_file(path).ok();
     }
 
     #[test]
@@ -206,14 +281,14 @@ mod tests {
             path,
             &EvalRecord {
                 step: 8192, learning_rate: 3.0e-3, train_loss: 9.72, test_loss: 10.51, train_duration_secs: 40.1,
-                test_duration_secs: 2.2,
+                test_duration_secs: 2.2, between_secs: 0.0,
             },
         );
         append(
             path,
             &EvalRecord {
                 step: 16384, learning_rate: 1.0e-3, train_loss: 8.67, test_loss: 10.15, train_duration_secs: 39.6,
-                test_duration_secs: 2.2,
+                test_duration_secs: 2.2, between_secs: 3.5,
             },
         );
 
@@ -230,6 +305,7 @@ mod tests {
         assert_eq!(records[1].test_loss, 10.15);
         assert_eq!(records[1].train_duration_secs, 39.6);
         assert_eq!(records[1].test_duration_secs, 2.2);
+        assert_eq!(records[1].between_secs, 3.5);
 
         std::fs::remove_file(path).ok();
     }

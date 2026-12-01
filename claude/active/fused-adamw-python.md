@@ -1,6 +1,33 @@
 # Fused AdamW through Python
 
 **Status:** agreed by the developer 2026-12-01; its plan is fused-adamw-python-implementation.md.
+**Revised the same day (below, "Revised: TorchScript"), agreed by the developer:** the embedded
+interpreter is dropped; the sections after it record the first design.
+
+## Revised: TorchScript, no Python at run time (2026-12-01)
+
+**Why the embedded interpreter failed.** Built and tried (the plan's run log): the CPU tests passed
+one at a time, but a scaled attempt on CUDA panicked at its first `backward` inside libtorch's
+autograd engine, and the whole crate's tests, run in parallel, died without a message once every
+optimizer started Python. Most likely cause, not proven: importing `torch` sets up `torch_python`,
+whose autograd engine then serves every `backward` in the process, Rust's included, and assumes a
+Python program around it. Any route that imports `torch` in smithy shares the problem.
+
+**The design.** `crates/smithy/src/fused_adamw.py` holds a TorchScript module whose `forward` calls
+`torch._fused_adamw_`. `build.rs` runs it with the venv's Python (already required to build), which
+writes the compiled module to `OUT_DIR`; `fused_adamw.rs` embeds it (`include_bytes!`), loads it
+once with `tch::CModule::load_data`, and calls it each step with the tensor lists (`IValue`), under
+`no_grad`. Plain libtorch, no interpreter. Checked on the training machine before agreeing: the
+scripted module runs the kernel on CUDA, 1.0 to 0.9990 as expected, and saves.
+
+**Unchanged from the first design:** the arithmetic and the checkpoint format, `t` in Rust in one
+shared step tensor, the clamp after, the CPU tests against `step_reference`.
+
+**Removed:** `pyo3`, `tch`'s `python-extension`, the Python variables in `bin/smithy` and the
+cargo runner. **Cost:** a module compiled by the venv's torch, rebuilt when torch is reinstalled;
+TorchScript is in maintenance mode upstream, working in 2.11.
+
+## The first design (superseded by the revision above)
 
 ## Why
 

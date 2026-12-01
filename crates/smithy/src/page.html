@@ -205,33 +205,103 @@ function bar(done, total, reached = done) {
 // (`budgetProgress`); a bar of games, which say nothing until they end, estimates by time:
 // `underWay` below, capped at the work in play (`inPlay`).
 
-// When each game bar's count last changed, by its place: the page's own clock, so no server field; a
-// reload starts it at zero, the bar under-estimating for a moment, never overshooting.
-const countChanged = new Map();
+// The one progress line: every bar's text on this page, a bar of the server's or of the arenas'
+// alike, and the bar under it (the developer, 2026-12-01: "there is only one kind of progress bar
+// text"):
+//
+//   {label}: {done} of {total} {unit} ({percent}), {pace}, elapsed {elapsed}, ETA about {eta}
+//
+// Each part only when known. `unit` a plural noun, or `bytes`. `position` (default `done`) is where
+// the bar and its percent stand, an estimate under way included; the percent rounded down, so only a
+// finished bar reads 100.0%. With no `total`, a `fraction` gives the percent alone and no bar. The
+// ETA, unless given, is what is left at `perSecond`. `of` is `of max` for a cap, `about` for a
+// projected total.
+// Every unit a progress line counts, by its key (its plural, as the server sends it), as
+// [singular, plural]. Both forms are written here, never derived: no rule covers every noun, and
+// this list is closed. A unit missing from it shows as such on the page, to be added here.
+const UNITS = {
+  bytes: ["byte", "bytes"],
+  games: ["game", "games"],
+  moves: ["move", "moves"],
+  positions: ["position", "positions"],
+  rounds: ["round", "rounds"],
+  rows: ["row", "rows"],
+  segments: ["segment", "segments"],
+  steps: ["step", "steps"],
+};
+
+// `unit`'s word for `n` of it: singular for exactly one, plural otherwise.
+function unitWord(unit, n) {
+  const forms = UNITS[unit];
+  if (!forms) {
+    console.error(`progress line: no unit ${unit} in UNITS`);
+    return `[unknown unit ${unit}]`;
+  }
+  return n === 1 ? forms[0] : forms[1];
+}
+
+function progressLine(p) {
+  const unit = p.unit || "";
+  const count = (n) => unit === "bytes" ? bytes(Math.round(n)) : whole(Math.round(n));
+  const known = p.total !== null && p.total !== undefined;
+  const position = known ? Math.min(p.total, p.position ?? p.done) : null;
+  const fraction = known ? (p.total > 0 ? position / p.total : 1) : (p.fraction ?? null);
+  const shown = fraction === null ? "" : percent(Math.floor(1000 * Math.min(1, fraction)) / 1000);
+  // The noun follows the total: `0 of 1 game`, `3 of 8 games`.
+  const counts = known && p.done !== null && p.done !== undefined
+    ? `${count(p.done)} ${p.of || "of"} ${p.about ? "about " : ""}${count(p.total)}${unit && unit !== "bytes" ? ` ${unitWord(unit, p.total)}` : ""}`
+    : "";
+  const head = counts ? (shown ? `${counts} (${shown})` : counts) : shown;
+  const eta = p.eta !== undefined ? p.eta : (known && p.perSecond > 0 ? (p.total - position) / p.perSecond : null);
+  const parts = [head, ...progressParts({ perSecond: p.perSecond, unit, elapsed: p.elapsed, eta })].filter((part) => part);
+  return `<div>${escape((p.label ? `${p.label}: ` : "") + parts.join(", "))}</div>` + (known && p.bar !== false ? bar(position, p.total) : "");
+}
+
+// The line's timed parts, `{pace}, elapsed {elapsed}, ETA about {eta}`, each only when known: for a
+// line with no count (the gate's), and `progressLine`.
+function progressParts({ perSecond = null, unit = "", elapsed = null, eta = null }) {
+  return [
+    perSecond > 0 ? pace(perSecond, unit) : null,
+    elapsed !== null && elapsed !== undefined ? `elapsed ${duration(Math.round(elapsed))}` : null,
+    eta !== null && eta !== undefined && eta > 0 ? `ETA about ${duration(Math.round(eta))}` : null,
+  ].filter((part) => part !== null);
+}
+
+// A pace, one rule for every line: units a second from one a second up (`1.0 games/s`, a decimal
+// always plural), seconds a unit below (`7.5 s/game`, per one), so a slow line reads as a number
+// rather than `0.0 games/s`; bytes as `3.00 MiB/s`.
+function pace(perSecond, unit) {
+  if (unit === "bytes") return `${bytes(Math.round(perSecond))}/s`;
+  return perSecond >= 1 ? `${number(perSecond, 1)} ${unitWord(unit, 2)}/s` : `${number(1 / perSecond, 1)} s/${unitWord(unit, 1)}`;
+}
+
+// When each place's value last changed, by the page's own clock, so no server field; a reload starts
+// it at zero, under-estimating for a moment, never overshooting.
+const valueChanged = new Map();
+
+// Seconds since the value at `key` last changed, 0 at the poll it changes.
+function secondsSince(key, value) {
+  const now = performance.now();
+  const seen = valueChanged.get(key);
+  if (!seen || seen.value !== value) {
+    valueChanged.set(key, { value, at: now });
+    return 0;
+  }
+  return (now - seen.at) / 1000;
+}
 
 // The part under way of the bar at `key`, whose count is `count`: the seconds since that count last
 // changed at `perSecond` units a second, capped at `cap`, the units in play; 0 without a pace.
 function underWay(key, count, perSecond, cap) {
-  const now = performance.now();
-  const seen = countChanged.get(key);
-  if (!seen || seen.count !== count) {
-    countChanged.set(key, { count, at: now });
-    return 0;
-  }
+  const seconds = secondsSince(key, count);
   if (!perSecond || perSecond <= 0 || cap <= 0) return 0;
-  return Math.min(cap, (now - seen.at) / 1000 * perSecond);
+  return Math.min(cap, seconds * perSecond);
 }
 
 // Tasks the arenas' workers are playing, from each one's last poll: a pair each for trials, tunes
 // and round robins, a game for self-play.
 function inPlay() {
   return (state.arenas || []).reduce((sum, a) => sum + (a.in_play || 0), 0);
-}
-
-// The ETA of a bar at `position` of `total` at `perSecond`, as `times` words it; none without a pace
-// or with nothing left.
-function etaAt(position, total, perSecond) {
-  return perSecond && perSecond > 0 && total - position > 0 ? `, ETA about ${duration(Math.round((total - position) / perSecond))}` : "";
 }
 
 // The gate's progress, which no count of games can give, an SPRT ending whenever its evidence is
@@ -282,34 +352,20 @@ function table(headers, rows, muted = []) {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-// A games-a-second rate as the text bars write it: games a second from one a second, seconds a game
-// below, so a slow trial under a clock reads as a number rather than `0.0 games/s`.
-// `unit` the thing its line counts, `game` or `pair`, so a line never counts one and paces the other.
-function rate(perSecond, unit = "game") {
-  return perSecond >= 1 ? `${number(perSecond, 1)} ${unit}s/s` : `${number(1 / perSecond, 1)} s/${unit}`;
-}
-
-// A phase's time as its record gives it, after its count: `, 11m elapsed, 7.3 games/s, ETA about
-// 54m`; each part only once its record gives it.
-// `pairs` for a line counting pairs, as a tune's: its pace in pairs, two games each.
-// `eta`, a continuous bar's own (`etaAt`), in place of the record's.
-function times(view, pairs = false, eta = null) {
-  const t = view.time;
-  return (t.elapsed_seconds === null ? "" : `, elapsed ${duration(t.elapsed_seconds)}`)
-    + (t.games_per_second === null ? "" : `, ${pairs ? rate(t.games_per_second / 2, "pair") : rate(t.games_per_second)}`)
-    + (eta !== null ? eta : t.eta_seconds === null ? "" : `, ETA about ${duration(t.eta_seconds)}`);
-}
-
-// A bar of games (or a tune's pairs) under a `times` record: `count` done of `total`, the part under
-// way by time at its games a second, capped at the pairs in play (`perTask` units each) and below
-// `total`. Its position, and the ETA from it. Nothing under way unless a job runs and `live`: a past
-// trial, shown while another job plays, is not the one in play.
-function gamesUnderWay(key, view, count, total, perTask, pairs = false, live = true) {
-  const t = view.time;
-  if (!state.running || !live) return { position: count, eta: null };
-  const perSecond = t && t.games_per_second ? (pairs ? t.games_per_second / 2 : t.games_per_second) : null;
-  const position = count + underWay(key, count, perSecond, Math.min(perTask * inPlay(), Math.max(0, total - count)));
-  return { position, eta: perSecond ? etaAt(position, total, perSecond) : null };
+// A bar of games under a `time` record (a trial, a tune, a round robin) as its `progressLine`:
+// `done` of `total` games, the part under way by time at its games a second, capped at the games in
+// play (`perTask` each) and below `total`; its ETA from that position while it plays, the record's
+// otherwise. Nothing under way unless a job runs and `live`: a past trial, shown while another job
+// plays, is not the one in play. `fields` adds `about` or a label.
+function gamesLine(key, view, done, total, perTask, live = true, fields = {}) {
+  const t = view.time || { elapsed_seconds: null, games_per_second: null, eta_seconds: null };
+  const playing = state.running && live;
+  const perSecond = t.games_per_second;
+  const position = playing ? done + underWay(key, done, perSecond, Math.min(perTask * inPlay(), Math.max(0, total - done))) : done;
+  return progressLine({
+    unit: "games", done, total, position, perSecond, elapsed: t.elapsed_seconds,
+    ...(playing && perSecond > 0 ? {} : { eta: t.eta_seconds }), ...fields,
+  });
 }
 
 // `stop`, a trial's Stop beside its title, while it runs on its own screen.
@@ -320,18 +376,16 @@ function work(view, waiting, stop = "") {
       // than games, whose length varies. Elapsed, pace and ETA on the set being played alone, the test
       // set's first: its ETA that set's own, the training set's waiting until it is played.
       const t = view.time;
-      const pace = t && t.positions_per_second !== null ? t.positions_per_second : null;
-      const time = (left) => !t ? ""
-        : (t.time.elapsed_seconds === null ? "" : `, elapsed ${duration(t.time.elapsed_seconds)}`)
-          + (pace === null ? "" : `, ${whole(Math.round(pace))} positions/s`)
-          + (pace === null || left <= 0 ? "" : `, ETA about ${duration(Math.round(left / pace))}`);
+      const perSecond = t && t.positions_per_second !== null ? t.positions_per_second : null;
       // The set being played moves continuously: its positions under way by time at its pace, capped
       // at the games in play times this play's average positions a game.
       const set = (name, got, wanted, timed) => {
         const cap = Math.min(inPlay() * (view.positions_per_game || 0), Math.max(0, wanted - got));
-        const position = timed && t ? got + underWay(`self-play ${name}`, got, pace, cap) : got;
-        return `<div>${name}: ${whole(got)} of ${whole(wanted)} positions (${percent(wanted > 0 ? position / wanted : 0)})`
-          + `${timed ? time(wanted - position) : ""}</div>${bar(position, wanted)}`;
+        const position = timed && t ? got + underWay(`self-play ${name}`, got, perSecond, cap) : got;
+        return progressLine({
+          label: name, unit: "positions", done: got, total: wanted, position,
+          ...(timed && t ? { perSecond, elapsed: t.time.elapsed_seconds } : {}),
+        });
       };
       const testing = view.test_got < view.test_wanted;
       return `<h2>Self-play with ${escape(view.teacher)}</h2>`
@@ -342,10 +396,8 @@ function work(view, waiting, stop = "") {
       // Games, not pairings complete: a tournament chore plays every pairing at once, the one furthest
       // behind first, so pairings complete only near the end. Each game counts in both its players'.
       const played = view.standings.reduce((sum, s) => sum + s.games, 0) / 2, total = view.pairings * view.wanted * 2;
-      const going = gamesUnderWay("round robin", view, played, total, 2);
       return `<h2>Round robin: ${whole(view.wanted * 2)} games a pairing</h2><div class="muted">${escape(view.limit)}</div>`
-        + `<div>${whole(played)} of ${whole(total)} games (${percent(total > 0 ? going.position / total : 0)})${times(view, false, going.eta)}</div>`
-        + bar(going.position, total)
+        + gamesLine("round robin", view, played, total, 2)
         + table(["rank", "candidate", "points", "games", "score"],
           // The score and its margin each in a slot of its own width, so both align whatever their digits.
           // A candidate by its label, its checkpoint's epoch: `epoch 2.25`.
@@ -354,8 +406,11 @@ function work(view, waiting, stop = "") {
           .replace("<table>", `<table class="standings">`);
     }
     case "gate":
-      // Its search, then its time, the leading comma of `times` dropped: no count before it.
-      return `<h2>Gate</h2><div class="muted">${escape(view.limit)}${times(view).replace(/^, /, "; ")}</div>`
+      // Its search, then its time: no count, so no bar, the line's timed parts alone.
+      return `<h2>Gate</h2><div class="muted">${escape(view.limit)}${(() => {
+        const parts = progressParts({ perSecond: view.time.games_per_second, unit: "games", elapsed: view.time.elapsed_seconds, eta: view.time.eta_seconds });
+        return parts.length ? escape(`; ${parts.join(", ")}`) : "";
+      })()}</div>`
         + gauge(view.llr, view.lower, view.upper)
         // Both sides' points and shares, as a trial's.
         + table(["champion", "challenger", "games", "LLR", "bounds"],
@@ -367,12 +422,9 @@ function work(view, waiting, stop = "") {
       // an SPRT's gauge too, which end whenever the evidence is enough: a duel's starting at an even
       // score, an SPRT's at zero; a match's would only repeat its bar.
       // Under way only while it runs, its verdict not yet given.
-      const going = view.expected_games === null ? null
-        : gamesUnderWay(`trial ${view.champion} ${view.challenger}`, view, view.games, view.expected_games, 2, false, !view.verdict);
       const length = view.expected_games === null ? ""
-        : `<div>${whole(view.games)} of ${view.trial === "duel" ? "about " : ""}${whole(view.expected_games)} games`
-          + ` (${percent(view.expected_games > 0 ? going.position / view.expected_games : 0)})${times(view, false, going.eta)}</div>`
-          + bar(going.position, view.expected_games);
+        : gamesLine(`trial ${view.champion} ${view.challenger}`, view, view.games, view.expected_games, 2, !view.verdict,
+          { about: view.trial === "duel" });
       const evidence = view.trial === "match" ? ""
         : gauge(view.gauge.value, view.gauge.lower, view.gauge.upper, view.gauge.left, view.gauge.right, view.trial === "duel" ? 0.5 : 0,
           view.verdict === "won by the challenger" ? "challenger" : view.verdict === "won by the champion" ? "champion" : null);
@@ -400,11 +452,9 @@ function work(view, waiting, stop = "") {
     case "tune":
       // As a trial's: the count and its time above the bar, the time only while it deals; in games,
       // two a pair (the developer, 2026-11-13).
-      // Continuous in pairs, a task each.
-      const going = view.time ? gamesUnderWay("tune", view, view.done, view.pairs, 1, true) : { position: view.done, eta: null };
+      // Continuous in games, a pair's two a task.
       return `<h2>Tune of ${escape(view.player)}</h2>`
-        + `<div>${whole(2 * view.done)} of ${whole(2 * view.pairs)} games (${percent(view.pairs > 0 ? going.position / view.pairs : 0)})`
-        + `${view.time ? times(view, false, going.eta) : ""}</div>${bar(going.position, view.pairs)}`
+        + gamesLine("tune", view, 2 * view.done, 2 * view.pairs, 2, !!view.time)
         + (view.reference_nps ? `<div class="muted">Bench: ${whole(Math.round(view.reference_nps))} nodes/s per thread on this machine, every arena's clock scaled to it</div>` : "")
         + table(["parameter", "what it does", "start", "now", "moved"], (() => {
           // One count of decimals for the whole table, the most any start has and one more, both
@@ -440,32 +490,33 @@ function trainingProgress(last, round) {
 // as the training done.
 function budgetProgress(r, round = null) {
   const total = r.schedule.total_rounds;
-  const elapsed = `elapsed ${duration(Math.round(r.elapsed_seconds))}`;
-  // Round 0 only tests: no ETA until a round has trained.
   const left = Math.max(0, total - r.round);
-  const pace = r.round > 0 ? r.elapsed_seconds / r.round : 0;
-  const partial = r.finished || !round || left === 0 ? 0
-    : round.half === "test" ? 1 : Math.min(1, round.done / Math.max(1, round.total));
-  const position = r.round + partial;
+  const running = !r.finished && round && left > 0;
+  // The rounds' average pace, the ETA's too (a budget's rounds are alike); round 0 only tests, so no
+  // pace until a round has trained.
+  const perSecond = r.round > 0 && r.elapsed_seconds > 0 ? r.round / r.elapsed_seconds : null;
+  const partial = !running ? 0 : round.half === "test" ? 1 : Math.min(1, round.done / Math.max(1, round.total));
+  // Elapsed grows at every poll while a round is under way, as the bar does: the recorded rounds' time
+  // and the seconds since this page first saw the latest recorded round (opened mid-round, it counts
+  // from its own first sight, so shows less until the round ends).
+  const elapsed = r.elapsed_seconds + (running ? secondsSince(`training ${total}`, r.round) : 0);
   // The rounds left counted from the round under way's progress, not its start, so the ETA falls at
-  // every poll and stays within the minute: the rounds are alike to about a second.
-  const eta = !r.finished && r.round > 0 && left > 0 ? `, ETA about ${duration(Math.round((total - position) * pace))}` : "";
-  // The speed, as every other bar gives it after its percent: in seconds a round, training and test,
-  // at the average pace the ETA uses (a round takes about a minute, so rounds/s would read 0.0).
-  const rate = r.round > 0 ? `, ${number(pace, 1)} s/round` : "";
-  return `<div>round ${whole(r.round)} of ${whole(total)} (${percent(position / Math.max(1, total))})${rate}, `
-    + `${elapsed}${eta}</div>${bar(position, total, position)}`;
+  // every poll.
+  return progressLine({
+    unit: "rounds", done: r.round, total, position: r.round + partial, perSecond, elapsed,
+    ...(running ? {} : { eta: null }),
+  });
 }
 
-// The round under way, as the text bar has it: its half, done of total, rate, and that half's ETA.
+// The round under way, before any round is recorded: its half, done of total, pace and that half's
+// ETA.
 function roundLine(round) {
   if (!round) return "";
   const half = round.half === "test" ? "testing" : "training";
-  const rate = round.rate === null ? "" : `, ${number(round.rate, 1)} ${round.unit}/s`;
-  const eta = round.eta_seconds === null ? "" : `, ETA about ${duration(Math.round(round.eta_seconds))}`;
-  // Worded and styled as the budget's line above the bar.
-  return `<div>${round.round ? `${escape(round.round)}, ` : ""}${half}: ${whole(round.done)} of ${whole(round.total)} ${round.unit} `
-    + `(${percent(round.done / Math.max(1, round.total))})${rate}${eta}</div>`;
+  return progressLine({
+    label: round.round ? `${round.round}, ${half}` : half, unit: round.unit, done: round.done, total: round.total,
+    perSecond: round.rate, eta: round.eta_seconds, bar: false,
+  });
 }
 
 // The generation's one run at its latest round (`null` before the server lists it), and a polyline
@@ -1038,14 +1089,11 @@ function drawScoreProgress() {
   section.classList.toggle("hidden", !shown);
   if (!shown) return;
   const work = state.work;
-  const rate = work.moves_per_second === null ? "" : `, ${number(work.moves_per_second, 1)} moves/s`;
-  const eta = work.eta_seconds === null ? "" : `, ETA about ${duration(work.eta_seconds)}`;
-  const line = `${whole(work.done)} of ${whole(work.total)} moves (${percent(work.done / Math.max(1, work.total))})${rate}${eta}`;
+  const line = progressLine({ unit: "moves", done: work.done, total: work.total, perSecond: work.moves_per_second, eta: work.eta_seconds });
   const rejected = work.refused.length === 0 ? "" : `<div class="bad">refused: ${work.refused.map(escape).join("; ")}</div>`;
   const stopping = state.job_stopping;
   const stop = token ? `<button id="stopScore"${stopping ? " disabled" : ""}>${stopping ? "Stopping" : "Stop"}</button>` : "";
-  redraw(section, `<div class="row"><h2>Scoring: ${escape(work.side)}, depth ${work.depth}</h2>${stop}</div><div>${escape(line)}</div>`
-    + bar(work.done, work.total) + rejected);
+  redraw(section, `<div class="row"><h2>Scoring: ${escape(work.side)}, depth ${work.depth}</h2>${stop}</div>${line}` + rejected);
   const button = document.getElementById("stopScore");
   if (button) button.onclick = () => send("control/job/stop", "score");
 }
@@ -1067,13 +1115,8 @@ function drawBookProgress() {
   const stopping = slot.stopping;
   const stop = token ? `<button id="stopBook"${stopping ? " disabled" : ""}>${stopping ? "Stopping" : "Stop"}</button>` : "";
   const pass = slot.book;
-  // Worded as Convert's places: `{pass}: {done} of {total} ({percent}), {rate}, ETA about {eta}`.
-  const said = (pass) => {
-    const rate = pass.rate === null ? "" : `, ${bytes(Math.round(pass.rate))}/s`;
-    const eta = pass.eta_seconds === null ? "" : `, ETA about ${duration(Math.round(pass.eta_seconds))}`;
-    return `${pass.pass}: ${bytes(pass.done)} of ${bytes(pass.total)} (${percent(pass.done / Math.max(1, pass.total))})${rate}${eta}`;
-  };
-  const line = pass === null ? `<div class="muted">between passes</div>` : `<div>${escape(said(pass))}</div>` + bar(pass.done, pass.total);
+  const line = pass === null ? `<div class="muted">between passes</div>`
+    : progressLine({ label: pass.pass, unit: "bytes", done: pass.done, total: pass.total, perSecond: pass.rate, eta: pass.eta_seconds });
   redraw(section, `<div class="row"><h2>Running now: ${escape(slot.holder || "")}</h2>${stop}</div>${line}`);
   const button = document.getElementById("stopBook");
   if (button) button.onclick = () => send("control/job/stop", BOOKS);
@@ -1522,13 +1565,11 @@ const CONVERT_CONNECTIONS = 3;
 // One place of Lc0's Convert, worded as the training's round: `{what} {tar}: {done} of {total}
 // ({percent}), {rate}, ETA about {eta}`; `of max` for the cap, which the run stops short of. A tar's
 // counts are bytes; the cap's are training positions.
-function convertLine(what, line) {
-  const count = line.tar ? bytes : (n) => `${whole(n)} positions`;
-  const rate = line.rate === null ? "" : `, ${count(Math.round(line.rate))}/s`;
-  const eta = line.eta_seconds === null ? "" : `, ETA about ${duration(Math.round(line.eta_seconds))}`;
-  const tar = line.tar ? ` ${line.tar}` : "";
-  const of = line.tar ? "of" : "of max";
-  return `<div>${escape(`${what}${tar}: ${count(line.done)} ${of} ${count(line.total)} (${percent(line.done / Math.max(1, line.total))})${rate}${eta}`)}</div>`;
+function convertLine(what, line, withBar = false) {
+  return progressLine({
+    label: line.tar ? `${what} ${line.tar}` : what, unit: line.tar ? "bytes" : "positions", of: line.tar ? "of" : "of max",
+    done: line.done, total: line.total, perSecond: line.rate, eta: line.eta_seconds, bar: withBar,
+  });
 }
 
 // The conversion's place: `converting {tar} ({size}): {percent}, ETA about {eta}`, the tar's size
@@ -1536,9 +1577,7 @@ function convertLine(what, line) {
 // the run's first tar gives a rate. The rate behind them is not shown: the run's average, it read as
 // this tar's live speed beside the downloads' (the developer, 2026-11-19).
 function conversionLine(line) {
-  const percentDone = line.fraction == null ? "" : `: ${percent(line.fraction)}`;
-  const eta = line.eta_seconds === null ? "" : `, ETA about ${duration(Math.round(line.eta_seconds))}`;
-  return `<div>${escape(`converting ${line.tar} (${bytes(line.total)})${percentDone}${eta}`)}</div>`;
+  return progressLine({ label: `converting ${line.tar} (${bytes(line.total)})`, fraction: line.fraction ?? null, eta: line.eta_seconds });
 }
 
 // Lc0's Convert in its Corpus section, while it runs, in fixed places so the page keeps its height:
@@ -1551,7 +1590,7 @@ function drawConvertProgress() {
   if (!element) return;
   const live = state.slot.progress;
   const blank = `<div>&nbsp;</div>`;
-  const corpus = (line) => convertLine("corpus", line) + bar(line.done, line.total);
+  const corpus = (line) => convertLine("corpus", line, true);
   if (live === null) {
     const cap = catalog && source("lc0").cap;
     redraw(element, cap ? blank.repeat(CONVERT_CONNECTIONS + 1) + corpus({ tar: "", done: cap[0], total: cap[1], rate: null, eta_seconds: null }) : "");
@@ -1593,21 +1632,14 @@ async function poll() {
   }
 }
 
-// A `progress` bar's `HH:MM:SS` in seconds, none for anything else.
-function clockSeconds(text) {
-  const parts = /^(\d+):(\d\d):(\d\d)$/.exec(text || "");
-  return parts ? 3600 * Number(parts[1]) + 60 * Number(parts[2]) + Number(parts[3]) : null;
-}
-
-// One live bar, worded as the training box's lines over a graphical bar: `{label}: {counts}
-// ({percent}%), {rate}, ETA about {eta}`; a counter, with no end, its line alone; a notice, with no
-// rate either (a read waiting for Google Drive), its text alone.
+// One live bar of the `progress` crate, as every other: its pace this run's average since the bar was
+// made, from where it started this run (work done before a resume took no time this run); a notice
+// (a read waiting for Google Drive) its text alone.
 function liveLine(b) {
-  const head = `${b.label ? b.label + ": " : ""}${b.counts}`;
-  if (b.length === null) return `<div>${escape(b.rate ? `${head}, ${b.rate}` : head)}</div>`;
-  const eta = clockSeconds(b.eta);
-  const text = `${head} (${number(b.percent, 1)}%), ${b.rate}${eta === null ? "" : `, ETA about ${duration(eta)}`}`;
-  return `<div>${escape(text)}</div>${bar(b.position, b.length)}`;
+  if (b.kind === "notice") return `<div>${escape(b.text)}</div>`;
+  const observed = Math.max(0, b.position - b.start);
+  const perSecond = observed > 0 && b.elapsed_seconds > 0 ? observed / b.elapsed_seconds : null;
+  return progressLine({ label: b.label, unit: b.unit, done: b.position, total: b.length, perSecond, elapsed: b.elapsed_seconds });
 }
 
 

@@ -1,24 +1,24 @@
 //! The progress of `arena` and `smithy`, as their page shows it: every bar made here is registered,
-//! and `live` lists the bars under way, each as one line's texts,
-//!
-//! `{label} [{elapsed}] [{bar}] {pos}/{len} {unit} ({percent}%) ETA {eta} ({rate})`
+//! and `live` lists the bars under way as numbers, which the page writes as its one progress line,
+//! the same as every other bar's (`progressLine` in smithy's `page.html`).
 //!
 //! No bar is drawn on a terminal: `smithy start` and `arena start`'s terminal is a log of events
 //! (`log_events`), and their bars are the page's alone.
 //!
-//! The ETA and the rate are unsmoothed: the plain average since the bar was made, measured from its
-//! start position. The start position matters after a resume: work already done before this process
-//! started took no time this run, so counting it would make the rate look artificially fast right
-//! after resuming. Before any work this run, both read `-`.
+//! The pace and ETA the page derives are unsmoothed: the plain average since the bar was made,
+//! measured from its start position. The start position matters after a resume: work already done
+//! before this process started took no time this run, so counting it would make the pace look
+//! artificially fast right after resuming.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
 /// What a bar counts: a plural noun (`positions`, `games`, `steps`), or bytes, printed
-/// human-readable in the counts and the rate.
+/// human-readable in the counts and the rate. The noun is a key of the page's `UNITS`, which holds
+/// its singular too: a new one is added there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
     Count(&'static str),
@@ -41,60 +41,6 @@ pub fn log_events() {
             )
         })
         .init();
-}
-
-/// A duration as `HH:MM:SS`, or `Nd HH:MM:SS` from a day up.
-pub fn duration_text(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    let (days, hours, minutes, seconds) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60, seconds % 60);
-    if days > 0 { format!("{days}d {hours:02}:{minutes:02}:{seconds:02}") } else { format!("{hours:02}:{minutes:02}:{seconds:02}") }
-}
-
-/// Bytes in binary units: `512 B`, `3.00 MiB`.
-pub fn bytes_text(bytes: u64) -> String {
-    const PREFIXES: [&str; 6] = ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut amount = bytes as f64 / 1024.0;
-    let mut prefix = 0;
-    while amount >= 1024.0 && prefix + 1 < PREFIXES.len() {
-        amount /= 1024.0;
-        prefix += 1;
-    }
-    format!("{amount:.2} {}B", PREFIXES[prefix])
-}
-
-/// The time left at this run's average rate: `observed` units done in `elapsed`, `remaining` to go.
-pub fn eta_text(observed: u64, remaining: u64, elapsed: Duration) -> String {
-    let seconds = elapsed.as_secs_f64();
-    if observed == 0 || seconds <= 0.0 {
-        return "-".to_string();
-    }
-    duration_text(Duration::from_secs_f64(remaining as f64 * seconds / observed as f64))
-}
-
-/// A positive `value` to one decimal, its whole part `grouped`.
-fn one_decimal(value: f64) -> String {
-    let text = format!("{value:.1}");
-    let (whole, tenths) = text.split_once('.').expect("one decimal always prints a point");
-    format!("{}.{tenths}", grouped(whole))
-}
-
-/// This run's average rate: `observed` units in `elapsed`. A count under one a second is given as
-/// seconds per unit, as tqdm does, so a slow bar (an SPSA's pairs, seconds apart) reads as a number
-/// rather than `0.0/s`; its noun singular, the plural's final `s` dropped.
-pub fn rate_text(observed: u64, elapsed: Duration, unit: Unit) -> String {
-    let seconds = elapsed.as_secs_f64();
-    if observed == 0 || seconds <= 0.0 {
-        return "-".to_string();
-    }
-    let per_second = observed as f64 / seconds;
-    match unit {
-        Unit::Count(noun) if per_second >= 1.0 => format!("{} {noun}/s", one_decimal(per_second)),
-        Unit::Count(noun) => format!("{} s/{}", one_decimal(1.0 / per_second), noun.strip_suffix('s').unwrap_or(noun)),
-        Unit::Bytes => format!("{}/s", bytes_text(per_second as u64)),
-    }
 }
 
 /// What a bar holds, shared between its owner and the registry.
@@ -138,26 +84,27 @@ fn registry() -> std::sync::MutexGuard<'static, Vec<Weak<Shared>>> {
     REGISTRY.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// A bar being drawn, as its line reads: `{label} [{elapsed}] [bar] {counts} ({percent}%) ETA {eta}
-/// ({rate})`. `position` and `length` are for the bar's fill.
+/// A line the page shows among its live bars: a bar under way, as numbers the page writes as its one
+/// progress line, or a notice's text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LiveBar {
-    pub label: String,
-    pub elapsed: String,
-    /// `pos/len noun`; in bytes, human-readable.
-    pub counts: String,
-    pub position: u64,
-    /// Always some since every bar has a length; kept optional for the page, which reads it so.
-    pub length: Option<u64>,
-    /// To one decimal (`percent_done`).
-    pub percent: Option<f64>,
-    pub eta: Option<String>,
-    pub rate: String,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LiveBar {
+    Bar {
+        label: String,
+        /// The plural noun counted, or `bytes`.
+        unit: String,
+        position: u64,
+        length: u64,
+        /// Where this run's pace is measured from.
+        start: u64,
+        /// Since the bar was made.
+        elapsed_seconds: f64,
+    },
+    Notice { text: String },
 }
 
 /// The bars under way in this process, in the order made: a finished one left out, a dropped one
-/// forgotten. Then the notices (`notice`), each as a bar with no length whose `counts` is its text and
-/// whose `rate` is empty, which the page draws as its line alone.
+/// forgotten. Then the notices (`notice`).
 pub fn live() -> Vec<LiveBar> {
     let mut registry = registry();
     registry.retain(|shared| shared.strong_count() > 0);
@@ -174,9 +121,8 @@ pub fn live() -> Vec<LiveBar> {
     drop(registry);
     let mut notices = notices();
     notices.retain(|text| text.strong_count() > 0);
-    live.extend(notices.iter().filter_map(Weak::upgrade).map(|text| {
-        let text = text.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        LiveBar { label: String::new(), elapsed: String::new(), counts: text, position: 0, length: None, percent: None, eta: None, rate: String::new() }
+    live.extend(notices.iter().filter_map(Weak::upgrade).map(|text| LiveBar::Notice {
+        text: text.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
     }));
     live
 }
@@ -221,30 +167,18 @@ pub fn grouped(n: impl std::fmt::Display) -> String {
     text
 }
 
-/// `position` of `length` in percent, to one decimal, rounded down so that only a finished bar reads
-/// 100.0; a bar of no length is done.
-fn percent_done(position: u64, length: u64) -> f64 {
-    let tenths = (1000 * u128::from(position.min(length))).checked_div(u128::from(length)).unwrap_or(1000);
-    tenths as f64 / 10.0
-}
-
 /// A bar as `live` lists it.
 fn snapshot(bar: &Shared) -> LiveBar {
-    let (position, length, elapsed) = (bar.position.load(Ordering::Relaxed), bar.length, bar.made.elapsed());
-    let counts = match bar.unit {
-        Unit::Count(noun) => format!("{}/{} {noun}", grouped(position), grouped(length)),
-        Unit::Bytes => format!("{}/{}", bytes_text(position), bytes_text(length)),
-    };
-    let observed = position.saturating_sub(bar.start);
-    LiveBar {
+    LiveBar::Bar {
         label: bar.label.clone(),
-        elapsed: duration_text(elapsed),
-        counts,
-        position,
-        length: Some(length),
-        percent: Some(percent_done(position, length)),
-        eta: Some(eta_text(observed, length.saturating_sub(position), elapsed)),
-        rate: rate_text(observed, elapsed, bar.unit),
+        unit: match bar.unit {
+            Unit::Count(noun) => noun.to_string(),
+            Unit::Bytes => "bytes".to_string(),
+        },
+        position: bar.position.load(Ordering::Relaxed),
+        length: bar.length,
+        start: bar.start,
+        elapsed_seconds: bar.made.elapsed().as_secs_f64(),
     }
 }
 
@@ -275,45 +209,13 @@ pub fn resumed(start: u64, len: u64, unit: Unit, label: &str) -> Bar {
 mod tests {
     use super::*;
 
-    #[test]
-    fn before_any_work_the_eta_and_rate_are_a_dash() {
-        assert_eq!(eta_text(0, 100, Duration::from_secs(5)), "-");
-        assert_eq!(eta_text(10, 100, Duration::ZERO), "-");
-        assert_eq!(rate_text(0, Duration::from_secs(5), Unit::Count("games")), "-");
-        assert_eq!(rate_text(10, Duration::ZERO, Unit::Bytes), "-");
-    }
-
-    #[test]
-    fn the_eta_and_rate_are_this_runs_plain_average() {
-        // 10 units in 5 s: 2 a second, so 100 more take 50 s.
-        assert_eq!(eta_text(10, 100, Duration::from_secs(5)), "00:00:50");
-        assert_eq!(rate_text(10, Duration::from_secs(5), Unit::Count("positions")), "2.0 positions/s");
-        assert_eq!(rate_text(3 * 1024 * 1024, Duration::from_secs(1), Unit::Bytes), "3.00 MiB/s");
-    }
-
-    #[test]
-    fn a_count_under_one_a_second_is_given_as_seconds_per_unit() {
-        // 40 pairs in 5 minutes, 7.5 s each; exactly one a second stays a rate.
-        assert_eq!(rate_text(40, Duration::from_secs(300), Unit::Count("pairs")), "7.5 s/pair");
-        assert_eq!(rate_text(3, Duration::from_secs(600), Unit::Count("games")), "200.0 s/game");
-        assert_eq!(rate_text(60, Duration::from_secs(60), Unit::Count("games")), "1.0 games/s");
-    }
-
-    #[test]
-    fn durations_and_bytes_read_as_the_page_always_showed_them() {
-        assert_eq!(duration_text(Duration::ZERO), "00:00:00");
-        assert_eq!(duration_text(Duration::from_secs(3 * 3600 + 25 * 60 + 7)), "03:25:07");
-        assert_eq!(duration_text(Duration::from_secs(2 * 86_400 + 3600 + 1)), "2d 01:00:01");
-        assert_eq!(bytes_text(0), "0 B");
-        assert_eq!(bytes_text(1023), "1023 B");
-        assert_eq!(bytes_text(1024), "1.00 KiB");
-        assert_eq!(bytes_text(23 * 1024 * 1024 * 1024 + 200 * 1024 * 1024), "23.20 GiB");
-    }
-
-    /// The live bar labelled `label`, if listed. Tests run in parallel, sharing the registry, so each
-    /// looks for its own bars by a label of its own.
-    fn listed(label: &str) -> Option<LiveBar> {
-        live().into_iter().find(|bar| bar.label == label)
+    /// The live bar labelled `label`, as `(unit, position, length, start)`, if listed. Tests run in
+    /// parallel, sharing the registry, so each looks for its own bars by a label of its own.
+    fn listed(label: &str) -> Option<(String, u64, u64, u64)> {
+        live().into_iter().find_map(|bar| match bar {
+            LiveBar::Bar { label: shown, unit, position, length, start, .. } if shown == label => Some((unit, position, length, start)),
+            _ => None,
+        })
     }
 
     #[test]
@@ -333,51 +235,42 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_groups_its_thousands() {
-        assert_eq!(rate_text(1_234_500, Duration::from_secs(10), Unit::Count("positions")), "123,450.0 positions/s");
-        assert_eq!(rate_text(1, Duration::from_secs(1500), Unit::Count("games")), "1,500.0 s/game");
-    }
-
-    #[test]
-    fn the_percentage_has_one_decimal_and_reads_100_only_when_done() {
-        assert_eq!(percent_done(1, 3), 33.3);
-        assert_eq!(percent_done(9_999, 10_000), 99.9);
-        assert_eq!(percent_done(10_000, 10_000), 100.0);
-        assert_eq!(percent_done(130, 100), 100.0);
-        assert_eq!(percent_done(0, 0), 100.0);
-        assert_eq!(percent_done(u64::MAX - 1, u64::MAX), 99.9);
-    }
-
-    #[test]
     fn a_bar_made_is_live_until_finished_or_dropped() {
         let train = resumed(30, 100, Unit::Count("steps"), "live train");
         train.set_position(80);
-        let shown = listed("live train").expect("listed");
-        assert_eq!((shown.counts.as_str(), shown.position, shown.length, shown.percent), ("80/100 steps", 80, Some(100), Some(80.0)));
-        assert!(shown.eta.is_some());
+        assert_eq!(listed("live train"), Some(("steps".to_string(), 80, 100, 30)), "its numbers, its start for this run's pace");
         train.finish();
         assert_eq!(listed("live train"), None, "finished, left out");
 
         let read = bar(10, Unit::Bytes, "live read");
         read.inc(3);
-        assert_eq!(listed("live read").expect("listed").counts, "3 B/10 B");
+        assert_eq!(listed("live read"), Some(("bytes".to_string(), 3, 10, 0)));
         drop(read);
         assert_eq!(listed("live read"), None, "dropped, forgotten");
     }
 
-    fn noticed(text: &str) -> Option<LiveBar> {
-        live().into_iter().find(|bar| bar.counts == text)
+    fn noticed(text: &str) -> bool {
+        live().into_iter().any(|bar| bar == LiveBar::Notice { text: text.to_string() })
+    }
+
+    #[test]
+    fn a_bar_serializes_as_the_page_reads_it() {
+        let shown = LiveBar::Bar { label: "l".into(), unit: "games".into(), position: 2, length: 4, start: 1, elapsed_seconds: 0.5 };
+        assert_eq!(
+            serde_json::to_string(&shown).unwrap(),
+            r#"{"kind":"bar","label":"l","unit":"games","position":2,"length":4,"start":1,"elapsed_seconds":0.5}"#
+        );
+        assert_eq!(serde_json::to_string(&LiveBar::Notice { text: "t".into() }).unwrap(), r#"{"kind":"notice","text":"t"}"#);
     }
 
     #[test]
     fn a_notice_is_a_line_alone_while_held() {
         let waiting = notice("notice test: first".to_string());
-        let shown = noticed("notice test: first").expect("listed");
-        assert_eq!((shown.label.as_str(), shown.length, shown.rate.as_str()), ("", None, ""));
+        assert!(noticed("notice test: first"));
         waiting.set("notice test: second".to_string());
-        assert!(noticed("notice test: first").is_none());
-        assert!(noticed("notice test: second").is_some());
+        assert!(!noticed("notice test: first"));
+        assert!(noticed("notice test: second"));
         drop(waiting);
-        assert!(noticed("notice test: second").is_none(), "dropped, forgotten");
+        assert!(!noticed("notice test: second"), "dropped, forgotten");
     }
 }

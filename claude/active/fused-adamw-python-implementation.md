@@ -96,3 +96,28 @@ written and the design is revisited.
   `step` now returns at once over no parameters, as before. Those tests never trained anything,
   before or after: noted, not changed. Then the whole crate's tests and clippy clean (the
   developer, 2026-12-01). **Next:** step 4, on the training machine.
+- 2026-12-01, step 4, a scaled attempt (`-a2`) on CUDA: panicked at the first `backward`, an
+  internal assert in libtorch's autograd engine (`device_ready_queues_` empty, `engine.cpp`).
+  Hypothesis, unconfirmed: `python-extension` links `torch_python`, whose engine replaces libtorch's
+  and is not set up for CUDA until Python imports `torch`; the CPU tests need no device queues.
+  Fix tried: `fused_adamw::initialize` (Python up, `import torch`, `torch.cuda.init()`) from
+  `AdamW::new`, before any backward. If it fails, the fallback is to drop `python-extension` and
+  hand tensors to Python another way (DLPack or `__cuda_array_interface__`).
+- 2026-12-01: with `torch.cuda.init()` in the module, every adamw test passed but the test process
+  died on exit (code 127), in parallel runs; one at a time it exited cleanly. CUDA now initialized
+  only for a network on CUDA (`initialize(device)`), so the CPU tests leave it alone.
+- 2026-12-01: the whole crate's tests then died mid-run, no message, in parallel. The embedded
+  interpreter dropped (the design's "Revised: TorchScript"). A probe on the training machine
+  (`data/fused_adamw_probe.py`, gitignored) scripted the module, ran it on CUDA (1.0 to 0.9990) and
+  saved it.
+- 2026-12-01: **the revision written:** `src/fused_adamw.py` (the module, compiled by `build.rs`
+  with the venv's Python into `OUT_DIR`), `fused_adamw.rs` (embedded with `include_bytes!`, loaded
+  by `CModule::load_data`, called with `IValue` lists under `no_grad`; one test, a step's closed
+  form read back through the Rust tensors). `pyo3`, `python-extension`, `initialize` and the
+  launchers' Python variables removed; `bin/smithy` and the runner as before. `AdamW::step` and its
+  tests unchanged. Not yet built or run.
+- 2026-12-01: the revision's test, the whole crate's tests (in parallel) and clippy pass (the
+  developer). **Next:** the scaled attempt on CUDA, then the typed-threat attempt resumed.
+- 2026-12-01: the scaled attempt (`-a2`, resumed) trains on CUDA through the fused step (the
+  developer). Seen on its page: elapsed and ETA look wrong for a scaled attempt, not yet looked
+  into. **Next:** the typed-threat attempt 1 resumed, two clean rounds.

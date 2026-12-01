@@ -1,5 +1,5 @@
-# The progress of `arena` and `smithy` as their page shows it, with elapsed time, ETA and rate, and
-# their event log. Its own crate so that none of it links into the `fattorini` engine.
+# The progress of `arena` and `smithy` as their page shows it, as numbers the page writes as its one
+# progress line, and their event log. Its own crate so that none of it links into the `fattorini` engine.
 [package]
 name = "progress"
 version.workspace = true
@@ -13,6 +13,10 @@ authors.workspace = true
 serde.workspace = true
 # The event log of `smithy start` and `arena start` (`log_events`).
 env_logger.workspace = true
+
+[dev-dependencies]
+# The live bars' JSON, checked as the page reads it.
+serde_json.workspace = true
 
 [lints]
 workspace = true

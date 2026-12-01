@@ -406,6 +406,7 @@ pub(crate) fn train<M: Model, H: Send, T: train_stream::BatchSource + Send, S: t
                 test_loss: loss,
                 train_duration_secs: 0.0,
                 test_duration_secs,
+                between_secs: 0.0,
             },
         );
         history::append_pieces(&pieces_path(&arm.run_dir), 0, &test_losses.by_pieces);
@@ -424,6 +425,9 @@ pub(crate) fn train<M: Model, H: Send, T: train_stream::BatchSource + Send, S: t
     // Only the first round of this process resumes a partially-done round; every later one starts
     // its counters at zero, which is exactly what `None` means to `run_round`.
     let mut resume = Some(round::RoundResume { rows_done, loss_sum, duration_secs: round_duration_secs });
+    // When the previous round of this process ended its test pass: what follows it, up to the next
+    // round's training, is that round's bookkeeping, recorded in the next row (`between_secs`).
+    let mut previous_round_end: Option<std::time::Instant> = None;
 
     loop {
         let step_at_round_start = one.run_step();
@@ -434,6 +438,7 @@ pub(crate) fn train<M: Model, H: Send, T: train_stream::BatchSource + Send, S: t
         let round_label = format!("round {}", step_at_round_start / steps_per_round + 1);
 
         let cache_was_filled = kept_test_batches.is_filled();
+        let between_secs = previous_round_end.map_or(0.0, |end| end.elapsed().as_secs_f64());
         let outcome = round::run_round(
             &mut one, &mut train_stream, &mut *test_readers, Some(&mut kept_test_batches),
             steps_per_round, batch_size, resume.take(), game_labels::BACKUP_INTERVAL, to_batch,
@@ -444,6 +449,7 @@ pub(crate) fn train<M: Model, H: Send, T: train_stream::BatchSource + Send, S: t
             log::info!("training stopped mid-round; it resumes from its backup");
             return false;
         };
+        previous_round_end = Some(std::time::Instant::now());
         if !cache_was_filled {
             log::info!(
                 "test cache: {:.2} GB, {} of {} positions (budget {:.2} GB)",
@@ -466,6 +472,7 @@ pub(crate) fn train<M: Model, H: Send, T: train_stream::BatchSource + Send, S: t
                 test_loss: outcome.test_loss,
                 train_duration_secs: outcome.train_duration_secs,
                 test_duration_secs: outcome.test_duration_secs,
+                between_secs,
             },
         );
         // For reading only, after the row the run replays from.

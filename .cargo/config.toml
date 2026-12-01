@@ -24,9 +24,5 @@ LIBTORCH_USE_PYTORCH = "1"
 # `cygpath -u`: under Cargo, `$PWD` can arrive as `C:/dev/fattorini` (seen 2026-10-07), and
 # its drive letter's colon would split the `PATH` entry in two, so torch's lib directory was never
 # searched and the test binary died on `c10.dll`.
-#
-# smithy embeds the venv's Python (`fused_adamw.rs`), so the runner also sets what `bin/smithy` sets
-# for it: the base install named by `pyvenv.cfg`'s `home` on PATH (the DLL) and as PYTHONHOME (the
-# standard library), and the venv's site-packages as PYTHONPATH (torch).
 [target.x86_64-pc-windows-msvc]
-runner = ["bash", "-c", "root=\"$(cygpath -u \"$PWD\")\"; while [ \"$root\" != / ] && [ ! -d \"$root/.fattorini\" ]; do root=\"$(dirname \"$root\")\"; done; home=\"$(sed -n 's/^home *= *//p' \"$root/.fattorini/pyvenv.cfg\" | tr -d '\\r')\"; PATH=\"$root/.fattorini/Lib/site-packages/torch/lib:$(cygpath -u \"$home\"):$PATH\" PYTHONHOME=\"$(cygpath -w \"$home\")\" PYTHONPATH=\"$(cygpath -w \"$root/.fattorini/Lib/site-packages\")\" exec \"$0\" \"$@\""]
+runner = ["bash", "-c", "root=\"$(cygpath -u \"$PWD\")\"; while [ \"$root\" != / ] && [ ! -d \"$root/.fattorini\" ]; do root=\"$(dirname \"$root\")\"; done; PATH=\"$root/.fattorini/Lib/site-packages/torch/lib:$PATH\" exec \"$0\" \"$@\""]

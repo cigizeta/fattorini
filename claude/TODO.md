@@ -26,6 +26,13 @@ optimizer still 49% of the step. The developer chose the fused AdamW in Python n
 loss: designed in fused-adamw-python.md (agreed), its plan fused-adamw-python-implementation.md
 (written, waiting for the developer's reading before any code).
 
+**The training page's time (2026-12-01, written, not yet seen working):** `history.tsv`'s new
+`between_secs` (each round's checkpoint and copies, in the next row), elapsed growing at every poll
+while a round runs, and the speed in rounds/s under a second a round. **To keep in mind (the
+developer, hard to reproduce):** a scaled attempt once showed 0.8 s/round, judged wrong. Rows from
+before `between_secs`, and each resume's first round, count no bookkeeping, so the average pace
+reads low until new rows outweigh them; if it still looks wrong on a fresh attempt, look again.
+
 **Open from the roadmap, for the developer to decide:** the acceptable round time (Claude proposed
 about 120 s, a full attempt about 20 hours) and the loss gate's thresholds (0.0015 ahead of the
 champion by round 80 a huge drop, under 0.0008 dropped), both Claude's proposals, unconfirmed.

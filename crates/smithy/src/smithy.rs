@@ -3188,11 +3188,12 @@ impl Status {
         let per_round = schedule.steps_per_round;
         // The trainer appends while the page reads: the rounds whose lines are whole.
         let records = super::history::read_complete(path);
-        // Round 0 left out: it only computes the initial loss, which is no training time.
+        // Round 0 left out: it only computes the initial loss, which is no training time. Each round's
+        // bookkeeping (checkpoint, backup, copies) is in the next row's `between_secs`.
         let elapsed_seconds: f64 = records
             .iter()
             .filter(|record| record.step / per_round > 0)
-            .map(|record| record.train_duration_secs + record.test_duration_secs)
+            .map(|record| record.train_duration_secs + record.test_duration_secs + record.between_secs)
             .sum();
         let curve: Vec<[f64; 4]> = records
             .iter()
@@ -6579,6 +6580,7 @@ mod tests {
         let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, training_batch_size: 10 };
         let record = |step: u64, rate: f64, train: f64, test: f64| super::super::history::EvalRecord {
             step, learning_rate: rate, train_loss: train, test_loss: test, train_duration_secs: 1.0, test_duration_secs: 0.5,
+            between_secs: 0.25,
         };
         let status = test_status(Arc::new(Mutex::new(Shared::default())));
         let (last, curve) = status.arm_rounds(&path, &schedule);
@@ -6607,6 +6609,7 @@ mod tests {
             &path,
             &super::super::history::EvalRecord {
                 step: 10, learning_rate: 1e-3, train_loss: 0.66, test_loss: 0.65, train_duration_secs: 1.0, test_duration_secs: 0.5,
+                between_secs: 0.0,
             },
         );
         let (last, _) = status.arm_rounds(&path, &schedule);
@@ -6617,6 +6620,7 @@ mod tests {
             &path,
             &super::super::history::EvalRecord {
                 step: 20, learning_rate: 8e-4, train_loss: 0.64, test_loss: 0.63, train_duration_secs: 1.0, test_duration_secs: 0.5,
+                between_secs: 0.0,
             },
         );
         let row = status.arm_rounds(&path, &schedule).0.expect("a round");
@@ -7011,7 +7015,7 @@ mod tests {
             let reply = http::get(&http::url(LOOPBACK, port, PROGRESS_PATH), None, timeout).unwrap();
             let bars: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
             let ours = bars.as_array().unwrap().iter().find(|shown| shown["label"] == "control test pass").expect("the bar listed");
-            assert_eq!(ours["counts"], "3/8 steps");
+            assert_eq!((&ours["kind"], &ours["unit"], &ours["position"], &ours["length"]), (&"bar".into(), &"steps".into(), &3.into(), &8.into()));
         }
         drop(bar);
         listeners_stop.store(true, Ordering::SeqCst);
