@@ -17,6 +17,12 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
 All of the day's work committed by the developer (the step speed's code, option 2, the network
 notation, version 2026.12.0).
 
+**The plan from here (typed-threats-roadmap.md, agreed 2026-12-01):** training time measured; if
+acceptable, train and judge the loss; if not, the fused optimizer in Python, then the loss; only a
+huge loss drop leads to the work on inference speed. The items below are its first steps. Also
+written 2026-12-01: the threat table bench (threat-table-bench.md, its first run in the run log),
+and a first nodes/s reading against Stockfish (in the roadmap's step 3).
+
 1. **Measure the step speed on the training machine, when it is free**
    (training-step-speed-implementation.md, its run log's "Next"). `git pull` there, smithy and
    arenas restarted on the new build (every smithy that trains or exports moves together: older

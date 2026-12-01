@@ -91,6 +91,12 @@ harness = false
 # trained network never touches `tch`/`libtorch`.
 
 [[bench]]
+name = "threat_table_bench"
+harness = false
+# Summing a large sparse table's rows, its own table and AVX2 loop: what a larger threat table costs
+# an evaluation, measurable before the engine has the features.
+
+[[bench]]
 name = "move_stats"
 harness = false
 required-features = ["move-stats"]

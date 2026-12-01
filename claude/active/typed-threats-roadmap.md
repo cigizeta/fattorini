@@ -1,0 +1,69 @@
+# Typed threats: the plan, step by step
+
+Status: agreed 2026-12-01 (the developer). The order of work from today until typed threats are
+either dropped or fast enough to play. Each step's design and run log live in its own document;
+this one holds the order and the gates between steps.
+
+Why typed threats: simplified threats compressed the threat inputs on the belief that `N` costs an
+evaluation. It does not: rows are summed, so only the active count `k` and the table's memory cost
+anything (full-threats.md). The developer expects a large loss drop from undoing that compression.
+The risk is speed: the threat table bench (threat-table-bench.md) put summing typed threats' rows
+from scratch at about 519 ns an evaluation over the champion's.
+
+## Step 1: measure training time as it is now
+
+(training-step-speed-implementation.md, its run log's "Next.")
+
+On the training machine, when free: `git pull`, every smithy and arena restarted on the new build
+together (older builds cannot read a checkpoint in the table's layout). Restart the typed-threat
+attempt (its backup is upgraded on load), or run a short attempt of its config. Record the round
+time against round 1's 226.6 s, and the step-time split (forward, backward, optimizer, other).
+
+**Gate, acceptable round time:** about 120 s or less, so a full attempt (592 rounds) takes about
+20 hours, twice the champion's 9.5. The threshold is Claude's proposal, **to be confirmed by the
+developer.** For scale: 226.6 s is about 37 hours a full attempt, the estimate of 160 s about 26.
+
+## Step 2a: acceptable, so train and judge the loss
+
+Train `lc0-halfk-full-threats-screlu-hidden-512-8-budget` as it is. Stop before its round robin
+(the engine has no typed threats, so the round robin fails by design).
+
+## Step 2b: not acceptable, so the fused optimizer in Python, then train and judge the loss
+
+Only if step 1's split shows the optimizer as the main cost; if "other" dominates, the upload
+pipeline instead (training-step-speed.md). The fused AdamW (`torch.optim.AdamW(fused=True)`) is
+not bound by `tch` in any version. Its design is still open (TODO, "To design"): the optimizer step
+alone in Python embedded in smithy through `pyo3`, or the trainer rewritten in Python. First check
+that the venv's `torch` has the fused kernel. A design document, then its implementation plan,
+then the code; tests and a scaled attempt before the full one.
+
+## The loss gate (both 2a and 2b)
+
+Test loss compared round by round with the champion's, defence's and the count network's
+`history.tsv`. Set 2026-12-01, before the numbers, from the one calibration there is (pairwise's
+0.00066 behind was about -19 Elo at depth 9, trial 21):
+
+- **A huge drop: at least 0.0015 ahead of the champion by round 80.** Go to step 3.
+- **Not enough: under 0.0008 ahead.** Typed threats dropped, as defence was; no engine work.
+- **In between:** the attempt runs on, the decision taken when the gap stops moving.
+
+The prediction written in full-threats.md (at least 0.0002 more than defence's lead by round 80)
+stays as stated, but is too low to justify step 3's cost on its own.
+
+## Step 3: speed at inference
+
+Only after the loss gate passes. The aim: nodes/s competitive with Stockfish's, search pruning set
+aside. First reading, 2026-12-01, each engine's own bench, one thread: Stockfish 2.07M nodes/s, the
+champion network 1.59M (Stockfish's version and its `universal` build's code path still to check).
+
+1. **Know the gap today:** Stockfish's version; both engines on the same positions at equal time
+   (run 2); a profile of the champion halfk network, as speed-profile.md did for psq. Where the
+   time goes decides what follows; nothing below is committed before it.
+2. **The champion's own costs**, measured by the profile: finding threats, `ChangedRows::between`,
+   move picking, accumulator refreshes; Stockfish's lazy accumulator updates and refresh cache as
+   prior art, checked in its current source first.
+3. **Typed threats in the engine:** incremental threat deltas derived from the move, not by diffing
+   sets (defence's diffing attempt was slower and reverted); the table's misses (large pages, a
+   smaller table) once real games' access pattern is measured; `i8` threat weights only with the
+   rest, since alone they bought 25 ns in the bench.
+4. **Then** `nnue_bench`, nodes/s, and the duels: depth 9, then 10+0.1, which is what decides.
