@@ -12,7 +12,29 @@ Kalo Games from 2026-11-06, its engine Kalo Chess (kalo-chess-rename.md), and Ka
 with no `chess/` level in `data/` or `configs/`, since later that day (kalo-chess-repository.md),
 and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and paths.
 
-## 2026-11-30: next session starts here
+## 2026-12-01: next session starts here
+
+All of the day's work committed by the developer (the step speed's code, option 2, the network
+notation, version 2026.12.0).
+
+1. **Measure the step speed on the training machine, when it is free**
+   (training-step-speed-implementation.md, its run log's "Next"). `git pull` there, smithy and
+   arenas restarted on the new build (every smithy that trains or exports moves together: older
+   builds cannot read a checkpoint in the table's layout). Then either restart the typed-threat
+   attempt on it (its backup is upgraded on load) or run a short attempt of its config: the round
+   time against round 1's 226.6 s, and the new "step time" line (forward, backward, optimizer,
+   other). Estimated about 160 s a round, unmeasured. The split decides what comes next: the
+   optimizer's share for the move to Python ("To design"), "other" for the upload pipeline
+   (Bullet's pinned, double-buffered one, training-step-speed.md).
+2. **Typed threats' loss** (item 1 of 2026-11-30, below) decides whether they stay, rounds 40 to
+   80 against the prediction. The developer, 2026-12-01: they might stay; the threat bits are
+   summed by the accumulator, not concatenated, so typing them costs no evaluation arithmetic.
+3. **To write in full-threats.md** (offered 2026-12-01, not done): why simplified threats aimed at
+   fewer bits and why that does not bind; the open cost, the table's memory in the engine (about
+   60M weights, far beyond any cache), to measure by `nnue_bench` and nodes/s once the engine side
+   exists; training's factor rows double the threat lookups, the engine's do not.
+
+## 2026-11-30: the session's list
 
 1. **Typed threats, training for its loss** (full-threats.md, its plan full-threats-implementation.md
    with the run log): `lc0-halfk-full-threats-screlu-hidden-512-8-budget` attempt 1 runs on the
