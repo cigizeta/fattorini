@@ -33,6 +33,20 @@ developer, hard to reproduce):** a scaled attempt once showed 0.8 s/round, judge
 before `between_secs`, and each resume's first round, count no bookkeeping, so the average pace
 reads low until new rows outweigh them; if it still looks wrong on a fresh attempt, look again.
 
+**Typed threats' loss (the developer, 2026-12-01): all 592 rounds, monitored, the verdict at the
+end** (typed-threats-roadmap.md, "The loss gate", its readings table). About 19 h on the fused step.
+At round 25: 0.00033 ahead of the champion, widening slowly; watch the train-against-test gap.
+A weak result means investigate, never drop (the developer: "Typed threats cannot fail"): the
+roadmap's "Not enough" branch lists what to check.
+
+**From 2026-12-02 (the developer): typed threats' engine side, while the attempt trains**, ahead of
+the verdict, accepting the work is lost if they are dropped. Design first, in `claude/active/`:
+the features computed exactly as the trainer does (an agreement test, as every network's), the
+`.nnue` format and its tags, the table's memory (about 60M weights, `i8` or `i16`), and incremental
+threat deltas from the move, the prerequisite the bench found (threat-table-bench.md: about 519 ns
+an evaluation over the champion's summed from scratch). Then nodes/s against Stockfish and the
+champion (run 2 of the reading, still to do).
+
 **Open from the roadmap, for the developer to decide:** the acceptable round time (Claude proposed
 about 120 s, a full attempt about 20 hours) and the loss gate's thresholds (0.0015 ahead of the
 champion by round 80 a huge drop, under 0.0008 dropped), both Claude's proposals, unconfirmed.

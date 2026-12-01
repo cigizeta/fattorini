@@ -44,11 +44,45 @@ Test loss compared round by round with the champion's, defence's and the count n
 0.00066 behind was about -19 Elo at depth 9, trial 21):
 
 - **A huge drop: at least 0.0015 ahead of the champion by round 80.** Go to step 3.
-- **Not enough: under 0.0008 ahead.** Typed threats dropped, as defence was; no engine work.
+- **Not enough: under 0.0008 ahead. Investigate, never drop** (the developer, 2026-12-01: "Typed
+  threats cannot fail! If they do, we are doing something wrong. Everybody uses them"). A weak
+  result is a signal that something of ours is wrong, looked for in this order:
+  1. **The features:** the trainer's computed against an independent computation (the engine's,
+     through the agreement test every network has), and a few positions checked by hand.
+  2. **Training for sparse rows:** rare threat types get few updates; more epochs, the factor rows'
+     role, the table's learning rate.
+  3. **The data:** about 5B positions for 117k rows; Lc0's 10B (lc0-ten-billion.md).
+  4. **Other engines:** their feature counts, factorization and training, read from their code,
+     for where ours differs.
+
+  Two things temper the expectation all the same: the champion already has simplified threats, so
+  typed threats add only what those lack, a smaller gain than others report over no threats; and
+  others measure in Elo, from their own data and search, so a small loss gain here may still be
+  worth real Elo.
 - **In between:** the attempt runs on, the decision taken when the gap stops moving.
 
 The prediction written in full-threats.md (at least 0.0002 more than defence's lead by round 80)
 stays as stated, but is too low to justify step 3's cost on its own.
+
+**Revised 2026-12-01 (the developer): the attempt runs all 592 rounds, the gap monitored, the
+verdict at the end.** Why: threat features learn late. Defence's lead over the champion was about 0
+at round 20, 0.00014 at round 60, 0.00026 at round 80, 0.00045 from 140 to 165, so a verdict at
+round 80 may drop a network that pulls ahead later. The thresholds above stay as written for now,
+read at the end; to be revisited before the end if the trend says they no longer fit.
+
+**Readings** (test loss against the champion, means over windows, single rounds noisy by about
+±0.0001):
+
+| Rounds | Typed threats | Defence |
+|---|---|---|
+| 8 to 12 | -0.00022 | about 0 |
+| 13 to 17 | -0.00023 | about 0 |
+| 18 to 21 | -0.00027 | -0.00002 |
+| 22 to 25 | -0.00033 | -0.00007 |
+
+Typed threats hold at round 25 the lead defence reached at round 80, and it is widening slowly.
+To watch: their train loss leads by more than their test loss (0.00049 against 0.00023 at round
+25); a widening train lead with a stalling test lead would be overfitting, not slow learning.
 
 ## Step 3: speed at inference
 
