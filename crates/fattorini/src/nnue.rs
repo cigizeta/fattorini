@@ -750,7 +750,7 @@ impl PsqNetwork {
     }
 
     /// `perspective`'s active piece-square rows of `board`.
-    fn piece_square_active_rows(&self, board: &Board, perspective: Color) -> Vec<u16> {
+    fn piece_square_active_rows(&self, board: &Board, perspective: Color) -> Vec<u32> {
         piece_square_active_rows(self.halfk_layout(), self.halfk_state(), board, perspective)
     }
 
@@ -1325,15 +1325,16 @@ const MAX_ACTIVE_ROWS: usize = 37;
 
 /// `perspective`'s active piece-square rows of `board`: psq's, or halfk's piece rows, then its
 /// castling and en passant rows if `state` (`halfk_state_rows`). Everything the incremental
-/// accumulator holds; the threats are added at evaluation.
-fn piece_square_active_rows(halfk: Option<halfk::Layout>, state: bool, board: &Board, perspective: Color) -> Vec<u16> {
+/// accumulator holds; the threats are added at evaluation. As `u32`, every row the engine collects
+/// with threat rows: a typed threat row passes `u16`.
+fn piece_square_active_rows(halfk: Option<halfk::Layout>, state: bool, board: &Board, perspective: Color) -> Vec<u32> {
     let canonical = extract_canonical(board);
     let Some(layout) = halfk else {
-        return psq::active_rows(&canonical, perspective);
+        return psq::active_rows(&canonical, perspective).into_iter().map(u32::from).collect();
     };
-    let mut rows = halfk::piece_rows(layout, &canonical, perspective);
+    let mut rows: Vec<u32> = halfk::piece_rows(layout, &canonical, perspective).into_iter().map(u32::from).collect();
     if state {
-        rows.extend(halfk_state_rows(layout, board, perspective));
+        rows.extend(halfk_state_rows(layout, board, perspective).into_iter().map(u32::from));
     }
     rows
 }
@@ -1351,7 +1352,7 @@ fn halfk_state_rows(layout: halfk::Layout, board: &Board, perspective: Color) ->
 /// Pushes `perspective`'s threat rows of `board` onto `rows`: psq_threats', or halfk's, after its
 /// piece rows and mirrored with the perspective's king, then its defence rows if `threats` is
 /// `Threats::Defence` (a halfk network's), mirrored alike. Everything that adds threat rows adds these.
-fn push_threat_rows(halfk: Option<halfk::Layout>, threats: Threats, board: &Board, perspective: Color, rows: &mut Vec<u16>) {
+fn push_threat_rows(halfk: Option<halfk::Layout>, threats: Threats, board: &Board, perspective: Color, rows: &mut Vec<u32>) {
     if let Some(layout) = halfk {
         let (_, mirrored) = halfk_king(layout, board, perspective);
         psq_threats::push_threat_rows_from(board, perspective, layout.threat_row(), mirrored, rows);
@@ -1364,11 +1365,11 @@ fn push_threat_rows(halfk: Option<halfk::Layout>, threats: Threats, board: &Boar
 }
 
 /// An update's threat rows: the parent's per color, and the child's to fill.
-type ThreatRowsPair<'a> = (&'a [Vec<u16>; 2], &'a mut [Vec<u16>; 2]);
+type ThreatRowsPair<'a> = (&'a [Vec<u32>; 2], &'a mut [Vec<u32>; 2]);
 
 /// The rows in `after` but not `before` onto `added`, those in `before` but not `after` onto
 /// `removed`: both sorted, each row once.
-fn diff_sorted_rows(before: &[u16], after: &[u16], added: &mut Vec<usize>, removed: &mut Vec<usize>) {
+fn diff_sorted_rows(before: &[u32], after: &[u32], added: &mut Vec<usize>, removed: &mut Vec<usize>) {
     let (mut i, mut j) = (0, 0);
     while i < before.len() && j < after.len() {
         match before[i].cmp(&after[j]) {
@@ -1477,7 +1478,7 @@ thread_local! {
     /// rows added, per thread, so the search's own per-ply accumulators stay piece-square only;
     /// and its threat rows, reused, not allocated at every evaluation (a quarter of one, measured
     /// 2026-10-29 by `nnue_bench --threat-parts`).
-    static THREAT_SCRATCH: RefCell<(Vec<i16>, Vec<i16>, Vec<u16>)> = const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+    static THREAT_SCRATCH: RefCell<(Vec<i16>, Vec<i16>, Vec<u32>)> = const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
 
     /// An update's added and removed rows, pieces and threats together, per thread, reused rather
     /// than allocated at every move.
@@ -2112,7 +2113,7 @@ impl QuantizedPsqNetwork {
 
     /// Each perspective's threat rows of `board`, sorted, `[White, Black]`: what
     /// `update_with_move_and_threats` takes for the parent. Empty unless `threats_in_accumulator`.
-    pub fn threat_rows_by_color(&self, board: &Board) -> [Vec<u16>; 2] {
+    pub fn threat_rows_by_color(&self, board: &Board) -> [Vec<u32>; 2] {
         [Color::White, Color::Black].map(|perspective| {
             let mut rows = Vec::new();
             if self.threats_in_accumulator() {
@@ -2129,8 +2130,8 @@ impl QuantizedPsqNetwork {
     /// own. Finding them stays from scratch, a bitboard loop.
     #[allow(clippy::too_many_arguments)]
     pub fn update_with_move_and_threats(
-        &self, parent_accumulators: &[Vec<i16>; 2], child_accumulators: &mut [Vec<i16>; 2], parent_rows: &[Vec<u16>; 2],
-        child_rows: &mut [Vec<u16>; 2], parent: &Board, child: &Board, mv: Option<Move>,
+        &self, parent_accumulators: &[Vec<i16>; 2], child_accumulators: &mut [Vec<i16>; 2], parent_rows: &[Vec<u32>; 2],
+        child_rows: &mut [Vec<u32>; 2], parent: &Board, child: &Board, mv: Option<Move>,
     ) {
         let pieces = mv.map_or_else(PieceChanges::empty, |mv| PieceChanges::of_move(parent, mv));
         if !self.threats_in_accumulator() {

@@ -2501,7 +2501,7 @@ fn threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &
     let head = time_per_item(boards.len(), |index| {
         black_box(plain.evaluate_by_color_cp(black_box(&plain_built[index]), &boards[index]));
     });
-    let mut rows = Vec::with_capacity(64);
+    let mut rows = Vec::<u16>::with_capacity(64);
     let finding = time_per_call(boards, |board| {
         for perspective in [Color::White, Color::Black] {
             rows.clear();
@@ -2513,7 +2513,7 @@ fn threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &
         .iter()
         .flat_map(|board| {
             [Color::White, Color::Black].map(|perspective| {
-                let mut rows = Vec::new();
+                let mut rows = Vec::<u16>::new();
                 psq_threats::push_threat_rows(board, perspective, &mut rows);
                 rows.len()
             })
@@ -2588,7 +2588,7 @@ fn halfk_threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boa
     let whole = time_per_item(boards.len(), |index| {
         black_box(quantized.evaluate_by_color_cp(black_box(&built[index]), &boards[index]));
     });
-    let mut rows = Vec::with_capacity(128);
+    let mut rows = Vec::<u16>::with_capacity(128);
     let mut find = |defence: bool| {
         time_per_call(boards, |board| {
             for perspective in [Color::White, Color::Black] {
@@ -2609,7 +2609,7 @@ fn halfk_threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boa
             .iter()
             .flat_map(|board| {
                 [Color::White, Color::Black].map(|perspective| {
-                    let mut rows = Vec::new();
+                    let mut rows = Vec::<u16>::new();
                     if defence {
                         psq_threats::push_defence_rows_from(board, perspective, 0, false, &mut rows);
                     } else {

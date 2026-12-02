@@ -159,3 +159,14 @@ and their tests, `nnue_bench` and the engine's tests rewritten through it (`thre
 flag was read). No behaviour change intended. Tests (both crates) and clippy clean the same day
 (the developer). Its speed check deferred, no idle machine: steps 1 and 2 measured together against
 c1dc99a, the commit before step 1, once one is idle.
+
+**2026-12-02, step 2 written** (not yet compiled): `psq_threats::push_threat_rows`,
+`push_threat_rows_from`, `push_defence_rows_from` generic over the row type (`R: From<u16>`), so the
+trainer keeps `u16` and the engine collects `u32`; in `nnue.rs`, `piece_square_active_rows`,
+`push_threat_rows`, `ThreatRowsPair`, `diff_sorted_rows`, `THREAT_SCRATCH`, `threat_rows_by_color`
+and `update_with_move_and_threats` on `u32`, the search's `threat_rows` too, and
+`add_rows_saturating_i16_avx2` reads `u32` rows. `ChangedRows` already held `usize`. Left `u16`:
+the features module's piece and state functions, `halfk_state_rows` and the refresh cache's state
+rows, all far below `u16::MAX`, widened where collected. Test and bench locals whose type the
+generic functions no longer fixed annotated `Vec::<u16>`. Tests (both crates) and clippy clean the
+same day (the developer); its speed check waits with step 1's.

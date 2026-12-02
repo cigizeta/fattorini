@@ -1484,7 +1484,7 @@ struct Search<'a> {
     /// The threat rows each `accumulators` entry sums, per ply and color, sorted: a child's update
     /// subtracts and adds only those that differ from its parent's. Empty unless the evaluator's
     /// accumulators sum its threats (`threats_in_accumulator`, a defence network).
-    threat_rows: Vec<[Vec<u16>; 2]>,
+    threat_rows: Vec<[Vec<u32>; 2]>,
     /// What this search prunes, orders and windows by, in the evaluator's unit:
     /// `SearchParameters::DEFAULT` unless the caller gave others (`set_parameters`).
     parameters: SearchParameters,

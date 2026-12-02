@@ -401,14 +401,15 @@ pub mod psq_threats {
     }
 
     /// Pushes onto `rows` the threat row of every attack by `perspective`'s pieces on an opponent
-    /// piece in `board`.
-    pub fn push_threat_rows(board: &Board, perspective: Color, rows: &mut Vec<u16>) {
+    /// piece in `board`. Rows as `u16` (the trainer's) or `u32` (the engine's, whose typed threat
+    /// rows pass `u16`), the same values: every untyped row fits `u16`.
+    pub fn push_threat_rows<R: From<u16>>(board: &Board, perspective: Color, rows: &mut Vec<R>) {
         push_threat_rows_from(board, perspective, THREAT_ROW, false, rows);
     }
 
     /// `push_threat_rows` with the threat rows starting at `first_row`, both squares of every
     /// threat mirrored left-right when `mirror` (`halfk`'s, decided by the perspective's king).
-    pub fn push_threat_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u16>) {
+    pub fn push_threat_rows_from<R: From<u16>>(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<R>) {
         push_attack_rows_from(board, perspective, board.occupancy(perspective.opposite()), first_row, mirror, rows);
     }
 
@@ -416,14 +417,14 @@ pub mod psq_threats {
     /// its own pieces, from `first_row`, mirrored as `push_threat_rows_from`'s: a threat row's form
     /// and attack rules, the targets the perspective's own pieces. A halfk network's with defence
     /// (`halfk::Layout::defence_row`).
-    pub fn push_defence_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u16>) {
+    pub fn push_defence_rows_from<R: From<u16>>(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<R>) {
         push_attack_rows_from(board, perspective, board.occupancy(perspective), first_row, mirror, rows);
     }
 
     /// The row `first_row + 64 * attacker + target` of every attack by `perspective`'s pieces on a
     /// piece of `targets`, both squares oriented for the perspective and mirrored when `mirror`.
     /// The one loop behind the threat and the defence rows, so the two share every attack rule.
-    fn push_attack_rows_from(board: &Board, perspective: Color, targets: Bitboard, first_row: usize, mirror: bool, rows: &mut Vec<u16>) {
+    fn push_attack_rows_from<R: From<u16>>(board: &Board, perspective: Color, targets: Bitboard, first_row: usize, mirror: bool, rows: &mut Vec<R>) {
         let flip = if mirror { 7 } else { 0 };
         let oriented = |square: Square| oriented_square(square, perspective) as usize ^ flip;
         let occupancy = board.all_occupancy();
@@ -439,7 +440,7 @@ pub mod psq_threats {
                 };
                 let attacker = oriented(square);
                 for target in (attacks & targets).squares() {
-                    rows.push((first_row + 64 * attacker + oriented(target)) as u16);
+                    rows.push(R::from((first_row + 64 * attacker + oriented(target)) as u16));
                 }
             }
         }
@@ -651,7 +652,7 @@ pub mod psq_threats {
             let fen = "4k3/8/q7/8/8/N7/8/R3K3 w - - 0 1";
             assert_eq!(defences(fen, Color::White), sorted(vec![pair(Square::A1, Square::A3), pair(Square::A1, Square::E1)]));
             let (board, _) = Board::from_fen(fen).unwrap();
-            let mut threats = Vec::new();
+            let mut threats = Vec::<u16>::new();
             push_threat_rows_from(&board, Color::White, 0, false, &mut threats);
             assert!(threats.is_empty(), "{threats:?}");
         }
@@ -1543,7 +1544,7 @@ pub mod halfk {
                     ] {
                         assert_eq!(rows[..before.len()], before[..], "{layout:?} {fen}: the rows before defence unchanged");
                         let (_, mirrored) = layout.king_bucket(oriented_square(king_square_of(&canonical, perspective), perspective));
-                        let mut expected = Vec::new();
+                        let mut expected = Vec::<u16>::new();
                         psq_threats::push_defence_rows_from(&board, perspective, layout.defence_row(), mirrored, &mut expected);
                         assert_eq!(rows[before.len()..], expected[..], "{layout:?} {fen}");
                         assert!(rows.iter().all(|&row| (row as usize) < layout.rows_with_defence()), "{layout:?} {fen}: out of range");

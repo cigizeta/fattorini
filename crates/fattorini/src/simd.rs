@@ -254,7 +254,7 @@ pub(crate) fn add_assign_i16_avx2(destination: &mut [i16], source: &[i16]) {
 /// accumulator, which fits `i16` by itself. Saturating is exact for an accumulator lane, not an
 /// approximation: a lane is only ever read as an activation, clamped to `0..=one` first, and `one`
 /// is within `i16`.
-pub(crate) fn add_rows_saturating_i16_avx2(destination: &mut [i16], source: &[i16], rows: &[i16], added: &[u16]) {
+pub(crate) fn add_rows_saturating_i16_avx2(destination: &mut [i16], source: &[i16], rows: &[i16], added: &[u32]) {
     use std::arch::x86_64::{
         __m128i, __m256i, _mm256_add_epi32, _mm256_cvtepi16_epi32, _mm256_packs_epi32, _mm256_permute4x64_epi64,
         _mm256_storeu_si256, _mm_loadu_si128,
