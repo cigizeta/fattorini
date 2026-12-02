@@ -170,3 +170,16 @@ the features module's piece and state functions, `halfk_state_rows` and the refr
 rows, all far below `u16::MAX`, widened where collected. Test and bench locals whose type the
 generic functions no longer fixed annotated `Vec::<u16>`. Tests (both crates) and clippy clean the
 same day (the developer); its speed check waits with step 1's.
+
+**2026-12-02, step 3 written** (not yet compiled): `Threats::Typed`; tags 44 to 46 as a ninth row of
+`HALFK_TAGS`, `feature_set_name`; `shape_of` gives `rows_with_full_threats` for the 8-bucket layout
+alone, so tags 44 and 46 load as "cannot run yet" by name; the loader reads the head as tag 41's
+(two hidden layers, screlu, halfk); `rows`, `halfk_state` (true), `halfk_typed`, `validate` (halfk,
+8 buckets, screlu, two hidden, plain head) and `write_version` (tag 45). `push_threat_rows` for
+`Typed` calls `full_threats::push_rows_from` from `full_threat_row`, no untyped rows; summed at
+evaluation as the champion's (`threats_in_accumulator` stays defence's alone). Tests: a tag-45
+round trip with 44 and 46 refused and other layouts and heads invalid; the engine's rows equal
+`halfk::expand_with_full_threats`'s with the engine bases; a typed row reaches the value; quantized
+within 0.02 pawns of f32 and the search's path equal to `evaluate`. Noted: the f32 network in
+memory beside the quantized one is about 205 MB plus 102 MB, the `.nnue` about 205 MB; fine for
+stage A. Tests and clippy clean the same day (the developer).
