@@ -12,7 +12,34 @@ Kalo Games from 2026-11-06, its engine Kalo Chess (kalo-chess-rename.md), and Ka
 with no `chess/` level in `data/` or `configs/`, since later that day (kalo-chess-repository.md),
 and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and paths.
 
-## 2026-12-02: next session starts here
+## 2026-12-03: next session starts here
+
+**Typed threats' engine side (the developer, 2026-12-02), in progress:** design
+typed-threats-engine.md (decided: both stages before any duel, the `Threats` enum, the trainer's
+row layout kept, tags 44 to 46), plan typed-threats-engine-implementation.md with its run log.
+**Steps 1 to 4 written, tests and clippy clean** (steps 1 to 3 committed and pushed; step 4, smithy's
+export, to commit if not yet). Stage A is complete in code: the engine loads and evaluates tag 45,
+summing the typed rows at evaluation; smithy exports the kind.
+
+**Next, in order:**
+
+1. **A question first, for the developer:** smithy has no command exporting one checkpoint (the
+   plan's run log, "Found while writing it"). Either a small `smithy export` (config, checkpoint,
+   output) so step 5 reads a checkpoint of the running attempt now, or wait for the attempt's end.
+   Also open: once the attempt ends, rerun its end on this build (export and round robin, slow on
+   stage A), or stop it before the round robin as planned.
+2. Step 5's readings (quantized drift, `threat_lanes_out_of_i16`, nodes/s baseline), the
+   developer's.
+3. Steps 6 to 8: the deltas from the move (`features.rs`, tested without a network), typed threats
+   in the accumulator, their readings. Stockfish's prior art is summarized in the plan.
+4. Steps 1 and 2's deferred speed check: `bench-network` on the champion against c1dc99a, on an
+   idle machine.
+
+The typed threats attempt kept training meanwhile: at round 106 its lead over the champion was
+0.00120 (rounds 101 to 106), still growing about 0.00007 every six rounds; round 80's prediction met
+(0.00093 against at least 0.00046).
+
+## 2026-12-02: the session's start
 
 **State at the end of 2026-12-01, everything committed and pushed by the developer:**
 

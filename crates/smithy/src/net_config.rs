@@ -331,7 +331,7 @@ pub enum ArchitectureKind {
     /// of the untyped threat rows: every attack on the board by either colour on either colour, by
     /// attacker type and target type (`fattorini::features::full_threats`), each typed row trained
     /// with an untyped factor. Its head `HalfkThreatsScreluHidden`'s (`FeatureSet::HalfKav2HmFull`),
-    /// 8 king buckets only. Trained for its test loss; not yet exported to the engine.
+    /// 8 king buckets only. Exported as the engine's tag 45 (`export::halfk_full_network_from`).
     HalfkFullThreatsScreluHidden,
     /// `PsqThreatsScrelu` with its one output replaced by `PsqThreatsPairwiseMaterial`'s 78 weight
     /// sets, each reading the `2 * embedding_dim` squares (psq-threats-screlu-material.md). No hidden

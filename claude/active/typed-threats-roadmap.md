@@ -82,6 +82,23 @@ read at the end; to be revisited before the end if the trend says they no longer
 | 26 to 29 | -0.00033 | -0.00002 |
 | 30 to 33 | -0.00043 | -0.00001 |
 | 34 to 38 | -0.00053 | -0.00001 |
+| 41 to 45 | -0.00063 | not read |
+| 46 to 51 | -0.00066 | not read |
+| 52 to 56 | -0.00069 | not read |
+| 57 to 62 | -0.00075 | not read |
+| 63 to 68 | -0.00084 | not read |
+| 69 to 74 | -0.00089 | not read |
+| 75 to 80 | -0.00098 | not read |
+| 81 to 88 | -0.00099 | not read |
+| 89 to 94 | -0.00106 | not read |
+| 95 to 100 | -0.00113 | not read |
+| 101 to 106 | -0.00120 | not read |
+
+**2026-12-02, round 106:** test 0.615998 against the champion's 0.617219; best single round 105
+(-0.00129). Round 80: -0.00093, about twice full-threats.md's prediction (at least 0.00046). Past
+the 0.0008 "investigate" line from rounds 63 to 68 on, growing about 0.00007 every six rounds. The
+train-test gap about 0.0005, steady: no overfitting. Every 16 rounds a pause of about 11 s between
+rounds (57, 73, 89, 105), the smithy's own, harmless.
 
 Typed threats hold at round 25 the lead defence reached at round 80, and it is widening slowly.
 To watch: their train loss leads by more than their test loss (0.00049 against 0.00023 at round

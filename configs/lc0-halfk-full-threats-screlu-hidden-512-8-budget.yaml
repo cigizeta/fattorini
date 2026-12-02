@@ -2,7 +2,7 @@
 # the untyped threat and defence rows: every attack on the board by either colour on either colour,
 # one row per (attacker colour, attacker type, attacker square, target colour, target type, target
 # square), 90,384 rows a perspective, each trained with an untyped factor row. Trained for its test
-# loss against defence's and the champion's; the engine cannot load it yet.
+# loss against defence's and the champion's; the engine loads it from the 2026-12-02 build on (tag 45).
 
 # The forge. Each generation trains one run, each position labelled at the polyline measured on its
 # corpus.

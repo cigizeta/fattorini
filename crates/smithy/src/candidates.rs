@@ -49,7 +49,7 @@ fn export_candidate(
         ArchitectureKind::HalfkThreatsScreluDual => None,
         ArchitectureKind::HalfkThreatsScreluHiddenCount => None,
         ArchitectureKind::HalfkThreatsScreluHiddenDefence => None,
-        ArchitectureKind::HalfkFullThreatsScreluHidden => Some("halfk_full_threats_screlu_hidden"),
+        ArchitectureKind::HalfkFullThreatsScreluHidden => None,
         ArchitectureKind::PsqThreatsScreluMaterial => None,
         ArchitectureKind::PsqThreatsScreluPhase => None,
         ArchitectureKind::PsqThreatsScreluCount => None,
@@ -179,8 +179,11 @@ pub(crate) fn write_engine_network(config: &NetConfig, checkpoint_path: &str, ou
             let network = export::halfk_defence_network_from(&vs, layout, embedding_dim, hidden_dims, step, learning_rate);
             QuantizedPsqNetwork::quantize(&network).and_then(|_| network.write_version(output_path, version))
         }
-        // Trained for its test loss alone so far: the engine has no typed threats yet.
-        FeatureSet::HalfKav2HmFull(_) => Err("the engine has no typed threats yet: halfk_full_threats_screlu_hidden is not exported".to_string()),
+        FeatureSet::HalfKav2HmFull(layout) => {
+            let (embedding_dim, hidden_dims) = (config.architecture.embedding_dim(), config.architecture.value_head_hidden_dim());
+            let network = export::halfk_full_network_from(&vs, layout, embedding_dim, hidden_dims, step, learning_rate);
+            QuantizedPsqNetwork::quantize(&network).and_then(|_| network.write_version(output_path, version))
+        }
     };
     written.unwrap_or_else(|problem| {
         log::error!("failed to write {output_path}: {problem}");

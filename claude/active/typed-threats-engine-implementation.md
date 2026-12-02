@@ -183,3 +183,19 @@ round trip with 44 and 46 refused and other layouts and heads invalid; the engin
 within 0.02 pawns of f32 and the search's path equal to `evaluate`. Noted: the f32 network in
 memory beside the quantized one is about 205 MB plus 102 MB, the `.nnue` about 205 MB; fine for
 stage A. Tests and clippy clean the same day (the developer).
+
+**2026-12-02, step 4 written** (not yet compiled): `export::halfk_full_network_from`, the piece rows
+folded by `folded_halfk_transform` over the trainer's rows up to the state rows, the untyped threat
+rows zeroed, the 12 state rows as they are, then each typed row plus its factor row; quantized
+before it is written, as every halfk kind. `candidates.rs` exports `HalfKav2HmFull` through it and
+no longer lists the kind as unsupported; the "not yet exported" notes in `net_config.rs` and the
+config's comment updated. Test: `the_engines_halfk_full_threats_forward_pass_agrees_with_tch_through_a_file`,
+tag 45, the untyped rows zeros, the engine's forward pass against tch's on `AGREEMENT_POSITIONS`,
+the typed rows and their factor rows made random so the folding is checked. Tests and clippy clean
+the same day (the developer).
+
+**Found while writing it, for step 5:** smithy has no command that exports one checkpoint on its
+own; exports happen only inside a run (`export_budget_candidates`, at the end of training, then the
+round robin). The running attempt uses the old build, so at its end its export fails and stops it,
+as planned. Rerun on this build, that same step would export every budget candidate, and the round
+robin would then run on stage A's slow evaluation.

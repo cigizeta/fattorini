@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use tch::nn;
 use tch::Tensor;
 
-use fattorini::features::{halfk, psq, psq_threats};
+use fattorini::features::{full_threats, halfk, psq, psq_threats};
 use fattorini::nnue::{Layer, PsqNetwork, StackLayers, Threats};
 use fattorini::stack_buckets::TAPER_SETS;
 #[cfg(test)]
@@ -153,6 +153,47 @@ pub fn halfk_defence_network_from(
         step,
         learning_rate,
         threats: Threats::Defence,
+        pairwise: false,
+        screlu: true,
+        stack: None,
+        material: None,
+        halfk: true,
+        king_layout: layout,
+    }
+}
+
+/// `halfk_network_from` for a halfk_full_threats_screlu_hidden checkpoint: screlu, two hidden
+/// layers, its transform the layout's `training_rows_with_full_threats`. The piece rows folded with
+/// their factor as the others', the untyped threat rows written as zeros (never active, kept so
+/// every offset stays the trainer's), the state rows as they are, then each typed row plus its own
+/// factor row (`full_threats::factor_row`), the factor rows dropped: the engine's
+/// `rows_with_full_threats`.
+pub fn halfk_full_network_from(
+    vs: &nn::VarStore, layout: halfk::Layout, embedding_dim: i64, hidden_dims: &[i64], step: u64, learning_rate: f64,
+) -> PsqNetwork {
+    assert_eq!(hidden_dims.len(), 2, "a typed threats network has two hidden layers, not {hidden_dims:?}");
+    let (training, transform_bias, hidden, output) =
+        weights_from(vs, layout.training_rows_with_full_threats() as i64, embedding_dim, 2 * embedding_dim, hidden_dims, false, false);
+    let dim = embedding_dim as usize;
+    let mut transform = folded_halfk_transform(&training[..layout.training_rows_with_state() * dim], layout, true, dim);
+    transform[layout.threat_row() * dim..layout.rows() * dim].fill(0.0);
+    let (typed, factors) = (layout.training_full_threat_row(), layout.training_full_factor_row());
+    transform.reserve(full_threats::ROWS * dim);
+    for row in 0..full_threats::ROWS {
+        let own = (typed + row) * dim;
+        let shared = (factors + full_threats::factor_row(row)) * dim;
+        transform.extend(training[own..own + dim].iter().zip(&training[shared..shared + dim]).map(|(weight, factor)| weight + factor));
+    }
+    debug_assert_eq!(transform.len(), layout.rows_with_full_threats() * dim);
+    PsqNetwork {
+        embedding_dim: dim,
+        transform,
+        transform_bias,
+        hidden,
+        output,
+        step,
+        learning_rate,
+        threats: Threats::Typed,
         pairwise: false,
         screlu: true,
         stack: None,
@@ -1127,6 +1168,57 @@ mod tests {
             }
             std::fs::remove_file(&path).ok();
         }
+    }
+
+    #[test]
+    fn the_engines_halfk_full_threats_forward_pass_agrees_with_tch_through_a_file() {
+        // The training network with the typed threat rows and their factor rows against the folded
+        // engine one, 8 king buckets, tag 45: a typed row folded with the wrong factor, read from
+        // the wrong place, or the state rows out of order, moves the value. The typed rows and their
+        // factors both made random (training starts the typed rows at zero), so each is checked.
+        use fattorini::nnue::FEATURE_SET_HALFK8_FULL_THREATS_SCRELU_HIDDEN;
+        let layout = halfk::Layout::Eight;
+        let path = std::env::temp_dir()
+            .join(format!("fattorini-export-halfk-full-threats-agreement-{}.nnue", std::process::id()))
+            .to_str()
+            .unwrap()
+            .to_string();
+        let vs = nn::VarStore::new(tch::Device::Cpu);
+        let feature_set = FeatureSet::HalfKav2HmFull(layout);
+        let hidden_dims = [16, 32];
+        let oracle = Network::with_options(&vs.root(), feature_set, false, true, HeadShape::Plain, 32, &hidden_dims);
+        assert_eq!(oracle.feature_set(), feature_set);
+        tch::no_grad(|| {
+            let variables = vs.variables();
+            let mut pieces = variables[TRANSFORM_TABLE].narrow(0, 0, layout.halfk_rows() as i64);
+            let _ = pieces.uniform_(-0.05, 0.05);
+            let mut state = variables[TRANSFORM_TABLE].narrow(0, layout.training_rows() as i64, halfk::STATE_ROWS as i64);
+            let _ = state.uniform_(-0.2, 0.2);
+            let typed_and_factors = (full_threats::ROWS + full_threats::FACTOR_ROWS) as i64;
+            let mut typed = variables[TRANSFORM_TABLE].narrow(0, layout.training_full_threat_row() as i64, typed_and_factors);
+            let _ = typed.uniform_(-0.1, 0.1);
+            if let Some(first) = variables.get(FIRST_HIDDEN_WEIGHT) {
+                let _ = first.shallow_clone().uniform_(-3.0, 3.0);
+            }
+        });
+
+        let network = halfk_full_network_from(&vs, layout, 32, &hidden_dims, 512, 1e-3);
+        network.write(&path).expect("export should succeed");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), FEATURE_SET_HALFK8_FULL_THREATS_SCRELU_HIDDEN);
+        let engine = load_psq(&path);
+        assert!(engine.halfk && engine.threats == Threats::Typed && engine.screlu, "a typed threats export loads as one");
+        assert_eq!(engine.king_layout, layout);
+        let dim = 32;
+        assert!(
+            engine.transform[layout.threat_row() * dim..layout.rows() * dim].iter().all(|&weight| weight == 0.0),
+            "the untyped threat rows are written as zeros"
+        );
+        for fen in AGREEMENT_POSITIONS {
+            let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
+            assert_agrees(engine.evaluate_pawns(&board), oracle_value(&oracle, &board), fen);
+        }
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]
