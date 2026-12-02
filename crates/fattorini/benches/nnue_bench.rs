@@ -268,7 +268,7 @@ use fattorini::search::MATE_SCORE;
 use fattorini::features::{halfk, psq, psq_threats};
 use fattorini::movegen::legal::legal_moves;
 use fattorini::board::color::Color;
-use fattorini::nnue::{Layer, Network, PsqNetwork, QuantizedPsqNetwork, StackLayers};
+use fattorini::nnue::{Layer, Network, PsqNetwork, QuantizedPsqNetwork, StackLayers, Threats};
 use fattorini::stack_buckets::{COUNT_BUCKETS, MATERIAL_BUCKETS, OUR_KING_BUCKETS, PHASE_BUCKETS, TAPER_SETS, THEIR_KING_BUCKETS};
 use fattorini::search::choose_best_move;
 use fattorini::tablebase::SyzygyTablebase;
@@ -341,8 +341,9 @@ fn random_psq_network(embedding_dim: usize, hidden_dims: &[usize], threats: bool
     let output = Layer { in_dim, out_dim: 1, weight: rng.weights(in_dim), bias: rng.weights(1) };
 
     PsqNetwork {
-        embedding_dim, transform, transform_bias, hidden, output, step: 0, learning_rate: 0.0, threats, pairwise,
-        screlu, stack: None, material: None, halfk: false, king_layout: halfk::Layout::Squares, defence: false,
+        embedding_dim, transform, transform_bias, hidden, output, step: 0, learning_rate: 0.0,
+        threats: if threats { Threats::Untyped } else { Threats::None }, pairwise, screlu, stack: None, material: None,
+        halfk: false, king_layout: halfk::Layout::Squares,
     }
 }
 
@@ -2189,7 +2190,7 @@ fn main() {
                 if defence {
                     // Tag 41's defence rows, after the state rows.
                     network.transform.extend(Xorshift(0x2545F4914F6CDD1D).weights(halfk::DEFENCE_ROWS * embedding_dim));
-                    network.defence = true;
+                    network.threats = Threats::Defence;
                 }
                 let mut rng = Xorshift(0x94D049BB133111EB);
                 let mut in_dim = if pairwise { embedding_dim } else { 2 * embedding_dim };
@@ -2480,7 +2481,7 @@ fn first_layer(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &[
 /// evaluation's share of a search of `network` to `depth` over the seven positions. A halfk
 /// network's in `halfk_threat_parts`.
 fn threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &[Board], whole_network: &Network, depth: u32) {
-    assert!(network.threats, "--threat-parts takes a network with threats");
+    assert!(network.threats.any(), "--threat-parts takes a network with threats");
     if network.halfk {
         let whole = halfk_threat_parts(network, quantized, boards);
         search_share(whole_network, depth, whole, None);
@@ -2488,7 +2489,7 @@ fn threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &
     }
     // The same head over the psq rows alone: the evaluation without the threats' work.
     let mut plain = network.clone();
-    plain.threats = false;
+    plain.threats = Threats::None;
     plain.transform.truncate(psq::ROWS * network.embedding_dim);
     let plain = QuantizedPsqNetwork::quantize(&plain).unwrap_or_else(|problem| panic!("{problem}"));
 
@@ -2630,11 +2631,11 @@ fn halfk_threat_parts(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boa
     println!("    finding defences    {finding_defences:7.1} ns  {:5.1}%  (timed whether the network reads them or not)", share(finding_defences));
     println!("  threat rows per perspective:  {}", summary(counts(false)));
     println!("  defence rows per perspective: {}", summary(counts(true)));
-    if network.defence {
+    if network.threats == Threats::Defence {
         // The same network without its defence rows: tag 21, which has no state rows either; those
         // live in the incremental accumulator, never at evaluation, so the difference is defence's.
         let mut without = network.clone();
-        without.defence = false;
+        without.threats = Threats::Untyped;
         without.transform.truncate(layout.rows() * network.embedding_dim);
         let without = QuantizedPsqNetwork::quantize(&without).unwrap_or_else(|problem| panic!("{problem}"));
         let without_built: Vec<[Vec<i16>; 2]> = boards.iter().map(|board| without.refresh_by_color(board)).collect();
@@ -2680,17 +2681,17 @@ fn time_psq(network: &PsqNetwork, quantized: &QuantizedPsqNetwork, boards: &[Boa
             "psq_threats_pairwise_material"
         } else if network.stack.is_some() && network.screlu {
             "psq_threats_screlu_kings"
-        } else if network.stack.is_some() && network.threats {
+        } else if network.stack.is_some() && network.threats.any() {
             "psq_threats_stack"
         } else if network.screlu && !network.hidden.is_empty() {
             "psq_threats_screlu_hidden"
         } else if network.screlu {
             "psq_threats_screlu"
-        } else if network.threats && network.pairwise && network.hidden.last().is_some_and(|last| network.output.in_dim != last.out_dim) {
+        } else if network.threats.any() && network.pairwise && network.hidden.last().is_some_and(|last| network.output.in_dim != last.out_dim) {
             "psq_threats_pairwise_hidden"
-        } else if network.threats && network.pairwise {
+        } else if network.threats.any() && network.pairwise {
             "psq_threats_pairwise"
-        } else if network.threats {
+        } else if network.threats.any() {
             "psq_threats"
         } else if network.stack.is_some() {
             "psq_stack"

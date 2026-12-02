@@ -49,6 +49,10 @@ threat deltas from the move, the prerequisite the bench found (threat-table-benc
 an evaluation over the champion's summed from scratch). Then nodes/s against Stockfish and the
 champion (run 2 of the reading, still to do).
 
+**Later, a drastic simplification (the developer, 2026-12-02):** backward compatibility removed,
+one network implementation alone in the engine, every `.nnue` tag reset. **Only after the best halfk network is
+found, which is the priority** (the developer, 2026-12-02); until then new kinds keep today's pattern (typed-threats-engine.md: tags 44 to 46, the `Threats` enum).
+
 **Open from the roadmap, for the developer to decide:** the loss gate's thresholds (0.0015 ahead
 of the champion a huge drop, under 0.0008 "investigate"), Claude's proposals, unconfirmed, now read
 at the end of the attempt, not at round 80. The round time (116 s) is under the 120 s proposed.

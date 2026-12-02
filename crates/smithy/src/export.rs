@@ -11,7 +11,7 @@ use tch::nn;
 use tch::Tensor;
 
 use fattorini::features::{halfk, psq, psq_threats};
-use fattorini::nnue::{Layer, PsqNetwork, StackLayers};
+use fattorini::nnue::{Layer, PsqNetwork, StackLayers, Threats};
 use fattorini::stack_buckets::TAPER_SETS;
 #[cfg(test)]
 use fattorini::stack_buckets::{COUNT_BUCKETS, MATERIAL_BUCKETS, PHASE_BUCKETS};
@@ -122,15 +122,13 @@ pub fn halfk_network_from(
         output,
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Untyped,
         pairwise,
         screlu: !pairwise,
         stack: None,
         material: None,
         halfk: true,
-        king_layout: layout,
-        defence: false,
-    }
+        king_layout: layout,    }
 }
 
 /// `halfk_network_from` for a halfk_threats_screlu_hidden_defence checkpoint: screlu, two hidden
@@ -154,14 +152,13 @@ pub fn halfk_defence_network_from(
         output,
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Defence,
         pairwise: false,
         screlu: true,
         stack: None,
         material: None,
         halfk: true,
         king_layout: layout,
-        defence: true,
     }
 }
 
@@ -229,15 +226,13 @@ pub fn counted_network_from(
         output: Layer::default(),
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Untyped,
         pairwise,
         screlu: !pairwise,
         stack: Some(StackLayers { l1, l2, output }),
         material: None,
         halfk: true,
-        king_layout: layout,
-        defence: false,
-    }
+        king_layout: layout,    }
 }
 
 fn network_from(
@@ -254,15 +249,13 @@ fn network_from(
         output,
         step,
         learning_rate,
-        threats,
+        threats: if threats { Threats::Untyped } else { Threats::None },
         pairwise,
         screlu: false,
         stack: None,
         material: None,
         halfk: false,
-        king_layout: halfk::Layout::Squares,
-        defence: false,
-    }
+        king_layout: halfk::Layout::Squares,    }
 }
 
 /// Builds the engine-side network from a `VarStore` loaded with a psq_stack checkpoint, or with
@@ -291,15 +284,13 @@ pub fn stack_network_from(
         output: Layer::default(),
         step,
         learning_rate,
-        threats,
+        threats: if threats { Threats::Untyped } else { Threats::None },
         pairwise: true,
         screlu: false,
         stack: Some(StackLayers { l1, l2, output }),
         material: None,
         halfk: false,
-        king_layout: halfk::Layout::Squares,
-        defence: false,
-    }
+        king_layout: halfk::Layout::Squares,    }
 }
 
 /// One factorised stage of a stack head, `value_head.{stage}`, as the engine's per-bucket layers:
@@ -350,15 +341,13 @@ pub fn kings_network_from(vs: &nn::VarStore, embedding_dim: i64, hidden_dims: &[
         output: Layer::default(),
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Untyped,
         pairwise: false,
         screlu: true,
         stack: Some(StackLayers { l1, l2, output }),
         material: None,
         halfk: false,
-        king_layout: halfk::Layout::Squares,
-        defence: false,
-    }
+        king_layout: halfk::Layout::Squares,    }
 }
 
 /// Builds the engine-side network from a `VarStore` loaded with a psq_threats_screlu_hidden
@@ -392,15 +381,13 @@ pub fn hidden_beside_network_from(
         output,
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Untyped,
         pairwise,
         screlu: !pairwise,
         stack: None,
         material: None,
         halfk: false,
-        king_layout: halfk::Layout::Squares,
-        defence: false,
-    }
+        king_layout: halfk::Layout::Squares,    }
 }
 
 /// Builds the engine-side network from a `VarStore` loaded with a psq_threats_pairwise_material
@@ -441,15 +428,13 @@ pub fn material_network_from(
         output: Layer::default(),
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Untyped,
         pairwise: !screlu,
         screlu,
         stack: None,
         material: Some(material),
         halfk: false,
-        king_layout: halfk::Layout::Squares,
-        defence: false,
-    }
+        king_layout: halfk::Layout::Squares,    }
 }
 
 /// Builds the engine-side network from a `VarStore` loaded with a psq_threats_screlu_taper
@@ -481,15 +466,13 @@ pub fn taper_network_from(vs: &nn::VarStore, embedding_dim: i64, step: u64, lear
         output: Layer::default(),
         step,
         learning_rate,
-        threats: true,
+        threats: Threats::Untyped,
         pairwise: false,
         screlu: true,
         stack: None,
         material: Some(material),
         halfk: false,
-        king_layout: halfk::Layout::Squares,
-        defence: false,
-    }
+        king_layout: halfk::Layout::Squares,    }
 }
 
 /// The extraction: the transform (`transform_from`), its bias, each head layer and the output.
@@ -674,7 +657,7 @@ mod tests {
             stack_network_from(&vs, threats, 16, &[8, 8], 512, 1e-3).write(&path).expect("export should succeed");
             let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
             assert!(engine.stack.is_some() && engine.pairwise, "a stack export must load as a stack");
-            assert_eq!(engine.threats, threats, "{feature_set:?}");
+            assert_eq!(engine.threats.any(), threats, "{feature_set:?}");
 
             for fen in AGREEMENT_POSITIONS {
                 let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
@@ -706,7 +689,7 @@ mod tests {
 
         material_network_from(&vs, false, MATERIAL_BUCKETS, 16, 512, 1e-3).write(&path).expect("export should succeed");
         let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
-        assert!(engine.material.is_some() && engine.pairwise && engine.threats, "a material export must load as one");
+        assert!(engine.material.is_some() && engine.pairwise && engine.threats.any(), "a material export must load as one");
 
         for fen in AGREEMENT_POSITIONS {
             let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
@@ -738,7 +721,7 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), fattorini::nnue::FEATURE_SET_PSQ_THREATS_SCRELU_MATERIAL);
         let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
-        assert!(engine.material.is_some() && engine.screlu && !engine.pairwise && engine.threats, "a screlu material export must load as one");
+        assert!(engine.material.is_some() && engine.screlu && !engine.pairwise && engine.threats.any(), "a screlu material export must load as one");
 
         for fen in AGREEMENT_POSITIONS {
             let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
@@ -861,7 +844,7 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), fattorini::nnue::FEATURE_SET_PSQ_THREATS_SCRELU_KINGS);
         let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
-        assert!(engine.screlu && engine.threats && !engine.pairwise, "a kings export must load as one");
+        assert!(engine.screlu && engine.threats.any() && !engine.pairwise, "a kings export must load as one");
         assert_eq!(engine.stack.as_ref().map(|stack| stack.output.len()), Some(1));
 
         for fen in AGREEMENT_POSITIONS {
@@ -892,7 +875,7 @@ mod tests {
             assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), tag, "{kind}");
             let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
             assert!(
-                engine.screlu == !pairwise && engine.pairwise == pairwise && engine.threats && engine.hidden.len() == 1,
+                engine.screlu == !pairwise && engine.pairwise == pairwise && engine.threats.any() && engine.hidden.len() == 1,
                 "a {kind} hidden export must load as one"
             );
 
@@ -927,7 +910,7 @@ mod tests {
 
         psq_threats_network_from(&vs, false, 256, &[16], 512, 1e-3).write(&path).expect("export should succeed");
         let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
-        assert!(engine.threats && !engine.pairwise, "a psq_threats export must load as psq_threats");
+        assert!(engine.threats.any() && !engine.pairwise, "a psq_threats export must load as psq_threats");
 
         for fen in AGREEMENT_POSITIONS {
             let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
@@ -951,7 +934,7 @@ mod tests {
 
             psq_threats_network_from(&vs, true, embedding_dim, hidden_dims, 512, 1e-3).write(&path).expect("export should succeed");
             let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
-            assert!(engine.threats && engine.pairwise, "a psq_threats_pairwise export must load as both");
+            assert!(engine.threats.any() && engine.pairwise, "a psq_threats_pairwise export must load as both");
 
             for fen in AGREEMENT_POSITIONS {
                 let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
@@ -977,7 +960,7 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), fattorini::nnue::FEATURE_SET_PSQ_THREATS_SCRELU);
         let fattorini::nnue::Network::Psq(engine, _) = fattorini::nnue::Network::load(&path).expect("the export should load");
-        assert!(engine.threats && engine.screlu && !engine.pairwise, "a psq_threats_screlu export must load as one");
+        assert!(engine.threats.any() && engine.screlu && !engine.pairwise, "a psq_threats_screlu export must load as one");
 
         for fen in AGREEMENT_POSITIONS {
             let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");
@@ -1077,7 +1060,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), tag, "{layout:?}");
             let engine = load_psq(&path);
-            assert!(engine.halfk && engine.threats && engine.screlu != engine.pairwise, "a halfk export must load as one");
+            assert!(engine.halfk && engine.threats.any() && engine.screlu != engine.pairwise, "a halfk export must load as one");
             assert_eq!(engine.king_layout, layout);
             assert_eq!(engine.pairwise, pairwise);
             if counted {
@@ -1136,7 +1119,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), tag, "{layout:?}");
             let engine = load_psq(&path);
-            assert!(engine.halfk && engine.threats && engine.screlu && engine.defence, "{layout:?}: a defence export loads as one");
+            assert!(engine.halfk && engine.threats == Threats::Defence && engine.screlu, "{layout:?}: a defence export loads as one");
             assert_eq!(engine.king_layout, layout);
             for fen in AGREEMENT_POSITIONS {
                 let (board, _) = Board::from_fen(fen).expect("fixture FENs are valid");

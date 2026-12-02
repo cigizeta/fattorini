@@ -1,0 +1,161 @@
+# Typed threats in the engine: implementation plan
+
+Status: written 2026-12-02, for the developer to review; nothing applied. The design is
+typed-threats-engine.md; its decisions (both stages before any duel, the `Threats` enum, the
+trainer's row layout, tags 44 to 46) are not repeated here.
+
+## Prior art read (Stockfish master, 2026-12-02)
+
+Stockfish's `FullThreats` (`src/nnue/features/full_threats.cpp`, `position.h`) confirms the design's
+stage B and differs only in the features:
+
+- **Same mechanism:** `put_piece`, `remove_piece`, `move_piece` call `update_piece_threats` for each
+  elementary change, which records the piece's own attacks, the attackers of its square, and the
+  sliders whose rays through the square are discovered or blocked (`process_sliders`,
+  `ray_pass_bb`). Each record is (attacker piece, target piece, squares, add or remove), colour-blind,
+  mapped to each perspective's index later.
+- **Same accumulator** as the piece features, one pass (`apply_combined_features`). No cancellation
+  of a threat added and removed within one move: both are applied.
+- **Refresh:** the piece part from the refresh cache, the threats found from scratch and added on
+  top, as the design has it. Stockfish also carries threats over from the parent when only the king
+  bucket changes, not its mirror (`update_accumulator_hybrid`); not in this plan, a later optimization
+  if refreshes show in the profile.
+- **Different features, kept ours:** Stockfish drops king attackers and king targets, some
+  attacker and target pairs (a pawn only on knights and rooks), and one direction of same-type
+  pairs: 59,808 indices. Ours are every attack (full-threats.md), and the network is trained on them.
+- Stockfish updates lazily, at evaluation; ours stays eager, at the move (`update_accumulators`),
+  as every network today.
+
+## Stage A: correct, from scratch
+
+### Step 1: the `Threats` enum
+
+`PsqNetwork` and `QuantizedPsqNetwork`: `threats: bool` and `defence: bool` replaced by
+`threats: Threats` (`None`, `Untyped`, `Defence`, `Typed`). Every read of the two flags rewritten
+through it (`halfk_defence`, `halfk_state`, `threats_in_accumulator`, `validate`, `write_version`,
+`quantize`, `sample_for_tests`, smithy's exporters). No behaviour change.
+
+**Check:** tests and clippy clean; `bin/fattorini bench-network` on the champion and on a defence
+network, nodes/s within noise of before (the const-generic split of `update_from` stays, since a
+shared copy once cost the champion 2%).
+
+### Step 2: row indices `u32` in the engine
+
+`push_threat_rows`, `piece_square_active_rows`, `halfk_state_rows`, the refresh cache's `state`,
+`threat_rows_by_color`, `ChangedRows` and `diff_sorted_rows` carry `u32`. `update_i16_avx2` and
+`add_rows_saturating_i16_avx2` already take `usize` slices or are changed alike. The features module's
+`u16` functions for older kinds stay; their rows are widened where the engine collects them.
+
+**Check:** tests and clippy clean; `bench-network` on the champion within noise (the lists are short;
+twice the bytes should not show).
+
+### Step 3: the kind in the engine
+
+- **Tags:** `FEATURE_SET_HALFK_FULL_THREATS_SCRELU_HIDDEN` 44, `HALFK8_` 45, `HALFK10_` 46, a ninth
+  row of `HALFK_TAGS`; `feature_set_name`; `shape_of` gives `(layout.rows_with_full_threats(), 2)`.
+  Load refuses 44 and 46 by name ("built for 8 king buckets only").
+- **Rows:** `push_threat_rows` for `Threats::Typed` calls `full_threats::push_rows_from(board,
+  perspective, layout.full_threat_row(), mirrored, rows)`, no untyped or defence rows. Everything
+  that adds threat rows goes through it already: the float `PsqNetwork::add_threats`, the quantized
+  `refresh`, `evaluate_by_color_cp`, `threat_lanes_out_of_i16`.
+- **Where they are summed:** at evaluation, as the champion's (`threats_in_accumulator` false for
+  `Typed` in this stage): `i32`, saturated, exact.
+- **`halfk_state` true** for `Typed` (the network has the castling and en passant rows).
+- **Validate:** `Typed` is halfk, screlu, two hidden layers, a plain head, 8 king buckets.
+
+**Tests:** a tag-45 sample network round-trips through `write` and load; tags 44 and 46 refused;
+`push_threat_rows` for `Typed` equals `halfk::expand_with_full_threats`'s rows in the engine layout
+on the bench positions (the trainer's entry point, so the two layouts agree).
+
+### Step 4: the export in smithy
+
+- `export::halfk_full_network_from(vs, layout, embedding_dim, hidden_dims, step, learning_rate)`:
+  the piece rows folded with the halfk piece factor as `halfk_defence_network_from` does; the 4,096
+  untyped threat rows written as zeros; the state rows as they are; each typed row plus its factor
+  row (`full_threats::factor_row`, from `training_full_factor_row`); the factor rows themselves
+  dropped. Then the head.
+- `candidates.rs`: `FeatureSet::HalfKav2HmFull` exports through it, `QuantizedPsqNetwork::quantize`
+  first, as every halfk kind; `candidate_kind` names it. The refusal and its comment go, and the
+  "not yet exported" notes in `net_config.rs` and the config's comment are updated.
+
+**Tests:** smithy's float agreement test, as defence's: a small random checkpoint of the kind,
+smithy's forward against the exported `PsqNetwork::evaluate_pawns` on a handful of records, to
+float tolerance.
+
+### Step 5: stage A's readings (the developer, on the training attempt's checkpoint)
+
+Exported from a checkpoint of the running attempt with the existing export path (which command,
+checked while writing step 4, and given as a fenced block then), while it trains or after it ends:
+
+1. Quantized drift against float on the bench positions, mean and p99 cp, the champion's alongside.
+2. `threat_lanes_out_of_i16` over a set of positions (the bench's, or a duel's PGNs if a reader
+   exists then): for stage B's wrapping.
+3. `bin/fattorini bench-network` nodes/s, the champion beside it, one idle machine: the baseline.
+
+## Stage B: deltas from the move
+
+### Step 6: the deltas, in `features.rs`, without a network
+
+`full_threats::push_changes(board, op, changes)`: for one elementary operation (`Remove(piece,
+square)` or `Put(piece, square)`) on `board` as it stands, pushes every changed attack as
+`ThreatChange { attacker: Piece, from: Square, target: Piece, to: Square, added: bool }`:
+
+- the piece's own attacks on occupied squares (`attacks_of` with the current occupancy);
+- the attackers of the square (`attackers_to`, both colours, every type, kings included);
+- for each slider among them, the first piece beyond the square on its ray: gained on a remove,
+  lost on a put (`added` the opposite of the operation's).
+
+And `full_threats::push_move_changes(parent, ops, changes)`: applies the operations in order on a
+scratch copy of the occupancy and piece bitboards, calling `push_changes` before each. The
+operations come from `PieceChanges::of_move`, reordered so every remove precedes every put (castling
+in Chess960, where the king may land on the rook's square, needs it; standard chess does not mind).
+
+A `ThreatChange` becomes a perspective's row through the same orientation, mirror and
+`full_threats::row` as `push_rows_from`, one shared helper, so the two cannot disagree.
+
+**Tests (the core of stage B):** along random games from the bench positions, every legal move
+including captures, promotions, castling, en passant, checks and king moves: the move's changes as a
+multiset of rows, for both perspectives and both mirrors, equal `push_rows_from(child)` minus
+`push_rows_from(parent)` as multisets. Plus hand cases: a rook discovered by a moving bishop, a
+slider blocked by the piece put, a capture by a slider along its own ray, en passant opening a
+rank.
+
+### Step 7: typed threats in the accumulator
+
+- `threats_in_accumulator` true for `Typed`: `refresh_by_color` adds the typed rows with the pieces,
+  wrapping, and `evaluate_by_color_cp` reads the accumulators alone.
+- `update_from` gains a third shape for `Typed`, its own monomorphized copy so the champion's stays
+  untouched: the move's `ThreatChange`s computed once (step 6), mapped to each perspective's rows,
+  appended to `changes.added` and `changes.removed`, one `update_i16_avx2` pass. A perspective
+  refreshed by its king (bucket or mirror) adds its typed rows from scratch on top of the cache, as
+  defence's path does. A null move changes nothing.
+- The search's per-ply `threat_rows` stay empty for `Typed` (they serve defence's diffing only).
+- The changed-row buffers: `MAX_CHANGED_ROWS` (16) is the piece rows' bound; the typed changes get
+  their own buffer of 256 a perspective, with a `debug_assert` on its use, Stockfish's
+  `MaxActiveDimensions`.
+- A `node-stats` counter of typed changes a move, for the design's estimate (6 to 12 a quiet move).
+
+**Tests:** along random games, the incremental accumulators equal `refresh_by_color` bit for bit,
+on a sample `Typed` network; the existing exactness tests still pass for every other kind.
+
+### Step 8: stage B's readings (the developer)
+
+1. The changes a move, from the counter, on the bench.
+2. `nnue_bench` and `bench-network` nodes/s: stage B against step 5's baseline and the champion,
+   the same idle machine; against the design's prediction (about 1.1M to 1.2M against 1.59M).
+3. If `threat_lanes_out_of_i16` (step 5) was not negligible, stop here: the bound needs its design.
+
+## Then
+
+The duels against the champion, both `@untuned`: depth 9, then 10+0.1 (typed-threats-engine.md).
+Each step's tests and clippy clean before the next; the developer commits between steps.
+
+## Run log
+
+**2026-12-02, step 1 written** (not yet compiled): `nnue::Threats` (`None`, `Untyped`, `Defence`;
+`Typed` comes with step 3), `PsqNetwork::threats` and `QuantizedPsqNetwork::threats` of that type,
+`defence` gone from both; `push_threat_rows` takes the `Threats`; the loader, smithy's exporters
+and their tests, `nnue_bench` and the engine's tests rewritten through it (`threats.any()` where a
+flag was read). No behaviour change intended. Tests (both crates) and clippy clean the same day
+(the developer). Its speed check deferred, no idle machine: steps 1 and 2 measured together against
+c1dc99a, the commit before step 1, once one is idle.

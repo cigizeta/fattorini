@@ -23,7 +23,7 @@ tune:
   length: default
   control: 10+0.1
 
-# The network: (100124 -> 512) x 2, each lane squared after the clip, -> 16 -> 32 -> 1; in training
+# The network: (100,124 +> 512) * 2 -> 16 -> 32 -> 1, each lane squared after the clip; in training
 # 117212 rows: halfk's piece rows, the untyped threat rows (never active), the factor's, the 12
 # castling and en passant rows, the 90,384 typed threat rows, then their 16,384 factor rows.
 # The networks' unit: Elo's, files of format version 3.
