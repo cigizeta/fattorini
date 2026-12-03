@@ -17,8 +17,8 @@
 use tch::nn;
 use tch::Tensor;
 
-use super::net_config::{Architecture, ArchitectureKind};
-use super::nnue_network::bce_loss;
+use super::net_config::{Architecture, Transformer};
+use super::network_model::bce_loss;
 use super::transformer_batch::TransformerBatch;
 use fattorini::labels::S_PAWNS;
 use super::transformer_vocab::VOCAB_SIZE;
@@ -163,12 +163,12 @@ pub struct TransformerNetwork {
 }
 
 impl TransformerNetwork {
-    /// Panics if `architecture.kind` isn't `Transformer`: a caller bug.
+    /// Panics if `architecture` isn't the transformer: a caller bug.
     pub fn new(vs: &nn::Path, architecture: &Architecture) -> TransformerNetwork {
-        let ArchitectureKind::Transformer { num_layers, num_heads, feedforward_dim } = &architecture.kind else {
-            panic!("TransformerNetwork::new requires architecture.kind to be transformer");
+        let Architecture::Transformer(Transformer { embedding_dim, value_head, num_layers, num_heads, feedforward_dim }) = architecture else {
+            panic!("TransformerNetwork::new requires the transformer's architecture");
         };
-        let embedding_dim = architecture.embedding_dim();
+        let embedding_dim = *embedding_dim;
         let embeddings = Embeddings::new(&(vs / "embeddings"), VOCAB_SIZE as i64, embedding_dim);
         let blocks = (0..*num_layers)
             .map(|i| TransformerBlock::new(&(vs / format!("block{i}")), embedding_dim, *num_heads, *feedforward_dim))
@@ -177,7 +177,7 @@ impl TransformerNetwork {
         let value_head = ValueHead::with_config(
             &(vs / "value_head"),
             embedding_dim,
-            architecture.value_head_hidden_dim(),
+            &value_head.hidden_dim,
             Activation::Relu,
             linear_config,
         );
@@ -195,7 +195,7 @@ impl TransformerNetwork {
         self.value_head.forward(&cls)
     }
 
-    /// The loss one training step descends: `nnue_network::bce_loss` on `forward`, against the
+    /// The loss one training step descends: `network_model::bce_loss` on `forward`, against the
     /// batch's labels, in Elo's unit.
     pub fn training_loss(&self, batch: &TransformerBatch) -> Tensor {
         bce_loss(&self.forward(batch), &batch.labels, S_PAWNS)
@@ -340,12 +340,13 @@ mod tests {
     }
 
     fn sample_architecture() -> super::super::net_config::Architecture {
-        super::super::net_config::Architecture {
-            embedding_dim: Some(16),
-            value_head: Some(super::super::net_config::ValueHeadConfig { hidden_dim: vec![8, 8] }),
-            king_buckets: None,
-            kind: super::super::net_config::ArchitectureKind::Transformer { num_layers: 2, num_heads: 4, feedforward_dim: 32 },
-        }
+        super::super::net_config::Architecture::Transformer(Transformer {
+            embedding_dim: 16,
+            value_head: super::super::net_config::ValueHeadConfig { hidden_dim: vec![8, 8] },
+            num_layers: 2,
+            num_heads: 4,
+            feedforward_dim: 32,
+        })
     }
 
     fn sample_batch(attention: super::super::net_config::Attention) -> TransformerBatch {

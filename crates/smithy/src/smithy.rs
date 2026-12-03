@@ -72,16 +72,15 @@ use super::{book, book_scores, freeze, lc0, pesto, polyline, tasks};
 
 use super::bucketed_train_stream::BucketedTrainStream;
 use super::grouped_test_set::GroupedTestSet;
-use super::net_config::{self, ArchitectureKind, NetConfig};
+use super::net_config::{self, NetConfig};
 use super::{transformer_batch, transformer_network};
 use super::pgn_stream::StreamFile;
 use super::buckets::{self, BucketStream, LabelSet, Labelling, Prepared};
 use super::pgn_train_stream;
 use super::train_stream::BatchSource;
-use super::candidates::feature_set_for;
 use super::budget::Budget;
 use super::training::{self, open_one_arm, Arm, RunParts};
-use super::{batch, candidates, checkpoint_store, nnue_network, round, round_robin};
+use super::{candidates, checkpoint_store, network_batch, network_model, round, round_robin};
 
 const PREFIX: &str = "smithy";
 
@@ -3710,8 +3709,7 @@ impl Attempt<'_> {
     /// random initialisation. Says which.
     fn seed(&self, vs: &mut tch::nn::VarStore, teacher_vs: &str) {
         if Path::new(teacher_vs).exists() {
-            // Through the transform's upgrade: a teacher may predate the table (`load_store`).
-            nnue_network::load_store(vs, teacher_vs).unwrap_or_else(|message| panic!("{message}"));
+            network_model::load_store(vs, teacher_vs).unwrap_or_else(|message| panic!("{message}"));
             log::info!("training: starting from the teacher, {teacher_vs}");
         } else if let Some(source) = self.config.source {
             log::info!("training: starting from random weights ({})", source.corpus());
@@ -3758,7 +3756,7 @@ impl Attempt<'_> {
         }
         let test = TestSet::of(self.config, &self.dirs, generation)?;
         let config = self.net;
-        let transformer = matches!(config.architecture.kind, ArchitectureKind::Transformer { .. });
+        let transformer = matches!(config.architecture, net_config::Architecture::Transformer(_));
         // Every architecture trains on its training set fully shuffled (`buckets.rs`), scattered here first: once for
         // a source's corpus, shared by every forge of that source; per generation for self-play. A disposable local cache, outside the attempt's directory, so
         // the archive never moves it; an attempt's older generations' buckets go.
@@ -3871,14 +3869,16 @@ impl Attempt<'_> {
                 transformer_batch::HostTransformerBatch::bytes, finish, &after_round, stop,
             )
         } else {
-            let feature_set = feature_set_for(&config.architecture);
+            let net_config::Architecture::Nnue(architecture) = &config.architecture else {
+                unreachable!("the transformer's branch is above")
+            };
             let to_batch = round::BatchBuilder {
-                prepare: |records: &[CacheRecord]| batch::host_batch(records, feature_set),
-                upload: |host: &batch::HostBatch| batch::upload(host, device),
+                prepare: |records: &[CacheRecord]| network_batch::host_batch(records, architecture),
+                upload: |host: &network_batch::HostBatch| network_batch::upload(host, device),
             };
             let open = |budget: Budget, arm: &Arm| {
                 let vs = tch::nn::VarStore::new(device);
-                let network = nnue_network::Network::of(&vs.root(), feature_set, &config.architecture).with_s(config.s_pawns());
+                let network = network_model::Network::new(&vs.root(), architecture).with_s(config.s_pawns());
                 let bounds = network.weight_bounds();
                 open_one_arm(config, budget, arm, network, vs, bounds, starting_weights)
             };
@@ -3888,7 +3888,7 @@ impl Attempt<'_> {
                     .unwrap_or_else(|message| panic!("{message}"))
             };
             training::train(
-                config, parts, train_rows, &mut test_readers, open, stream_from, &to_batch, batch::HostBatch::bytes,
+                config, parts, train_rows, &mut test_readers, open, stream_from, &to_batch, network_batch::HostBatch::bytes,
                 finish, &after_round, stop,
             )
         };
@@ -3964,6 +3964,15 @@ impl Attempt<'_> {
         let dir = self.dirs.run(state.generation);
         if candidates::read_candidate_step(&dir).is_ok() {
             return Ok(Ended::Done);
+        }
+        // The candidates are format version 4 files (`fattorini::network::file`), which the engine does
+        // not read yet: the attempt stops here, its phase saved, and resumes here once it does.
+        if matches!(self.net.architecture, net_config::Architecture::Nnue(_)) {
+            return Err(format!(
+                "{}: the round robin waits for an engine that reads format version 4 networks; the candidates are \
+                 exported, and the attempt resumes at its round robin",
+                self.name
+            ));
         }
         let listed = candidates::read_budget_candidates(&dir)?;
         let players: Vec<(String, String)> = listed
@@ -4448,7 +4457,7 @@ fn record_corpus(dirs: &Dirs, source: Source, training_positions: u64, test_posi
 /// Whether the engine can play `net`'s candidates: every architecture but the transformer, until
 /// MCTS.
 fn engine_plays(net: &NetConfig) -> bool {
-    !matches!(net.architecture.kind, ArchitectureKind::Transformer { .. })
+    !matches!(net.architecture, net_config::Architecture::Transformer(_))
 }
 
 /// A test set held in memory, swept in order.
@@ -5689,10 +5698,9 @@ mod tests {
         std::fs::remove_file(&path).ok();
     }
 
-    /// A config's unit gives its S and its networks' format version; without one it is `lc0`; an
-    /// unknown unit is an error.
+    /// An NNUE config is Elo's whether it writes the unit or not; `lc0` and an unknown unit are errors.
     #[test]
-    fn a_config_s_unit_gives_its_s_and_version_and_is_lc0_unless_written() {
+    fn an_nnue_config_is_elos_and_refuses_another_unit() {
         fattorini::pipeline::repository_root::enter_for_tests();
         let text = PESTO_FORGE.lines().filter(|line| !line.starts_with("unit:")).collect::<Vec<_>>().join("\n");
         let dir = std::env::temp_dir().join(format!("smithy-unit-config-{}", std::process::id()));
@@ -5702,12 +5710,11 @@ mod tests {
             std::fs::write(&path, format!("{text}\n{}", unit.map_or(String::new(), |unit| format!("unit: {unit}\n")))).unwrap();
             load_config(&path).map(|(_, net)| net)
         };
-        let old = net_with(None).unwrap();
-        assert_eq!((old.unit(), old.s_pawns(), old.network_version()), (net_config::Unit::Lc0, fattorini::labels::OLD_S_PAWNS, 2));
-        let lc0 = net_with(Some("lc0")).unwrap();
-        assert_eq!((lc0.unit(), lc0.network_version()), (net_config::Unit::Lc0, 2));
-        let elo = net_with(Some("elo")).unwrap();
-        assert_eq!((elo.unit(), elo.s_pawns(), elo.network_version()), (net_config::Unit::Elo, fattorini::labels::S_PAWNS, 3));
+        for unit in [None, Some("elo")] {
+            let net = net_with(unit).unwrap();
+            assert_eq!((net.unit(), net.s_pawns(), net.network_version()), (net_config::Unit::Elo, fattorini::labels::S_PAWNS, 3), "{unit:?}");
+        }
+        assert!(net_with(Some("lc0")).unwrap_err().contains("unit: lc0 is refused"));
         assert!(net_with(Some("pawns")).is_err(), "an unknown unit");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -5765,21 +5772,23 @@ mod tests {
     }
 
     #[test]
-    fn a_config_of_a_kind_this_binary_does_not_know_is_an_error_not_a_panic() {
-        // The server reads every config in `configs/`: one written for a newer binary must leave it
-        // running, that config simply not a forge to it.
+    fn a_config_this_binary_does_not_know_is_an_error_not_a_panic() {
+        // The server reads every config in `configs/`: one written for a newer binary, or an older one,
+        // must leave it running, that config simply not a forge to it.
         fattorini::pipeline::repository_root::enter_for_tests();
         let text = PESTO_FORGE;
-        let (kind, unknown) = ("kind: psq_threats_screlu", "kind: a_kind_from_the_future");
-        assert!(text.contains(kind), "the fixture's kind line");
+        let core = "core: psq";
+        assert!(text.contains(core), "the fixture's core line");
         let dir = std::env::temp_dir().join(format!("smithy-unknown-kind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml").to_str().unwrap().to_string();
-        std::fs::write(&path, text.replace(kind, unknown)).unwrap();
-        let loaded = std::panic::catch_unwind(|| load_config(&path));
+        for (replacement, expected) in [("core: a_core_from_the_future", "a_core_from_the_future"), ("kind: psq_threats_screlu", "is retired")] {
+            std::fs::write(&path, text.replace(core, replacement)).unwrap();
+            let loaded = std::panic::catch_unwind(|| load_config(&path));
+            let message = loaded.expect("no panic").expect_err(replacement);
+            assert!(message.contains(expected), "{message}");
+        }
         std::fs::remove_dir_all(&dir).ok();
-        let message = loaded.expect("no panic").expect_err("an unknown kind");
-        assert!(message.contains("a_kind_from_the_future"), "{message}");
     }
 
     #[test]
@@ -5925,20 +5934,20 @@ mod tests {
         dir
     }
 
-    /// A PeSTO forge config in the format this build reads, `pesto-psq-threats-screlu`'s figures: the
-    /// tests' own, so they never depend on `configs/`, whose files change with the network
-    /// simplification (2026-12-03).
+    /// A PeSTO forge config in the format this build reads, psq_v1's network: the tests' own, so they
+    /// never depend on `configs/`.
     const PESTO_FORGE: &str = "training_positions: 1073741824\ntest_positions: 4194304\nround_robin_pairs: 400\ngate_elo_d: 35\n\
-        tune:\n  length: default\n  control: 10+0.1\nunit: lc0\nlabels: pesto\n\
-        architecture:\n  kind: psq_threats_screlu\n  embedding_dim: 256\n  value_head:\n    hidden_dim: []\n\
+        tune:\n  length: default\n  control: 10+0.1\nunit: elo\nlabels: pesto\n\
+        architecture:\n  core: psq\n  threats: true\n  embedding_dim: 256\n  transform_output: screlu\n  \
+        head:\n    hidden_dim: []\n    piece_counts: false\n\
         training:\n  training_batch_size: 4096\n  test_batch_size: 16384\n  steps_per_round: 4096\n  epochs: 4\n  \
         learning_rate: [1.0e-3, 1.0e-5]\n  warmup_rounds: 1\n";
 
-    /// An Lc0 forge config in the format this build reads, the champion's figures
-    /// (`lc0-halfk-threats-screlu-hidden-512-8-budget`), for the same reason.
+    /// An Lc0 forge config in the format this build reads, halfk_v1's network, for the same reason.
     const LC0_FORGE: &str = "training_positions: 1073741824\ntest_positions: 4194304\nround_robin_pairs: 400\ngate_elo_d: 35\n\
-        tune:\n  length: default\n  control: 10+0.1\nunit: lc0\nlabels: lc0\n\
-        architecture:\n  kind: halfk_threats_screlu_hidden\n  king_buckets: 8\n  embedding_dim: 512\n  value_head:\n    hidden_dim: [16, 32]\n\
+        tune:\n  length: default\n  control: 10+0.1\nunit: elo\nlabels: lc0\n\
+        architecture:\n  core: halfk\n  king_buckets: 8\n  threats: true\n  embedding_dim: 512\n  transform_output: screlu\n  \
+        head:\n    hidden_dim: [16, 32]\n    piece_counts: false\n\
         training:\n  training_batch_size: 8192\n  test_batch_size: 16384\n  steps_per_round: 4096\n  epochs: 4\n  \
         learning_rate: [1.0e-3, 1.0e-5]\n  warmup_rounds: 1\n";
 
@@ -5984,17 +5993,11 @@ mod tests {
     }
 
     #[test]
-    fn the_committed_configs_are_the_sources_and_the_simplified_networks_not_read_yet() {
+    fn the_committed_configs_are_the_sources_and_the_simplified_networks_forges() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        // `lc0-psq-v1` and `lc0-halfk-v1` are written in the simplified architecture's keys (`core`,
-        // `threats`, `head`), which this build does not read yet: an error, never a panic, so the
-        // server listing `configs/` keeps running. The network simplification's trainer step makes
-        // them load, and this test then says every committed forge config loads.
         for name in ["lc0-psq-v1", "lc0-halfk-v1"] {
-            let path = preprocessing_config::net_config_path(name);
-            let loaded = std::panic::catch_unwind(|| load_config(&path).map(|_| ()));
-            assert!(matches!(loaded, Ok(Err(_))), "{name}: an error, not a panic, not a config read");
-            assert!(!is_forge_config(name), "{name}");
+            load_config(&preprocessing_config::net_config_path(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(is_forge_config(name), "{name}");
         }
         for name in ["lc0", "pesto"] {
             assert!(load_config(&preprocessing_config::net_config_path(name)).is_err(), "{name}");
@@ -6127,7 +6130,8 @@ mod tests {
     #[test]
     fn a_forge_config_is_one_file_of_forge_keys_and_network_sections() {
         let dir = scratch("one-file-config");
-        let network = "labels: lc0\narchitecture:\n  kind: psq\n  embedding_dim: 8\n  value_head:\n    hidden_dim: []\n\
+        let network = "labels: lc0\narchitecture:\n  core: psq\n  threats: false\n  embedding_dim: 8\n  transform_output: screlu\n  \
+                       head:\n    hidden_dim: []\n    piece_counts: false\n\
                        training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
                        warmup_rounds: 0\n  epochs: 1\n";
         let forge = "test_positions: 1\nround_robin_pairs: 1\ngate_elo_d: 35\n\

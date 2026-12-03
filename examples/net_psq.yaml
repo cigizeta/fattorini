@@ -1,11 +1,14 @@
-# (780 -> 256) x 2 -> 1: 768 piece-square rows plus castling rights and the en passant file, seen
-# from both sides through one shared transform of width 256, concatenated to 512, straight to the
-# output.
+# (91,164 +> 256) * 2 -> 1, screlu: psq's 768 piece rows, the 12 castling and en passant rows and
+# the 90,384 typed threat rows, seen from both sides through one shared table of width 256, each lane
+# clipped and squared, joined to 512, straight to the output.
 architecture:
-  kind: psq
+  core: psq
+  threats: true
   embedding_dim: 256
-  value_head:
+  transform_output: screlu
+  head:
     hidden_dim: []
+    piece_counts: false
 
 training:
   # A budget of 4 passes over the training set: after the warmup the rate falls geometrically from

@@ -1,6 +1,6 @@
-//! The simplified network in training: one model, built from `fattorini::network::spec::Architecture`,
-//! reading `network_batch::Batch`. Built beside the older `nnue_network.rs` until the trainer switches
-//! to it, which then removes the older one.
+//! The NNUE network in training: one model, built from `fattorini::network::spec::Architecture`,
+//! reading `network_batch::Batch`; and what every network's training shares, the loss and loading a
+//! checkpoint.
 //!
 //! The forward pass, in the spec's order:
 //!
@@ -13,17 +13,50 @@
 //!    tensor `[sets, out, in]`, a weight set per piece-count set (`Architecture::head_sets`, 1 without
 //!    piece counts), each position through its own set's.
 
-// Until the trainer switches to it, some of its methods have no caller, in tests either.
-#![allow(dead_code)]
-
 use tch::{nn, Kind, Tensor};
 
 use super::network_batch::Batch;
-use super::nnue_network::{bce_loss, score, TRANSFORM_BOUNDS};
 use fattorini::labels::S_PAWNS;
 use fattorini::network::file;
 use fattorini::network::rows::factor_row;
 use fattorini::network::spec::{Architecture, Core, TransformOutput};
+
+/// The loss every network trains on, from its evaluation in pawns and the label `t` in `[-1, 1]`:
+/// the binary cross entropy of `sigma(y / S)` against the expected score `(t + 1) / 2`, computed from
+/// the logit `y / S` for numerical stability. Its gradient on the pawns is `(sigma(y / S) - (t + 1) / 2)
+/// / S`: bounded, never zero while the prediction is wrong, so every position keeps a gradient, and a
+/// decisive label (`t = ±1`) pushes the output ever more weakly as it grows, never to a finite optimum.
+/// S is the attempt's unit in pawns, `s_pawns`. The transformer trains on it too.
+pub fn bce_loss(pawns: &Tensor, label: &Tensor, s_pawns: f64) -> Tensor {
+    (pawns / s_pawns).binary_cross_entropy_with_logits(&((label + 1.0) / 2.0), None::<Tensor>, None::<Tensor>, tch::Reduction::Mean)
+}
+
+/// The bound the transform, weights and bias, is kept within in training, so that the engine's `i16`
+/// quantization can never refuse it (the developer, 2026-11-16: safety by construction). An exported
+/// row is its trained row plus its factor row, so a lane of a few dozen active rows reaches a few
+/// dozen times twice the bound; trained weights stay far below it, so the bound guarantees without
+/// regularising.
+pub const TRANSFORM_BOUND: f64 = 1.5;
+
+/// The transform's parameters by name, and their bound (`Network::weight_bounds`).
+pub const TRANSFORM_BOUNDS: [(&str, f64); 2] = [("transform.table", TRANSFORM_BOUND), ("transform.bias", TRANSFORM_BOUND)];
+
+/// Loads the checkpoint at `path` into `vs`: every variable of `vs` copied from its name, a missing or
+/// misshapen one an error. Every checkpoint, the transformer's too, is loaded through it.
+pub fn load_store(vs: &mut nn::VarStore, path: &str) -> Result<(), String> {
+    let tensors: std::collections::HashMap<String, Tensor> =
+        Tensor::load_multi(path).map_err(|error| format!("failed to load {path}: {error}"))?.into_iter().collect();
+    tch::no_grad(|| {
+        for (name, mut variable) in vs.variables() {
+            let loaded = tensors.get(&name).ok_or_else(|| format!("{path} has no {name}"))?;
+            if loaded.size() != variable.size() {
+                return Err(format!("{path}: {name} is {:?}, the network's {:?}", loaded.size(), variable.size()));
+            }
+            variable.copy_(loaded);
+        }
+        Ok(())
+    })
+}
 
 /// The fan-in a fresh transform is drawn for, whatever its real row count: 4,876, the old psq_threats
 /// table's width, which the champion's start was scaled to. Drawn at a table's own training rows
@@ -123,10 +156,6 @@ impl Network {
         self
     }
 
-    pub fn architecture(&self) -> &Architecture {
-        &self.architecture
-    }
-
     /// The parameters training keeps within a bound (`AdamW::bound`), by name: the transform alone,
     /// so the engine's `i16` quantization can never refuse it. The head is not bounded: how the
     /// engine quantizes it is the engine's step to decide.
@@ -138,11 +167,6 @@ impl Network {
     /// the batch's labels, in this network's unit.
     pub fn loss(&self, batch: &Batch) -> Tensor {
         bce_loss(&self.pawns(batch), &batch.labels, self.s_pawns)
-    }
-
-    /// The label-space prediction, `score(pawns)`: `[positions, 1]`.
-    pub fn forward(&self, batch: &Batch) -> Tensor {
-        score(&self.pawns(batch))
     }
 
     /// The evaluation in pawns, from the side to move's view: `[positions, 1]`, unbounded.

@@ -1,6 +1,5 @@
-//! One batch of the simplified network (`fattorini::network`): each position's training rows, for
-//! the side to move and then the other side, and the head's piece-count set. Built beside the older
-//! `batch.rs` until the trainer switches to it, which then removes the older one.
+//! One batch of the NNUE network (`fattorini::network`): each position's training rows, for the side
+//! to move and then the other side, and the head's piece-count set.
 //!
 //! **Packing.** The rows of a bag (one perspective of one position) are written as plain row numbers
 //! (`u32`), with the bag's length beside them; never as one flat index `row * width + feature`,
@@ -11,8 +10,6 @@
 //! other, the side to move's bags first, then the other side's; and `offsets`, where each bag starts.
 //! Every active row's value is 1: a position never holds one row twice (each square holds one
 //! piece, and two typed threats of one position never share a factor).
-
-#![cfg_attr(not(test), allow(dead_code))]
 
 use tch::{Device, Kind, Tensor};
 

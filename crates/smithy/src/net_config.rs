@@ -1,22 +1,21 @@
-//! `net.yaml`'s own schema, parsed via `serde`/`serde_yaml` rather than a hand-rolled parser --
-//! unlike FEN (this project's own domain-specific format, CLAUDE.md rule 1's exact reason to
-//! hand-write it), YAML is a generic, well-established format with a mature library already
-//! available.
-//!
 //! The network's sections of a forge config, `configs/<name>.yaml` (`preprocessing_config::net_config_path`),
-//! one file holding the forge's own keys beside them (the smithy's `load_config`). One shared
-//! schema for every architecture this project trains (NNUE's three kinds and the transformer
-//! alike), not two
-//! disjoint schemas picked by argument shape: `architecture.kind` is the one tag a reader (or
-//! `main.rs`) checks to know both which concrete network this file describes and which of
-//! `Architecture`'s own further fields (`num_layers`/`num_heads`/`feedforward_dim`) are
-//! even present. Fields genuinely shared by every kind (`embedding_dim`, `value_head`, and every
-//! `training` field) sit at the common level instead of being duplicated once per kind. See
-//! `examples/net_transformer.yaml`/`net_psq.yaml` for worked examples.
+//! one file holding the forge's own keys beside them (the smithy's `load_config`), parsed via
+//! `serde`/`serde_yaml`: YAML is a generic, well-established format with a mature library, unlike
+//! FEN, which this project writes by hand.
+//!
+//! `architecture` is one of two things:
+//!
+//! - **An NNUE network,** the simplified engine's (`fattorini::network::spec::Architecture`), by its
+//!   keys: `core`, `king_buckets` (halfk only), `threats`, `embedding_dim`, `transform_output`, and
+//!   `head` with `hidden_dim` and `piece_counts`. See `examples/net_psq.yaml`.
+//! - **The transformer,** `kind: transformer` and its own fields, unchanged until the MCTS work
+//!   resumes it. See `examples/net_transformer.yaml`.
+//!
+//! Any other `kind:` is refused: the key named the older kinds, which the simplification removed.
 
 use serde::Deserialize;
 
-use super::stack_head::HeadShape;
+use fattorini::network::spec::{self, Core, Head, TransformOutput};
 
 /// One network's settings, grouped the way its sections are: `architecture` and `training` are
 /// everything training reads (split between the model's own shape and how it's optimized).
@@ -24,11 +23,10 @@ use super::stack_head::HeadShape;
 pub struct NetConfig {
     pub architecture: Architecture,
     pub training: Training,
-    /// The networks' unit, the S the loss reads the output through and the format version an export
-    /// writes: `elo` (`labels::S_PAWNS`, version 3) or `lc0` (`labels::OLD_S_PAWNS`, version 2), the
-    /// latter only until every network is retrained under Elo's. Absent, it is `lc0` (the developer,
-    /// 2026-11-25): so the frozen copy of every attempt begun before the key continues under the old
-    /// S; every config in `configs/` writes its unit, new ones `elo`.
+    /// The networks' unit, the S the loss reads the output through: `elo` (`labels::S_PAWNS`) or
+    /// `lc0` (`labels::OLD_S_PAWNS`). An NNUE network is always Elo's (`unit`): the simplified file
+    /// carries no unit, and `read` refuses `lc0` for one. The transformer keeps the key as it was,
+    /// `lc0` when absent.
     #[serde(default)]
     pub unit: Option<Unit>,
 }
@@ -44,9 +42,13 @@ pub enum Unit {
 }
 
 impl NetConfig {
-    /// The unit this config trains in: its own, or `lc0` for a config written before the key.
+    /// The unit this config trains in: Elo's for an NNUE network; the transformer's own, or `lc0`
+    /// for a config written before the key.
     pub fn unit(&self) -> Unit {
-        self.unit.unwrap_or(Unit::Lc0)
+        match self.architecture {
+            Architecture::Nnue(_) => Unit::Elo,
+            Architecture::Transformer(_) => self.unit.unwrap_or(Unit::Lc0),
+        }
     }
 
     /// The unit's S, in pawns.
@@ -66,7 +68,8 @@ impl NetConfig {
         }
     }
 
-    /// The format version a network trained under this config is written as.
+    /// The older format version a teacher in this config's unit was written as: what the self-play
+    /// teacher's unit check compares against until the engine reads the simplified files.
     pub fn network_version(&self) -> u32 {
         match self.unit() {
             Unit::Lc0 => fattorini::nnue::OLD_LOGISTIC_VERSION,
@@ -75,304 +78,133 @@ impl NetConfig {
     }
 }
 
-/// The model's own shape. `embedding_dim` and `value_head` belong to every kind: each ends in the
-/// same value-head MLP shape (`value_head.rs`) fed from some accumulator or embedding of this width.
-/// `load` requires both; read them through `embedding_dim()` and `value_head_hidden_dim()`. `kind` decides which concrete network
-/// this describes, and, for `Transformer`, which further fields exist alongside these two.
+/// The model's shape: an NNUE network or the transformer.
 #[derive(Deserialize)]
-pub struct Architecture {
-    #[serde(default)]
-    pub(super) embedding_dim: Option<i64>,
-    #[serde(default)]
-    pub(super) value_head: Option<ValueHeadConfig>,
-    /// A halfk kind's king buckets, 32, 8 or 10 (`halfk::Layout`); 32 when absent, every config
-    /// before them. Refused on any other kind.
-    #[serde(default)]
-    pub(super) king_buckets: Option<usize>,
-    #[serde(flatten)]
-    pub kind: ArchitectureKind,
+#[serde(try_from = "serde_yaml::Value")]
+pub enum Architecture {
+    Nnue(spec::Architecture),
+    Transformer(Transformer),
 }
 
-/// The derived form, `king_buckets` written only when set: `attempt_config.txt` freezes this text
-/// (`lockstep`), so an attempt begun before the field existed reads the same and resumes, while one of
-/// 8 or 10 buckets records them and never resumes as another layout.
+/// The text `attempt_config.txt` freezes (`lockstep`), so that an attempt never resumes as another
+/// network: an NNUE network's core and notation, `halfk 8, (96,028 +> 512) * 2 -> 16 -> 32 -> 1,
+/// screlu`; the transformer's fields.
 impl std::fmt::Debug for Architecture {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut fields = formatter.debug_struct("Architecture");
-        fields.field("embedding_dim", &self.embedding_dim).field("value_head", &self.value_head);
-        if let Some(buckets) = self.king_buckets {
-            fields.field("king_buckets", &buckets);
-        }
-        fields.field("kind", &self.kind).finish()
-    }
-}
-
-impl Architecture {
-    /// The king layout `king_buckets` names, `Squares` when absent. `load` has checked it.
-    pub fn king_layout(&self) -> fattorini::features::halfk::Layout {
-        self.king_buckets
-            .map(|buckets| fattorini::features::halfk::Layout::of_buckets(buckets).expect("king_buckets is 32, 8 or 10, checked by load"))
-            .unwrap_or(fattorini::features::halfk::Layout::Squares)
-    }
-
-    /// Whether this is one of the halfk kinds.
-    pub fn halfk(&self) -> bool {
-        matches!(
-            self.kind,
-            ArchitectureKind::HalfkThreatsScrelu
-                | ArchitectureKind::HalfkThreatsScreluHidden
-                | ArchitectureKind::HalfkThreatsPairwiseHidden
-                | ArchitectureKind::HalfkThreatsPairwiseDual
-                | ArchitectureKind::HalfkThreatsPairwiseDualCount
-                | ArchitectureKind::HalfkThreatsScreluDual
-                | ArchitectureKind::HalfkThreatsScreluHiddenCount
-                | ArchitectureKind::HalfkThreatsScreluHiddenDefence
-                | ArchitectureKind::HalfkFullThreatsScreluHidden
-        )
-    }
-
-    /// The accumulator or embedding width. `load` has checked it is present.
-    pub fn embedding_dim(&self) -> i64 {
-        self.embedding_dim.expect("every kind has an embedding_dim, checked by load")
-    }
-
-    /// The value head's hidden widths, in order. `load` has checked it is present.
-    pub fn value_head_hidden_dim(&self) -> &[i64] {
-        &self.value_head.as_ref().expect("every kind has a value_head, checked by load").hidden_dim
-    }
-
-    /// Whether each perspective's clipped transform is split in two halves multiplied element-wise
-    /// before the head (`PsqPairwise`, `PsqThreatsPairwise`, and the stacks, which build on them).
-    pub fn pairwise(&self) -> bool {
-        matches!(
-            self.kind,
-            ArchitectureKind::PsqPairwise
-                | ArchitectureKind::PsqThreatsPairwise
-                | ArchitectureKind::PsqStack
-                | ArchitectureKind::PsqThreatsStack
-                | ArchitectureKind::PsqThreatsPairwiseMaterial
-                | ArchitectureKind::PsqThreatsPairwiseHidden
-                | ArchitectureKind::HalfkThreatsPairwiseHidden
-                | ArchitectureKind::HalfkThreatsPairwiseDual
-                | ArchitectureKind::HalfkThreatsPairwiseDualCount
-        )
-    }
-
-    /// Whether each perspective's clipped transform is squared lane by lane before the head
-    /// (`PsqThreatsScrelu`, `PsqThreatsScreluMaterial`, `PsqThreatsScreluPhase`,
-    /// `PsqThreatsScreluCount`, `PsqThreatsScreluTaper`, `PsqThreatsScreluKings`,
-    /// `PsqThreatsScreluHidden`).
-    pub fn screlu(&self) -> bool {
-        matches!(
-            self.kind,
-            ArchitectureKind::PsqThreatsScrelu
-                | ArchitectureKind::HalfkThreatsScrelu
-                | ArchitectureKind::HalfkThreatsScreluHidden
-                | ArchitectureKind::HalfkThreatsScreluDual
-                | ArchitectureKind::HalfkThreatsScreluHiddenCount
-                | ArchitectureKind::HalfkThreatsScreluHiddenDefence
-                | ArchitectureKind::HalfkFullThreatsScreluHidden
-                | ArchitectureKind::PsqThreatsScreluMaterial
-                | ArchitectureKind::PsqThreatsScreluPhase
-                | ArchitectureKind::PsqThreatsScreluCount
-                | ArchitectureKind::PsqThreatsScreluTaper
-                | ArchitectureKind::PsqThreatsScreluKings
-                | ArchitectureKind::PsqThreatsScreluHidden
-        )
-    }
-
-    /// Whether the head is one hidden layer over the squares or the products beside the output's own
-    /// reading of them (`PsqThreatsScreluHidden`, `PsqThreatsPairwiseHidden`).
-    pub fn hidden_beside(&self) -> bool {
-        matches!(self.kind, ArchitectureKind::PsqThreatsScreluHidden | ArchitectureKind::PsqThreatsPairwiseHidden)
-    }
-
-    /// Whether the head is the stack's two king stages over the squares into one plain output
-    /// (`PsqThreatsScreluKings`).
-    pub fn kings(&self) -> bool {
-        matches!(self.kind, ArchitectureKind::PsqThreatsScreluKings)
-    }
-
-    /// Whether the head's layers are bucketed by our king, their king and the material (`PsqStack`,
-    /// `PsqThreatsStack`).
-    pub fn stack(&self) -> bool {
-        matches!(self.kind, ArchitectureKind::PsqStack | ArchitectureKind::PsqThreatsStack)
-    }
-
-    /// Whether the head is one bucketed output, by the material (`PsqThreatsPairwiseMaterial`,
-    /// `PsqThreatsScreluMaterial`), by the game phase (`PsqThreatsScreluPhase`) or by the piece count
-    /// (`PsqThreatsScreluCount`), or two sets blended by the phase (`PsqThreatsScreluTaper`): the
-    /// engine's material sets, whichever the key.
-    pub fn material(&self) -> bool {
-        matches!(
-            self.kind,
-            ArchitectureKind::PsqThreatsPairwiseMaterial
-                | ArchitectureKind::PsqThreatsScreluMaterial
-                | ArchitectureKind::PsqThreatsScreluPhase
-                | ArchitectureKind::PsqThreatsScreluCount
-                | ArchitectureKind::PsqThreatsScreluTaper
-        )
-    }
-
-    /// The head's shape, as `nnue_network::Network::with_head` takes it.
-    pub fn head_shape(&self) -> HeadShape {
-        if self.stack() {
-            HeadShape::Stack
-        } else if matches!(self.kind, ArchitectureKind::HalfkThreatsPairwiseDual | ArchitectureKind::HalfkThreatsScreluDual) {
-            HeadShape::Dual
-        } else if matches!(self.kind, ArchitectureKind::HalfkThreatsPairwiseDualCount) {
-            HeadShape::DualCount
-        } else if matches!(self.kind, ArchitectureKind::HalfkThreatsScreluHiddenCount) {
-            HeadShape::HiddenCount
-        } else if self.kings() {
-            HeadShape::Kings
-        } else if self.hidden_beside() {
-            HeadShape::Hidden
-        } else if matches!(self.kind, ArchitectureKind::PsqThreatsScreluPhase) {
-            HeadShape::Phase
-        } else if matches!(self.kind, ArchitectureKind::PsqThreatsScreluCount) {
-            HeadShape::Count
-        } else if matches!(self.kind, ArchitectureKind::PsqThreatsScreluTaper) {
-            HeadShape::Taper
-        } else if self.material() {
-            HeadShape::Material
-        } else {
-            HeadShape::Plain
+        match self {
+            Architecture::Nnue(architecture) => {
+                let core = match architecture.core {
+                    Core::Psq => "psq".to_string(),
+                    Core::Halfk(layout) => format!("halfk {}", layout.buckets()),
+                };
+                write!(formatter, "{core}, {}", architecture.notation())
+            }
+            Architecture::Transformer(transformer) => std::fmt::Debug::fmt(transformer, formatter),
         }
     }
 }
 
-/// The value head MLP's own shape (`value_head::ValueHead`) -- `hidden_dim` is one width per
-/// hidden layer, in order; its length is the depth, so there is no separate `depth` field to keep
-/// in sync with it, and layers need not share one width.
+impl TryFrom<serde_yaml::Value> for Architecture {
+    type Error = String;
+
+    fn try_from(value: serde_yaml::Value) -> Result<Architecture, String> {
+        let kind = value.get("kind").map(|kind| kind.as_str().unwrap_or("").to_string());
+        match kind.as_deref() {
+            Some("transformer") => serde_yaml::from_value(value).map(Architecture::Transformer).map_err(|error| error.to_string()),
+            Some(kind) => Err(format!(
+                "architecture.kind ({kind}) is retired: an NNUE network is written by its keys, core, king_buckets, \
+                 threats, embedding_dim, transform_output and head; only kind: transformer remains"
+            )),
+            None => {
+                let keys: NnueKeys = serde_yaml::from_value(value).map_err(|error| error.to_string())?;
+                keys.architecture()
+            }
+        }
+    }
+}
+
+/// An NNUE network's keys as the file writes them, read strictly: a key misspelt is refused, never
+/// ignored.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NnueKeys {
+    core: CoreKey,
+    #[serde(default)]
+    king_buckets: Option<usize>,
+    threats: bool,
+    embedding_dim: usize,
+    transform_output: TransformOutputKey,
+    head: HeadKeys,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CoreKey {
+    Psq,
+    Halfk,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TransformOutputKey {
+    Screlu,
+    Pairwise,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HeadKeys {
+    hidden_dim: Vec<usize>,
+    piece_counts: bool,
+}
+
+impl NnueKeys {
+    /// The specification the keys write, validated.
+    fn architecture(self) -> Result<Architecture, String> {
+        let core = match (self.core, self.king_buckets) {
+            (CoreKey::Psq, None) => Core::Psq,
+            (CoreKey::Psq, Some(_)) => return Err("king_buckets is halfk's: psq has no king buckets".to_string()),
+            (CoreKey::Halfk, Some(buckets)) => Core::halfk(buckets)?,
+            (CoreKey::Halfk, None) => return Err("halfk needs king_buckets: 8, 10 or 32".to_string()),
+        };
+        let transform_output = match self.transform_output {
+            TransformOutputKey::Screlu => TransformOutput::Screlu,
+            TransformOutputKey::Pairwise => TransformOutput::Pairwise,
+        };
+        let architecture = spec::Architecture {
+            core,
+            threats: self.threats,
+            embedding_dim: self.embedding_dim,
+            transform_output,
+            head: Head { hidden: self.head.hidden_dim, piece_counts: self.head.piece_counts },
+        };
+        architecture.validate()?;
+        Ok(Architecture::Nnue(architecture))
+    }
+}
+
+/// The transformer's shape, as it was before the simplification: pre-norm blocks, no dropout
+/// (2026-11-18: post-norm with dropout barely learned from Lc0's data).
+#[derive(Debug, Deserialize)]
+pub struct Transformer {
+    pub embedding_dim: i64,
+    pub value_head: ValueHeadConfig,
+    pub num_layers: i64,
+    pub num_heads: i64,
+    pub feedforward_dim: i64,
+}
+
+/// The transformer's value head MLP (`value_head::ValueHead`): one width per hidden layer, in order.
 #[derive(Debug, Deserialize)]
 pub struct ValueHeadConfig {
     pub hidden_dim: Vec<i64>,
 }
 
-/// `architecture.kind`'s own four values -- an internally-tagged enum (`#[serde(tag = "kind")]`),
-/// flattened into `Architecture` above so `kind` reads as a plain sibling field in `net.yaml`
-/// rather than a nested wrapper. The NNUE kinds carry no further fields of their own:
-/// unlike the transformer, none of NNUE's architectures expose any shape beyond
-/// `embedding_dim`/`value_head` -- every other width (the feature transformer's own input width) is
-/// fixed by the feature set itself, in code, not configurable. `Transformer` alone carries the
-/// fields specific to that architecture (the transformer design's "Shared transformer encoder").
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ArchitectureKind {
-    Psq,
-    /// Psq's rows plus each perspective's own threats (`fattorini::features::psq_threats`), with
-    /// psq's `embedding_dim` and `value_head`.
-    PsqThreats,
-    /// Psq's rows and transform, each perspective's clipped output split in two halves multiplied
-    /// element-wise, so the head reads `embedding_dim` values instead of `2 * embedding_dim`. Same
-    /// data as psq (`FeatureSet::Psq`).
-    PsqPairwise,
-    /// `PsqThreats`' rows and transform with `PsqPairwise`'s products: each perspective's clipped
-    /// output, threats included, split in two halves multiplied element-wise. Same data as
-    /// psq_threats (`FeatureSet::PsqThreats`).
-    PsqThreatsPairwise,
-    /// `PsqPairwise`'s products into a head of two hidden layers and the output, each layer one of
-    /// several weight sets: the first by our king's square (64), the second by their king's (64), the
-    /// output by the material (78), `fattorini::stack_buckets`. `value_head.hidden_dim` is the two hidden
-    /// widths. Trained factorised, each set a shared part plus its own delta (`stack_head.rs`).
-    PsqStack,
-    /// `PsqThreatsPairwise`'s products into `PsqStack`'s head. Same data as psq_threats
-    /// (`FeatureSet::PsqThreats`), whose batches carry the buckets too.
-    PsqThreatsStack,
-    /// `PsqThreatsPairwise` with its one output replaced by 78 weight sets, one per material value
-    /// (`fattorini::stack_buckets::material_bucket`), no king buckets and no hidden layer
-    /// (`value_head.hidden_dim` empty). Trained factorised, as `PsqStack`'s output stage
-    /// (`stack_head::StackHead::material`). Same data as psq_threats.
-    PsqThreatsPairwiseMaterial,
-    /// `PsqThreats` with each perspective's clipped output squared lane by lane, `clamp(x, 0, 1)^2`,
-    /// the squared clipped ReLU of single-layer networks (screlu.md); the head reads
-    /// `2 * embedding_dim` squares, with no hidden layer (`value_head.hidden_dim` empty). Same data
-    /// as psq_threats.
-    PsqThreatsScrelu,
-    /// `PsqThreatsScrelu` with psq's rows replaced by halfk's (`fattorini::features::halfk`): Stockfish's
-    /// HalfKAv2_hm, 32 king buckets, the threats mirrored with the king. Its piece rows trained
-    /// factorised, each a bucket's own part plus a factor shared by every bucket, summed at export.
-    /// Batches of its own (`FeatureSet::HalfKav2Hm`).
-    HalfkThreatsScrelu,
-    /// `HalfkThreatsScrelu` with its one output replaced by two hidden layers, each clipped to
-    /// `[0, 1]`, then the output: `value_head.hidden_dim` the two widths, no skip, trained end to end.
-    HalfkThreatsScreluHidden,
-    /// `HalfkThreatsScreluHidden` with each perspective's clipped lanes split in two halves multiplied
-    /// in place of the squares, as `PsqThreatsPairwise`'s: the head reads `embedding_dim` products.
-    HalfkThreatsPairwiseHidden,
-    /// `HalfkThreatsPairwiseHidden` with a dual head (`nnue::dual_head`), screlu's squaring brought in
-    /// where it is cheap, a few values rather than every lane: the first hidden layer's outputs but the
-    /// last clipped, then passed on as they are and squared (CReLU and SCReLU) into the second layer;
-    /// the last, raw, added to the output, a shortcut. `value_head.hidden_dim` the two widths, the
-    /// first counting the shortcut. Same data as `HalfkThreatsPairwiseHidden`
-    /// (`FeatureSet::HalfKav2HmState`).
-    HalfkThreatsPairwiseDual,
-    /// `HalfkThreatsPairwiseDual` with its whole head in 8 copies, independent, one picked per position
-    /// by its piece count, kings included, `(count - 1) / 4` (`fattorini::stack_buckets::count_bucket`,
-    /// the fifth of the buckets its batches carry): the transform shared, one dual head computed per
-    /// evaluation. Same data as `HalfkThreatsPairwiseDual`.
-    HalfkThreatsPairwiseDualCount,
-    /// `HalfkThreatsPairwiseDual`'s dual head on `HalfkThreatsScreluHidden`'s squares: every lane
-    /// clipped and squared, `2 * embedding_dim` squares into the first layer. With the castling and en
-    /// passant rows, unlike `HalfkThreatsScreluHidden`: the same data as `HalfkThreatsPairwiseDual`
-    /// (`FeatureSet::HalfKav2HmState`), so that the two duals differ by the transform alone.
-    HalfkThreatsScreluDual,
-    /// `HalfkThreatsScreluHidden` with its two hidden layers and output in 8 copies, independent, one
-    /// picked per position by its piece count, as `HalfkThreatsPairwiseDualCount`'s: the transform
-    /// shared, one head computed per evaluation. With the castling and en passant rows, unlike
-    /// `HalfkThreatsScreluHidden` (`FeatureSet::HalfKav2HmState`).
-    HalfkThreatsScreluHiddenCount,
-    /// `HalfkThreatsScreluHidden` with the castling and en passant rows and then the defence rows:
-    /// every attack by a perspective's pieces on its own, untyped square pairs as the threats
-    /// (threat-defence.md). Its head `HalfkThreatsScreluHidden`'s (`FeatureSet::HalfKav2HmDefence`).
-    HalfkThreatsScreluHiddenDefence,
-    /// `HalfkThreatsScreluHidden` with the castling and en passant rows and typed threats in place
-    /// of the untyped threat rows: every attack on the board by either colour on either colour, by
-    /// attacker type and target type (`fattorini::features::full_threats`), each typed row trained
-    /// with an untyped factor. Its head `HalfkThreatsScreluHidden`'s (`FeatureSet::HalfKav2HmFull`),
-    /// 8 king buckets only. Exported as the engine's tag 45 (`export::halfk_full_network_from`).
-    HalfkFullThreatsScreluHidden,
-    /// `PsqThreatsScrelu` with its one output replaced by `PsqThreatsPairwiseMaterial`'s 78 weight
-    /// sets, each reading the `2 * embedding_dim` squares (psq-threats-screlu-material.md). No hidden
-    /// layer; trained factorised. Same data as psq_threats.
-    PsqThreatsScreluMaterial,
-    /// `PsqThreatsScreluMaterial` with 25 weight sets by the game phase instead of the material
-    /// (knight and bishop 1, rook 2, queen 4, capped at 24, `fattorini::stack_buckets::phase_bucket`):
-    /// fewer buckets, each with more data. The phase is the fourth of the buckets the batches carry.
-    PsqThreatsScreluPhase,
-    /// `PsqThreatsScreluMaterial` with 8 weight sets by the piece count instead, Stockfish's key:
-    /// every piece, kings included, `(count - 1) / 4` (`fattorini::stack_buckets::count_bucket`). The
-    /// fewest buckets of the three. The count is the fifth of the buckets the batches carry.
-    PsqThreatsScreluCount,
-    /// `PsqThreatsScrelu` with two output sets, a middlegame and an endgame one, both read at every
-    /// position and blended by the game phase as PeSTO blends its tables (`stack_head::taper`), the
-    /// phase being the fourth of the buckets the batches carry. Not factorised: both sets see every
-    /// position (psq-threats-screlu-taper.md).
-    PsqThreatsScreluTaper,
-    /// `PsqThreatsScrelu` with a king-sensitive hidden layer: each side's squares through a stage
-    /// picked by its own king's square (64 each), factorised, then one plain output over those
-    /// stages' values and every square (`stack_head::StackHead::kings`). `value_head.hidden_dim` is
-    /// one width, a side's. Same data as psq_threats, whose batches carry both kings' buckets.
-    PsqThreatsScreluKings,
-    /// `PsqThreatsScrelu` with one hidden layer beside its output: every square through the hidden
-    /// layer, its input detached in training, then one output over its values clipped and squared and
-    /// every square. `value_head.hidden_dim` is its one width. Kings' layers without the king.
-    PsqThreatsScreluHidden,
-    /// `PsqThreatsScreluHidden`'s head over `PsqThreatsPairwise`'s products instead of the squares:
-    /// every product through the hidden layer, detached, then one output over its values clipped and
-    /// squared and every product (psq-threats-pairwise-hidden.md). Same data as psq_threats.
-    PsqThreatsPairwiseHidden,
-    /// Pre-norm blocks, no dropout (2026-11-18): post-norm with dropout barely learned from Lc0's data.
-    Transformer { num_layers: i64, num_heads: i64, feedforward_dim: i64 },
-}
-
 /// Everything about *how* the model trains, as opposed to its shape. `attention` is the one field
-/// here that isn't shared by every kind -- `Some` only makes sense when `architecture.kind` is
-/// `Transformer` (design point A: full and kings-only select which of two architectures sharing
-/// one implementation gets trained, never a weight-shape difference), so `load` below asserts the
-/// two agree rather than leaving a `None`/`Some` mismatch to surface later as a confusing panic
-/// somewhere in `main.rs`.
+/// here that isn't shared by every architecture -- `Some` only makes sense for the transformer
+/// (design point A: full and kings-only select which of two architectures sharing one
+/// implementation gets trained, never a weight-shape difference), so `read` below asserts the two
+/// agree rather than leaving a `None`/`Some` mismatch to surface later as a confusing panic.
 ///
 /// **The training fields are read-only once an attempt has started.** The NNUE track derives where it
 /// reads from and how far into the current round it is from `optimizer.opt`'s persisted step count
@@ -383,7 +215,7 @@ pub enum ArchitectureKind {
 #[derive(Debug, Deserialize)]
 pub struct Training {
     /// The budget's two rates, start then end: the rate falls geometrically from the first to the
-    /// second (`budget.rs`). A scalar in the file reads as one rate, which `load` refuses.
+    /// second (`budget.rs`). A scalar in the file reads as one rate, which `read` refuses.
     #[serde(deserialize_with = "one_or_many_rates")]
     pub learning_rate: Vec<f64>,
     /// Rows per gradient step. Together with `steps_per_round` this fixes one evaluation round's own
@@ -408,13 +240,13 @@ pub struct Training {
     /// Rounds over which the rate ramps linearly up from a fresh optimizer. A zero-moment AdamW's
     /// first updates are close to `lr * sign(grad)` on every parameter, a jolt to the champion's
     /// trained weights at the start of every promoted generation; the ramp absorbs it until the second
-    /// moment has seen about `1 / (1 - beta2)` = 1000 gradients. `0` for none. Every kind; `load`
-    /// requires it.
+    /// moment has seen about `1 / (1 - beta2)` = 1000 gradients. `0` for none. Every architecture;
+    /// `read` requires it.
     pub warmup_rounds: Option<u64>,
-    /// Patience's, which is no longer trained (2026-11-26): read only so that `load` refuses a config
+    /// Patience's, which is no longer trained (2026-11-26): read only so that `read` refuses a config
     /// still carrying it, naming the key, rather than ignoring it.
     pub patience_rounds: Option<u64>,
-    /// The budget's length in passes over the training set; `load` requires it. The budget is the one
+    /// The budget's length in passes over the training set; `read` requires it. The budget is the one
     /// schedule: the rate falls geometrically from `learning_rate`'s first rate to its second over
     /// `epochs` passes, the candidate chosen afterwards by a round robin among checkpoints from half the
     /// budget to its end (`budget.rs`). The former `schedule:` key is refused by the smithy's
@@ -425,7 +257,7 @@ pub struct Training {
     #[serde(skip)]
     pub rounds: Option<u64>,
     /// Read by nothing: every architecture trains on its training set fully shuffled, scattered into
-    /// buckets and shuffled again every epoch, with no buffer to size. Kept so that `load` refuses
+    /// buckets and shuffled again every epoch, with no buffer to size. Kept so that `read` refuses
     /// the key rather than silently ignoring a value meant to take effect.
     pub shuffle_buffer: Option<u64>,
 }
@@ -452,10 +284,10 @@ fn one_or_many_rates<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Resul
         One(f64),
         Many(Vec<f64>),
     }
-    return Ok(match OneOrMany::deserialize(deserializer)? {
+    Ok(match OneOrMany::deserialize(deserializer)? {
         OneOrMany::One(rate) => vec![rate],
         OneOrMany::Many(rates) => rates,
-    });
+    })
 }
 
 /// Reads and parses a real, in-use `net.yaml` at `path`. Panics on anything wrong with it (`read`'s
@@ -465,9 +297,10 @@ pub fn load(path: &str) -> NetConfig {
     read(path).unwrap_or_else(|message| panic!("{message}"))
 }
 
-/// `load`'s checks as an error: a missing file, invalid YAML, a missing/mistyped field, an unknown
-/// kind, or `training.attention` disagreeing with `architecture.kind`. The smithy's server reads every
-/// config in `configs/`, and one written for a newer binary must not bring it down.
+/// `load`'s checks as an error: a missing file, invalid YAML, a missing, mistyped or unknown
+/// architecture key, a retired kind, `unit: lc0` for an NNUE network, or `training.attention`
+/// disagreeing with the architecture. The smithy's server reads every config in `configs/`, and one
+/// written for a newer binary must not bring it down.
 pub fn read(path: &str) -> Result<NetConfig, String> {
     macro_rules! ensure {
         ($condition:expr, $($message:tt)+) => {{
@@ -479,92 +312,15 @@ pub fn read(path: &str) -> Result<NetConfig, String> {
     }
     let contents = std::fs::read_to_string(path).map_err(|error| format!("failed to read {path}: {error}"))?;
     let config: NetConfig = serde_yaml::from_str(&contents).map_err(|error| format!("failed to parse {path}: {error}"))?;
-    ensure!(config.architecture.embedding_dim.is_some(), "{path}: architecture.embedding_dim is missing");
-    ensure!(config.architecture.value_head.is_some(), "{path}: architecture.value_head is missing");
-    if let Some(buckets) = config.architecture.king_buckets {
-        ensure!(config.architecture.halfk(), "{path}: architecture.king_buckets is a halfk kind's, not this kind's");
-        ensure!(
-            fattorini::features::halfk::Layout::of_buckets(buckets).is_some(),
-            "{path}: architecture.king_buckets is 32, 8 or 10, not {buckets}"
-        );
-    }
+    let nnue = matches!(config.architecture, Architecture::Nnue(_));
     ensure!(
-        !matches!(config.architecture.kind, ArchitectureKind::HalfkFullThreatsScreluHidden) || config.architecture.king_buckets == Some(8),
-        "{path}: halfk_full_threats_screlu_hidden is built for king_buckets: 8 only"
+        !(nnue && config.unit == Some(Unit::Lc0)),
+        "{path}: unit: lc0 is refused for an NNUE network, which is always Elo's; delete the key"
     );
-    if config.architecture.pairwise() {
-        ensure!(
-            config.architecture.embedding_dim() % 2 == 0,
-            "{path}: architecture.kind splits the transform in two halves, but embedding_dim {} is odd",
-            config.architecture.embedding_dim()
-        );
-    }
-    if config.architecture.stack() {
-        ensure!(
-            config.architecture.value_head_hidden_dim().len() == 2,
-            "{path}: architecture.kind is psq_stack, whose head has two hidden layers (by our king, then by their king), \
-             but value_head.hidden_dim has {} widths",
-            config.architecture.value_head_hidden_dim().len()
-        );
-    }
-    if config.architecture.material() {
-        ensure!(
-            config.architecture.value_head_hidden_dim().is_empty(),
-            "{path}: architecture.kind has material sets, which read the products or the squares directly, \
-             but value_head.hidden_dim has {} widths",
-            config.architecture.value_head_hidden_dim().len()
-        );
-    }
-    if config.architecture.kings() {
-        ensure!(
-            config.architecture.value_head_hidden_dim().len() == 1,
-            "{path}: architecture.kind is psq_threats_screlu_kings, whose head has one hidden width (a side's, each \
-             side by its own king), but value_head.hidden_dim has {} widths",
-            config.architecture.value_head_hidden_dim().len()
-        );
-    } else if config.architecture.hidden_beside() {
-        ensure!(
-            config.architecture.value_head_hidden_dim().len() == 1,
-            "{path}: architecture.kind is psq_threats_screlu_hidden or psq_threats_pairwise_hidden, whose head has \
-             one hidden layer, but value_head.hidden_dim has {} widths",
-            config.architecture.value_head_hidden_dim().len()
-        );
-    } else if matches!(
-        config.architecture.kind,
-        ArchitectureKind::HalfkThreatsScreluHidden
-            | ArchitectureKind::HalfkThreatsPairwiseHidden
-            | ArchitectureKind::HalfkThreatsPairwiseDual
-            | ArchitectureKind::HalfkThreatsPairwiseDualCount
-            | ArchitectureKind::HalfkThreatsScreluDual
-            | ArchitectureKind::HalfkThreatsScreluHiddenCount
-            | ArchitectureKind::HalfkThreatsScreluHiddenDefence
-            | ArchitectureKind::HalfkFullThreatsScreluHidden
-    ) {
-        ensure!(
-            config.architecture.value_head_hidden_dim().len() == 2,
-            "{path}: architecture.kind is halfk_threats_screlu_hidden, halfk_threats_pairwise_hidden, \
-             halfk_threats_pairwise_dual, halfk_threats_pairwise_dual_count, halfk_threats_screlu_dual, \
-             halfk_threats_screlu_hidden_count, halfk_threats_screlu_hidden_defence or \
-             halfk_full_threats_screlu_hidden, whose head has two hidden layers, but value_head.hidden_dim has {} widths",
-            config.architecture.value_head_hidden_dim().len()
-        );
-    } else if config.architecture.screlu() {
-        ensure!(
-            config.architecture.value_head_hidden_dim().is_empty(),
-            "{path}: architecture.kind is a screlu one, whose output reads the squares directly, but \
-             value_head.hidden_dim has {} widths",
-            config.architecture.value_head_hidden_dim().len()
-        );
-    }
-    match (&config.architecture.kind, config.training.attention) {
-        (ArchitectureKind::Transformer { .. }, Some(_)) => {}
-        (ArchitectureKind::Transformer { .. }, None) => {
-            return Err(format!("{path}: architecture.kind is transformer, but training.attention is missing"))
-        }
-        (_, None) => {}
-        (_, Some(_)) => {
-            return Err(format!("{path}: training.attention is only meaningful when architecture.kind is transformer"))
-        }
+    match (nnue, config.training.attention) {
+        (false, Some(_)) | (true, None) => {}
+        (false, None) => return Err(format!("{path}: architecture.kind is transformer, but training.attention is missing")),
+        (true, Some(_)) => return Err(format!("{path}: training.attention is only meaningful when architecture.kind is transformer")),
     }
     // `shuffle_buffer` is read by nothing any more: every architecture trains on its training set fully
     // shuffled through buckets, a transformer's grouped by piece count. Kept as a field only to say so.
@@ -620,519 +376,230 @@ pub fn read(path: &str) -> Result<NetConfig, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn load_parses_the_committed_transformer_example() {
-        fattorini::pipeline::repository_root::enter_for_tests();
-        let config = load("examples/net_transformer.yaml");
+    /// A fixture at a fresh temporary path, `name` in it, holding `contents`.
+    fn fixture(name: &str, contents: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{}-{name}.yaml", std::process::id()));
+        std::fs::write(&path, contents).expect("failed to write the fixture file");
+        path
+    }
 
-        assert_eq!(config.architecture.embedding_dim(), 256);
-        assert_eq!(config.architecture.value_head_hidden_dim(), &[128, 64]);
-        match config.architecture.kind {
-            ArchitectureKind::Transformer { num_layers, num_heads, feedforward_dim } => {
-                assert_eq!(num_layers, 6);
-                assert_eq!(num_heads, 8);
-                assert_eq!(feedforward_dim, 1024);
+    /// `read` of a fixture, which is removed after.
+    fn read_fixture(name: &str, contents: &str) -> Result<NetConfig, String> {
+        let path = fixture(name, contents);
+        let result = read(path.to_str().unwrap());
+        std::fs::remove_file(&path).ok();
+        result
+    }
+
+    /// A small psq network's keys.
+    const NNUE: &str = "architecture:\n  core: psq\n  threats: false\n  embedding_dim: 8\n  transform_output: screlu\n  \
+                        head:\n    hidden_dim: []\n    piece_counts: false\n";
+
+    /// A training section, its budget lines given verbatim.
+    fn training(schedule: &str) -> String {
+        format!("training:\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  warmup_rounds: 1\n{schedule}")
+    }
+
+    /// An NNUE config with `architecture` as written and a valid training section.
+    fn nnue_config(architecture: &str) -> String {
+        format!("{architecture}{}", training("  epochs: 4\n  learning_rate: [1.0e-3, 1.0e-5]\n"))
+    }
+
+    /// The NNUE architecture `read` gives a config, or its error.
+    fn nnue_of(name: &str, architecture: &str) -> Result<spec::Architecture, String> {
+        read_fixture(name, &nnue_config(architecture)).map(|config| match config.architecture {
+            Architecture::Nnue(architecture) => architecture,
+            Architecture::Transformer(_) => panic!("expected an NNUE network"),
+        })
+    }
+
+    #[test]
+    fn every_committed_forge_config_loads() {
+        fattorini::pipeline::repository_root::enter_for_tests();
+        let mut loaded = 0;
+        for entry in std::fs::read_dir("configs").expect("configs/ exists") {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            // The forge configs; `lc0.yaml` and `pesto.yaml` are the sources', with no network.
+            if !name.starts_with("lc0-") {
+                continue;
             }
-            _ => panic!("expected architecture.kind to be Transformer"),
+            read(path.to_str().unwrap()).unwrap_or_else(|error| panic!("{error}"));
+            loaded += 1;
         }
+        assert!(loaded >= 2, "the v1 configs at least");
+    }
+
+    #[test]
+    fn the_v1_configs_read_as_their_notations() {
+        fattorini::pipeline::repository_root::enter_for_tests();
+        let psq = load("configs/lc0-psq-v1.yaml");
+        assert_eq!(format!("{:?}", psq.architecture), "psq, (91,164 +> 256) * 2 -> 1, screlu");
+        let halfk = load("configs/lc0-halfk-v1.yaml");
+        assert_eq!(format!("{:?}", halfk.architecture), "halfk 8, (96,028 +> 512) * 2 -> 16 -> 32 -> 1, screlu");
+        assert_eq!((psq.unit(), halfk.unit()), (Unit::Elo, Unit::Elo));
+    }
+
+    #[test]
+    fn load_parses_the_committed_examples() {
+        fattorini::pipeline::repository_root::enter_for_tests();
+        let config = load("examples/net_psq.yaml");
+        assert!(matches!(config.architecture, Architecture::Nnue(_)));
+        assert_eq!(config.training.attention, None);
+        assert_eq!(config.training.learning_rate, vec![1.0e-3, 1.0e-5]);
+        assert_eq!(config.training.warmup_rounds, Some(2));
+        assert_eq!(config.training.epochs, Some(4.0));
+
+        let config = load("examples/net_transformer.yaml");
+        let Architecture::Transformer(transformer) = &config.architecture else { panic!("expected the transformer") };
+        assert_eq!((transformer.embedding_dim, transformer.num_layers, transformer.num_heads, transformer.feedforward_dim), (256, 6, 8, 1024));
+        assert_eq!(transformer.value_head.hidden_dim, vec![128, 64]);
         assert_eq!(config.training.attention, Some(Attention::Full));
         assert_eq!(config.training.training_batch_size, 1024);
         assert_eq!(config.training.test_batch_size, 16384);
         assert_eq!(config.training.steps_per_round, 8192);
         assert_eq!(config.training.learning_rate, vec![1.0e-4, 1.0e-6]);
-        assert_eq!(config.training.shuffle_buffer, None, "the transformer reads bucketed files, with no buffer to size");
         assert_eq!(config.training.warmup_rounds, Some(1));
         assert_eq!(config.training.epochs, Some(4.0));
     }
 
     #[test]
-    fn load_parses_the_committed_psq_example() {
-        fattorini::pipeline::repository_root::enter_for_tests();
-        let config = load("examples/net_psq.yaml");
-
-        assert_eq!(config.architecture.embedding_dim(), 256);
-        assert!(config.architecture.value_head_hidden_dim().is_empty());
-        assert!(matches!(config.architecture.kind, ArchitectureKind::Psq));
-        assert_eq!(config.training.attention, None);
-        assert_eq!(config.training.shuffle_buffer, None);
-        assert_eq!(config.training.learning_rate, vec![1.0e-3, 1.0e-5]);
-        assert_eq!(config.training.warmup_rounds, Some(2));
-        assert_eq!(config.training.epochs, Some(4.0));
+    fn every_key_reads_into_the_specification() {
+        let architecture = nnue_of(
+            "keys",
+            "architecture:\n  core: halfk\n  king_buckets: 10\n  threats: false\n  embedding_dim: 6\n  \
+             transform_output: pairwise\n  head:\n    hidden_dim: [4, 2]\n    piece_counts: true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            architecture,
+            spec::Architecture {
+                core: Core::halfk(10).unwrap(),
+                threats: false,
+                embedding_dim: 6,
+                transform_output: TransformOutput::Pairwise,
+                head: Head { hidden: vec![4, 2], piece_counts: true },
+            }
+        );
+        assert_eq!(nnue_of("psq", NNUE).unwrap().core, Core::Psq);
     }
 
     #[test]
-    #[should_panic(expected = "attention is missing")]
-    fn load_rejects_a_transformer_kind_with_no_attention_field() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-no-attention.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: transformer\n  embedding_dim: 8\n  \
-             value_head:\n    hidden_dim: [4]\n  num_layers: 1\n  num_heads: 1\n  feedforward_dim: 8\n\
-             training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  \
-             steps_per_round: 1\n  warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-    }
-
-    #[test]
-    #[should_panic(expected = "only meaningful when architecture.kind is transformer")]
-    fn load_rejects_a_non_transformer_kind_with_an_attention_field() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-stray-attention.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq\n  embedding_dim: 8\n  \
-             value_head:\n    hidden_dim: [4]\ntraining:\n  attention: full\n  learning_rate: [0.1, 0.01]\n  \
-             training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-    }
-
-    #[test]
-    #[should_panic(expected = "training.shuffle_buffer is read by nothing any more")]
-    fn load_rejects_an_nnue_kind_with_a_shuffle_buffer_field() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-nnue-shuffle-buffer.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq\n  embedding_dim: 8\n  \
-             value_head:\n    hidden_dim: [4]\ntraining:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  \
-             test_batch_size: 1\n  steps_per_round: 1\n  shuffle_buffer: 16\n  warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-    }
-
-    #[test]
-    #[should_panic(expected = "training.patience_rounds is patience's, which is no longer trained")]
-    fn load_refuses_a_patience_config_by_its_key() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-patience-rounds.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq\n  embedding_dim: 8\n  \
-             value_head:\n    hidden_dim: [4]\ntraining:\n  learning_rate: [0.1, 0.01, 0.001]\n  training_batch_size: 1\n  \
-             test_batch_size: 1\n  steps_per_round: 1\n  warmup_rounds: 0\n  patience_rounds: 6\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-    }
-
-    #[test]
-    #[should_panic(expected = "training.shuffle_buffer is read by nothing any more")]
-    fn load_rejects_a_transformer_with_a_shuffle_buffer_field() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-streamed-transformer.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: transformer\n  \
-             embedding_dim: 8\n  value_head:\n    hidden_dim: [4]\n  num_layers: 1\n  num_heads: 1\n  \
-             feedforward_dim: 8\ntraining:\n  attention: full\n  shuffle_buffer: 16\n  \
-             learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-             warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-    }
-
-    /// A transformer fixture starting with `head` verbatim (empty for none), and whose `training`
-    /// section ends with `schedule` verbatim.
-    fn transformer_fixture_with(name: &str, head: &str, schedule: &str) -> std::path::PathBuf {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-{name}.yaml"));
-        std::fs::write(
-            &path,
+    fn each_key_is_refused_when_wrong() {
+        let refused = |name: &str, architecture: &str, expected: &str| {
+            let error = nnue_of(name, architecture).expect_err(name);
+            assert!(error.contains(expected), "{name}: {error}");
+        };
+        let halfk = |buckets: &str| {
             format!(
-                "{head}architecture:\n  kind: transformer\n  embedding_dim: 8\n  value_head:\n    hidden_dim: [4]\n  \
-                 num_layers: 1\n  num_heads: 1\n  feedforward_dim: 8\ntraining:\n  attention: full\n  \
-                 learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n\
-                 {schedule}"
-            ),
+                "architecture:\n  core: halfk\n{buckets}  threats: true\n  embedding_dim: 8\n  transform_output: screlu\n  \
+                 head:\n    hidden_dim: []\n    piece_counts: false\n"
+            )
+        };
+        refused("no-buckets", &halfk(""), "halfk needs king_buckets");
+        refused("seven-buckets", &halfk("  king_buckets: 7\n"), "8, 10 or 32");
+        refused("psq-buckets", &NNUE.replace("core: psq\n", "core: psq\n  king_buckets: 8\n"), "psq has no king buckets");
+        refused("unknown-core", &NNUE.replace("core: psq", "core: halfka"), "unknown variant");
+        refused("unknown-output", &NNUE.replace("transform_output: screlu", "transform_output: relu"), "unknown variant");
+        refused("odd-pairwise", &NNUE.replace("screlu", "pairwise").replace("embedding_dim: 8", "embedding_dim: 7"), "even");
+        refused("zero-width", &NNUE.replace("hidden_dim: []", "hidden_dim: [0]"), "has width 0");
+        refused("unknown-key", &NNUE.replace("threats: false", "threats: false\n  mirror: true"), "unknown field `mirror`");
+        refused("unknown-head-key", &NNUE.replace("piece_counts: false", "piece_counts: false\n    dual: true"), "unknown field `dual`");
+        refused("missing-key", &NNUE.replace("  threats: false\n", ""), "missing field `threats`");
+    }
+
+    #[test]
+    fn an_old_kind_is_refused_as_retired_and_the_transformer_kept() {
+        let error = read_fixture(
+            "old-kind",
+            &nnue_config("architecture:\n  kind: halfk_full_threats_screlu_hidden\n  embedding_dim: 8\n  value_head:\n    hidden_dim: []\n"),
         )
-        .expect("failed to write the fixture file");
-        path
-    }
-
-    /// `transformer_fixture_with` the schedule every kind needs.
-    fn transformer_fixture(name: &str, head: &str) -> std::path::PathBuf {
-        transformer_fixture_with(name, head, "  warmup_rounds: 0\n  epochs: 1\n")
+        .unwrap_err();
+        assert!(error.contains("architecture.kind (halfk_full_threats_screlu_hidden) is retired"), "{error}");
+        let config = read_fixture("transformer", &transformer_config("  warmup_rounds: 0\n  epochs: 1\n")).unwrap();
+        assert!(matches!(config.architecture, Architecture::Transformer(Transformer { num_layers: 1, .. })));
     }
 
     #[test]
-    fn load_accepts_a_transformer_on_a_budget() {
-        let path = transformer_fixture("budget-transformer", "");
-        let config = load(path.to_str().unwrap());
-        assert_eq!(config.training.learning_rate, vec![0.1, 0.01]);
-        assert!(matches!(config.architecture.kind, ArchitectureKind::Transformer { num_layers: 1, .. }));
+    fn an_nnue_network_is_always_elos() {
+        let error = read_fixture("lc0-unit", &format!("unit: lc0\n{}", nnue_config(NNUE))).unwrap_err();
+        assert!(error.contains("unit: lc0 is refused"), "{error}");
+        assert_eq!(read_fixture("no-unit", &nnue_config(NNUE)).unwrap().unit(), Unit::Elo);
+        assert_eq!(read_fixture("elo-unit", &format!("unit: elo\n{}", nnue_config(NNUE))).unwrap().unit(), Unit::Elo);
     }
 
-    /// One NNUE fixture body, with `learning_rate` spelled however a test needs it, so the tests below
-    /// differ only in the line they are about.
-    fn nnue_fixture(name: &str, learning_rate: &str) -> std::path::PathBuf {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-{name}.yaml"));
-        std::fs::write(
-            &path,
-            format!(
-                "architecture:\n  kind: psq\n  \
-                 embedding_dim: 8\n  value_head:\n    hidden_dim: [4]\ntraining:\n  learning_rate: {learning_rate}\n  \
-                 training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                 warmup_rounds: 0\n  epochs: 4\n"
-            ),
+    /// A transformer config whose `training` section ends with `schedule` verbatim.
+    fn transformer_config(schedule: &str) -> String {
+        format!(
+            "architecture:\n  kind: transformer\n  embedding_dim: 8\n  value_head:\n    hidden_dim: [4]\n  num_layers: 1\n  \
+             num_heads: 1\n  feedforward_dim: 8\ntraining:\n  attention: full\n  learning_rate: [0.1, 0.01]\n  \
+             training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n{schedule}"
         )
-        .expect("failed to write the fixture file");
-        path
     }
 
     #[test]
-    #[should_panic(expected = "must be strictly decreasing")]
-    fn load_rejects_a_rate_that_goes_back_up() {
-        let path = nnue_fixture("rising", "[1.0e-3, 3.0e-3]");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
+    fn attention_belongs_to_the_transformer_alone() {
+        let missing = read_fixture("no-attention", &transformer_config("  warmup_rounds: 0\n  epochs: 1\n").replace("  attention: full\n", ""));
+        assert!(missing.unwrap_err().contains("attention is missing"));
+        let stray = read_fixture("stray-attention", &nnue_config(NNUE).replace("training:\n", "training:\n  attention: full\n"));
+        assert!(stray.unwrap_err().contains("only meaningful when architecture.kind is transformer"));
     }
 
     #[test]
-    #[should_panic(expected = "must be strictly decreasing")]
-    fn load_rejects_a_repeated_rate() {
-        let path = nnue_fixture("repeated", "[3.0e-4, 0.0003]");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
+    fn a_shuffle_buffer_is_refused_for_either_architecture() {
+        let nnue = read_fixture("nnue-shuffle", &nnue_config(NNUE).replace("training:\n", "training:\n  shuffle_buffer: 16\n"));
+        assert!(nnue.unwrap_err().contains("training.shuffle_buffer is read by nothing any more"));
+        let transformer = read_fixture("transformer-shuffle", &transformer_config("  warmup_rounds: 0\n  epochs: 1\n  shuffle_buffer: 16\n"));
+        assert!(transformer.unwrap_err().contains("training.shuffle_buffer is read by nothing any more"));
     }
 
-    #[test]
-    #[should_panic(expected = "not a finite, strictly positive rate")]
-    fn load_rejects_a_zero_rate() {
-        let path = nnue_fixture("zero-rate", "[3.0e-4, 0.0]");
-
-        let _ = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-    }
-
-    /// An NNUE fixture, its budget lines given verbatim.
-    fn budget_fixture(name: &str, kind: &str, schedule: &str) -> std::path::PathBuf {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-budget-{name}.yaml"));
-        std::fs::write(
-            &path,
-            format!(
-                "architecture:\n  kind: {kind}\n  embedding_dim: 8\n  value_head:\n    hidden_dim: [4]\ntraining:\n\
-                 \x20 training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  warmup_rounds: 1\n\
-                 {schedule}"
-            ),
-        )
-        .expect("failed to write the fixture file");
-        path
+    /// `read`'s error for an NNUE config with the budget lines `schedule`.
+    fn budget_refusal(name: &str, schedule: &str) -> String {
+        read_fixture(name, &format!("{NNUE}{}", training(schedule))).expect_err("the budget fixture should be refused")
     }
 
     #[test]
     fn load_accepts_a_budget() {
-        let path = budget_fixture("ok", "psq", "  epochs: 4\n  learning_rate: [1.0e-3, 1.0e-5]\n");
-
-        let config = load(path.to_str().unwrap());
-
-        std::fs::remove_file(&path).ok();
+        let config = read_fixture("budget", &nnue_config(NNUE)).unwrap();
         assert_eq!(config.training.epochs, Some(4.0));
         assert_eq!(config.training.learning_rate, vec![1.0e-3, 1.0e-5]);
     }
 
-    /// `read`'s error for a budget fixture, which must exist.
-    fn budget_refusal(name: &str, kind: &str, schedule: &str) -> String {
-        let path = budget_fixture(name, kind, schedule);
-        let result = read(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-        result.expect_err("the budget fixture should be refused")
-    }
-
     #[test]
     fn load_refuses_a_budget_without_epochs() {
-        let error = budget_refusal("no-epochs", "psq", "  learning_rate: [1.0e-3, 1.0e-5]\n");
+        let error = budget_refusal("no-epochs", "  learning_rate: [1.0e-3, 1.0e-5]\n");
         assert!(error.contains("training.epochs is missing"), "{error}");
     }
 
     #[test]
     fn load_refuses_a_budget_with_a_non_positive_epochs() {
-        let error = budget_refusal("zero-epochs", "psq", "  epochs: 0\n  learning_rate: [1.0e-3, 1.0e-5]\n");
+        let error = budget_refusal("zero-epochs", "  epochs: 0\n  learning_rate: [1.0e-3, 1.0e-5]\n");
         assert!(error.contains("must be a positive number"), "{error}");
     }
 
     #[test]
     fn load_refuses_a_budget_without_exactly_two_rates() {
         for rates in ["1.0e-3", "[1.0e-3, 1.0e-4, 1.0e-5]"] {
-            let error = budget_refusal("rates", "psq", &format!("  epochs: 4\n  learning_rate: {rates}\n"));
+            let error = budget_refusal("rates", &format!("  epochs: 4\n  learning_rate: {rates}\n"));
             assert!(error.contains("exactly two rates"), "{rates}: {error}");
         }
     }
 
     #[test]
-    fn load_refuses_a_budget_whose_rate_rises() {
-        let error = budget_refusal("rising", "psq", "  epochs: 4\n  learning_rate: [1.0e-5, 1.0e-3]\n");
-        assert!(error.contains("strictly decreasing"), "{error}");
+    fn load_refuses_a_rate_that_rises_repeats_or_is_zero() {
+        for (rates, expected) in [
+            ("[1.0e-5, 1.0e-3]", "strictly decreasing"),
+            ("[3.0e-4, 0.0003]", "strictly decreasing"),
+            ("[3.0e-4, 0.0]", "not a finite, strictly positive rate"),
+        ] {
+            let error = budget_refusal("bad-rates", &format!("  epochs: 4\n  learning_rate: {rates}\n"));
+            assert!(error.contains(expected), "{rates}: {error}");
+        }
     }
 
     #[test]
     fn load_refuses_a_budget_with_a_patience() {
-        let error = budget_refusal(
-            "patience",
-            "psq",
-            "  epochs: 4\n  learning_rate: [1.0e-3, 1.0e-5]\n  patience_rounds: 6\n",
-        );
+        let error = budget_refusal("patience", "  epochs: 4\n  learning_rate: [1.0e-3, 1.0e-5]\n  patience_rounds: 6\n");
         assert!(error.contains("which is no longer trained"), "{error}");
-    }
-
-    #[test]
-    fn king_buckets_default_to_32_and_take_8_or_10_on_a_halfk_kind_alone() {
-        use fattorini::features::halfk::Layout;
-        let pid = std::process::id();
-        let read_with = |name: &str, kind: &str, buckets: &str| {
-            let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-king-buckets-{name}.yaml"));
-            std::fs::write(
-                &path,
-                format!(
-                    "architecture:\n  kind: {kind}\n  embedding_dim: 8\n{buckets}  value_head:\n    hidden_dim: []\ntraining:\n  \
-                     learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                     warmup_rounds: 0\n  epochs: 1\n"
-                ),
-            )
-            .expect("failed to write the fixture file");
-            let result = read(path.to_str().unwrap());
-            std::fs::remove_file(&path).ok();
-            result
-        };
-        let layout = |name, buckets| read_with(name, "halfk_threats_screlu", buckets).map(|config| config.architecture.king_layout());
-        assert_eq!(layout("absent", ""), Ok(Layout::Squares));
-        assert_eq!(layout("32", "  king_buckets: 32\n"), Ok(Layout::Squares));
-        assert_eq!(layout("8", "  king_buckets: 8\n"), Ok(Layout::Eight));
-        assert_eq!(layout("10", "  king_buckets: 10\n"), Ok(Layout::Ten));
-        let error = layout("7", "  king_buckets: 7\n").expect_err("7 buckets are no layout");
-        assert!(error.contains("32, 8 or 10"), "{error}");
-        let error = read_with("psq", "psq_threats_screlu", "  king_buckets: 8\n").expect_err("a psq kind has no king buckets").to_string();
-        assert!(error.contains("a halfk kind's"), "{error}");
-        // `attempt_config.txt`'s frozen text: unchanged without the field, so older attempts resume; the
-        // layout in it with the field.
-        let absent = format!("{:?}", read_with("debug-absent", "halfk_threats_screlu", "").unwrap().architecture);
-        assert!(!absent.contains("king_buckets"), "{absent}");
-        assert!(absent.starts_with("Architecture { embedding_dim: Some(8), value_head: Some("), "{absent}");
-        let eight = format!("{:?}", read_with("debug-8", "halfk_threats_screlu", "  king_buckets: 8\n").unwrap().architecture);
-        assert!(eight.contains("king_buckets: 8, kind: HalfkThreatsScrelu"), "{eight}");
-    }
-
-    #[test]
-    #[should_panic(expected = "embedding_dim 7 is odd")]
-    fn load_rejects_a_pairwise_kind_with_an_odd_embedding_dim() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-odd-pairwise.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq_pairwise\n  embedding_dim: 7\n  value_head:\n    hidden_dim: []\ntraining:\n  \
-             learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-             warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
-    }
-
-    #[test]
-    fn load_reads_screlu_and_rejects_it_with_a_hidden_layer() {
-        let pid = std::process::id();
-        let fixture = |name: &str, hidden: &str| -> std::path::PathBuf {
-            let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-{name}.yaml"));
-            std::fs::write(
-                &path,
-                format!(
-                    "architecture:\n  kind: psq_threats_screlu\n  embedding_dim: 8\n  value_head:\n    hidden_dim: {hidden}\n\
-                     training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                     warmup_rounds: 0\n  epochs: 1\n"
-                ),
-            )
-            .expect("failed to write the fixture file");
-            path
-        };
-        let plain = fixture("screlu", "[]");
-        let config = load(plain.to_str().unwrap());
-        assert!(config.architecture.screlu() && !config.architecture.pairwise());
-        assert!(config.architecture.head_shape() == HeadShape::Plain);
-        std::fs::remove_file(&plain).ok();
-
-        let hidden = fixture("screlu-hidden", "[4]");
-        let refused = std::panic::catch_unwind(|| load(hidden.to_str().unwrap()));
-        std::fs::remove_file(&hidden).ok();
-        assert!(refused.is_err(), "a hidden layer refused");
-    }
-
-    #[test]
-    fn load_reads_screlu_phase_as_a_phase_head() {
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{}-screlu-phase.yaml", std::process::id()));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq_threats_screlu_phase\n  embedding_dim: 8\n  value_head:\n    hidden_dim: []\n\
-             training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-             warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-        let config = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-        assert!(config.architecture.screlu() && config.architecture.material() && !config.architecture.pairwise());
-        assert!(config.architecture.head_shape() == HeadShape::Phase);
-        assert_eq!(config.architecture.head_shape().output_buckets(), 25);
-    }
-
-    #[test]
-    fn load_reads_screlu_count_as_a_count_head() {
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{}-screlu-count.yaml", std::process::id()));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq_threats_screlu_count\n  embedding_dim: 8\n  value_head:\n    hidden_dim: []\n\
-             training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-             warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-        let config = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-        assert!(config.architecture.screlu() && config.architecture.material() && !config.architecture.pairwise());
-        assert!(config.architecture.head_shape() == HeadShape::Count);
-        assert_eq!(config.architecture.head_shape().output_buckets(), 8);
-    }
-
-    #[test]
-    fn load_reads_screlu_taper_as_a_taper_head() {
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{}-screlu-taper.yaml", std::process::id()));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq_threats_screlu_taper\n  embedding_dim: 8\n  value_head:\n    hidden_dim: []\n\
-             training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-             warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-        let config = load(path.to_str().unwrap());
-        std::fs::remove_file(&path).ok();
-        assert!(config.architecture.screlu() && config.architecture.material() && !config.architecture.pairwise());
-        assert!(config.architecture.head_shape() == HeadShape::Taper);
-        assert_eq!(config.architecture.head_shape().output_buckets(), 2);
-    }
-
-    #[test]
-    fn load_reads_screlu_kings_as_a_kings_head_and_rejects_it_without_one_hidden_width() {
-        let pid = std::process::id();
-        let fixture = |name: &str, hidden: &str| -> std::path::PathBuf {
-            let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-{name}.yaml"));
-            std::fs::write(
-                &path,
-                format!(
-                    "architecture:\n  kind: psq_threats_screlu_kings\n  embedding_dim: 8\n  value_head:\n    hidden_dim: {hidden}\n\
-                     training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                     warmup_rounds: 0\n  epochs: 1\n"
-                ),
-            )
-            .expect("failed to write the fixture file");
-            path
-        };
-        let one = fixture("screlu-kings", "[16]");
-        let config = load(one.to_str().unwrap());
-        std::fs::remove_file(&one).ok();
-        assert!(config.architecture.screlu() && config.architecture.kings() && !config.architecture.pairwise());
-        assert!(!config.architecture.stack() && !config.architecture.material());
-        assert!(config.architecture.head_shape() == HeadShape::Kings);
-
-        for (name, hidden) in [("screlu-kings-none", "[]"), ("screlu-kings-two", "[16, 16]")] {
-            let path = fixture(name, hidden);
-            let refused = std::panic::catch_unwind(|| load(path.to_str().unwrap()));
-            std::fs::remove_file(&path).ok();
-            assert!(refused.is_err(), "{hidden} refused");
-        }
-    }
-
-    #[test]
-    fn load_reads_screlu_and_pairwise_hidden_as_a_hidden_head_and_rejects_them_without_one_hidden_width() {
-        let pid = std::process::id();
-        let fixture = |name: &str, kind: &str, hidden: &str| -> std::path::PathBuf {
-            let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-{name}.yaml"));
-            std::fs::write(
-                &path,
-                format!(
-                    "architecture:\n  kind: {kind}\n  embedding_dim: 8\n  value_head:\n    hidden_dim: {hidden}\n\
-                     training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                     warmup_rounds: 0\n  epochs: 1\n"
-                ),
-            )
-            .expect("failed to write the fixture file");
-            path
-        };
-        for (kind, screlu) in [("psq_threats_screlu_hidden", true), ("psq_threats_pairwise_hidden", false)] {
-            let one = fixture(kind, kind, "[16]");
-            let config = load(one.to_str().unwrap());
-            std::fs::remove_file(&one).ok();
-            assert!(config.architecture.hidden_beside() && !config.architecture.kings(), "{kind}");
-            assert_eq!((config.architecture.screlu(), config.architecture.pairwise()), (screlu, !screlu), "{kind}");
-            assert!(!config.architecture.stack() && !config.architecture.material(), "{kind}");
-            assert!(config.architecture.head_shape() == HeadShape::Hidden, "{kind}");
-
-            for (name, hidden) in [("none", "[]"), ("two", "[16, 16]")] {
-                let path = fixture(&format!("{kind}-{name}"), kind, hidden);
-                let refused = std::panic::catch_unwind(|| load(path.to_str().unwrap()));
-                std::fs::remove_file(&path).ok();
-                assert!(refused.is_err(), "{kind} {hidden} refused");
-            }
-        }
-    }
-
-    #[test]
-    fn load_reads_screlu_material_and_rejects_it_with_a_hidden_layer() {
-        let pid = std::process::id();
-        let fixture = |name: &str, hidden: &str| -> std::path::PathBuf {
-            let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-{name}.yaml"));
-            std::fs::write(
-                &path,
-                format!(
-                    "architecture:\n  kind: psq_threats_screlu_material\n  embedding_dim: 8\n  value_head:\n    hidden_dim: {hidden}\n\
-                     training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                     warmup_rounds: 0\n  epochs: 1\n"
-                ),
-            )
-            .expect("failed to write the fixture file");
-            path
-        };
-        let plain = fixture("screlu-material", "[]");
-        let config = load(plain.to_str().unwrap());
-        assert!(config.architecture.screlu() && config.architecture.material() && !config.architecture.pairwise());
-        assert!(config.architecture.head_shape() == HeadShape::Material);
-        std::fs::remove_file(&plain).ok();
-
-        let hidden = fixture("screlu-material-hidden", "[4]");
-        let refused = std::panic::catch_unwind(|| load(hidden.to_str().unwrap()));
-        std::fs::remove_file(&hidden).ok();
-        assert!(refused.is_err(), "a hidden layer refused");
-    }
-
-    #[test]
-    #[should_panic(expected = "value_head.hidden_dim has 1 widths")]
-    fn load_rejects_a_stack_without_exactly_two_hidden_widths() {
-        let pid = std::process::id();
-        let path = std::env::temp_dir().join(format!("smithy-net-config-test-{pid}-one-width-stack.yaml"));
-        std::fs::write(
-            &path,
-            "architecture:\n  kind: psq_stack\n  embedding_dim: 8\n  value_head:\n    hidden_dim: [16]\ntraining:\n  \
-             learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-             warmup_rounds: 0\n  epochs: 1\n",
-        )
-        .expect("failed to write the fixture file");
-
-        let _ = load(path.to_str().unwrap());
     }
 }

@@ -48,6 +48,35 @@ pushed alone, the running trainer unchanged:
    commit, mostly deletions, onto code already tested.
 5. **2f**, the checks.
 
+## The switch, in detail (2026-12-03, after surveying what reads the old types)
+
+What changes, file by file:
+
+- `net_config.rs`: `Architecture` an enum, `Nnue(spec::Architecture)` or `Transformer(Transformer)`,
+  read through a `serde_yaml::Value` (`try_from`): a `kind:` key means the transformer if it says
+  `transformer`, else it is refused as retired; without one, the new keys, read strictly (unknown
+  keys refused), then `validate`. Every predicate and its tests go.
+- **`unit: lc0` refused for an NNUE config:** the version 4 header carries no unit; every simplified
+  network trains in Elo's. The transformer keeps the key as it is.
+- `candidates.rs`: `write_engine_network` loads the checkpoint into `network_model::Network`, then
+  `file::write(&network.export())`. `feature_set_for`, `feature_set_of` and the kind match go.
+- `smithy.rs`: the NNUE branch builds `network_batch` batches and `network_model::Network`.
+  **The round robin's gate:** `budget_round_robin` of an NNUE attempt returns an error saying the
+  engine does not read version 4 networks yet, before publishing or playing anything; the attempt
+  stops there and resumes at that phase once step 3 removes the gate.
+- `training.rs`: the `Model` implementation for `network_model::Network` (one `loss` for training
+  and test); its test fixtures in the new keys.
+- `batch_rows.rs`: its tally reads the new `HostBatch` (the bags' rows directly).
+- `transformer_network.rs`: reads `net_config::Transformer` instead of the old struct.
+- `adamw.rs`: loads its moments directly. **`upgrade_transform` goes:** it read checkpoints from
+  before the transform was a table, and every old checkpoint is deleted.
+- **Moved into `network_model.rs`, then `nnue_network.rs` deleted:** `bce_loss`, `score`, the
+  transform's bound, `load_store`.
+- **Deleted:** `batch.rs`, `feature_set.rs`, `stack_head.rs`, `export.rs`, `nnue_network.rs`, and
+  the `allow(dead_code)` of the two new files.
+- `examples/net_psq.yaml` rewritten in the new keys. The configs-load test restored over every
+  forge config in `configs/` (the transformer's included, `kind: transformer`).
+
 ## Step 2a: the config
 
 `architecture:` read into `fattorini::network::spec::Architecture`:
@@ -211,3 +240,23 @@ factorised start, block by block. Tests and clippy clean, committed and pushed (
   swapped would each fail it, so no separate guard tests.
 - Not yet: wiring the export into `candidates::write_engine_network`, which is the switch's (2a and
   2e), as the old export functions go then.
+
+Tests and clippy clean, committed and pushed (the developer).
+
+**2026-12-03, the switch (2a and 2e) written** (not yet compiled), as "The switch, in detail" says,
+the developer having agreed to each point (only Elo's unit; the round robin's gate; `upgrade_transform`
+deleted; `nnue_network.rs` deleted, its survivors moved; the new files keep their names). Details:
+
+- `net_config::Architecture` reads through `try_from = "serde_yaml::Value"`; `Debug` gives the
+  frozen line, `halfk 8, (96,028 +> 512) * 2 -> 16 -> 32 -> 1, screlu`. `NetConfig::unit` is Elo's
+  for any NNUE network, the key absent or `elo`; `lc0` refused. The transformer's `Transformer`
+  struct keeps its fields as they were.
+- `write_engine_network(config, checkpoint, output)`: no step and no rate any more, the version 4
+  header carries neither (`candidate.txt` and `history.tsv` keep both).
+- `network_model.rs` lost `forward` and `architecture()`, which nothing called, and never took
+  `score`, which only the old `forward` read.
+- The NNUE training test now trains halfk 8 with threats and piece counts end to end, and reads
+  every candidate back as a version 4 file of its architecture.
+- The developer deletes `batch.rs`, `feature_set.rs`, `stack_head.rs`, `export.rs` and
+  `nnue_network.rs` (`git rm`), already out of `main.rs`.
+- Later, separately: removing the `unit:` key altogether (the developer, 2026-12-03, "we might").

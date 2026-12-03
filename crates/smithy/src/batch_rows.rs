@@ -3,7 +3,7 @@
 //!
 //! A sparse or lazy Adam updates only the rows a batch touches, so it pays only if a batch touches
 //! a small share of them; when nearly every row is touched every step, the dense update costs the
-//! same and the idea is dropped. The batches are the config's batch size and feature set, from one
+//! same and the idea is dropped. The batches are the config's batch size and rows, from one
 //! of two sources:
 //!
 //! - the training buckets, read from their start, as training reads them: only where training
@@ -19,10 +19,9 @@
 
 use super::buckets::{BucketStream, LabelSet, Labelling};
 use super::cache::CacheRecord;
-use super::candidates::feature_set_for;
 use super::pgn_stream::splitmix64;
 use super::train_stream::TrainStream;
-use super::{batch, freeze, net_config, polyline, preprocessing_config, remote};
+use super::{freeze, net_config, network_batch, polyline, preprocessing_config, remote};
 
 /// The command, in no usage line: a check run by hand, as `king-buckets` is.
 pub(crate) const COMMAND: &str = "batch-rows";
@@ -78,14 +77,12 @@ fn fail(message: &str) -> ! {
 fn measure(config: &str, batches: usize, source: &Source) -> Result<String, String> {
     let path = format!("configs/{}.yaml", config.trim_end_matches(".yaml"));
     let config = net_config::read(&path)?;
-    let feature_set = feature_set_for(&config.architecture);
-    let batch_size = config.training.training_batch_size as usize;
-    let mut tally = Tally::new(feature_set.training_rows());
-    let mut count = |records: &[CacheRecord]| {
-        let host = batch::host_batch(records, feature_set);
-        let (own, opponent) = active(&host);
-        tally.add(own, opponent);
+    let net_config::Architecture::Nnue(architecture) = &config.architecture else {
+        return Err(format!("{path}: the transformer has no transform rows"));
     };
+    let batch_size = config.training.training_batch_size as usize;
+    let mut tally = Tally::new(architecture.rows().training_rows());
+    let mut count = |records: &[CacheRecord]| tally.add(&network_batch::host_batch(records, architecture).features);
     let from = match source {
         Source::Buckets(buckets) => {
             let labelling = Labelling::new(&[LabelSet::Constant(0.0)], None)?;
@@ -109,7 +106,7 @@ fn measure(config: &str, batches: usize, source: &Source) -> Result<String, Stri
             format!("{frozen}, {} positions, batches drawn at random", records.len())
         }
     };
-    Ok(format!("{path}, {feature_set:?}, batches of {batch_size}, from {from}\n{}", tally.report()))
+    Ok(format!("{path}, {:?}, batches of {batch_size}, from {from}\n{}", config.architecture, tally.report()))
 }
 
 /// Lc0's frozen test set on the remote, whole, labelled at the shared polyline (as `material.rs`
@@ -140,20 +137,8 @@ fn sample_order(len: usize, wanted: usize, seed: u64) -> Vec<usize> {
     order
 }
 
-/// A host batch's flat active indices, own then opponent, whichever kind.
-fn active(host: &batch::HostBatch) -> (&[i32], &[i32]) {
-    match host {
-        batch::HostBatch::Psq { own, opponent, .. }
-        | batch::HostBatch::PsqThreats { own, opponent, .. }
-        | batch::HostBatch::HalfKav2Hm { own, opponent, .. }
-        | batch::HostBatch::HalfKav2HmState { own, opponent, .. }
-        | batch::HostBatch::HalfKav2HmDefence { own, opponent, .. }
-        | batch::HostBatch::HalfKav2HmFull { own, opponent, .. } => (own, opponent),
-    }
-}
-
-/// Distinct rows touched, batch by batch and over all of them, from flat indices
-/// (`position * rows + row`, as `batch::active_indices` writes them).
+/// Distinct rows touched, batch by batch and over all of them, from each batch's active rows, every
+/// bag's (`network_batch::HostBatch::features`).
 struct Tally {
     rows: usize,
     /// Each row's last batch, as its number plus one (0: none yet), so no clearing between batches.
@@ -172,12 +157,11 @@ impl Tally {
         Tally { rows, last_batch: vec![0; rows], per_batch: Vec::new(), lookups: Vec::new(), ever: 0 }
     }
 
-    fn add(&mut self, own: &[i32], opponent: &[i32]) {
+    fn add(&mut self, rows: &[u32]) {
         let stamp = self.per_batch.len() as u32 + 1;
         let mut distinct = 0;
-        for &flat in own.iter().chain(opponent) {
-            let row = flat as usize % self.rows;
-            let last = &mut self.last_batch[row];
+        for &row in rows {
+            let last = &mut self.last_batch[row as usize];
             if *last != stamp {
                 if *last == 0 {
                     self.ever += 1;
@@ -187,7 +171,7 @@ impl Tally {
             }
         }
         self.per_batch.push(distinct);
-        self.lookups.push(own.len() + opponent.len());
+        self.lookups.push(rows.len());
     }
 
     /// The per-batch shares, sorted, as fractions of the transform's rows.
@@ -227,11 +211,10 @@ mod tests {
 
     #[test]
     fn counts_distinct_rows_a_batch_across_positions_and_perspectives() {
-        // 10 rows. Batch 1: positions 0 and 1 (flat offsets 0 and 10), rows 1, 2 and 3, row 2
-        // repeated across positions and perspectives. Batch 2: rows 3 and 9.
+        // 10 rows. Batch 1: rows 1, 2 and 3, row 2 repeated across bags. Batch 2: rows 3 and 9.
         let mut tally = Tally::new(10);
-        tally.add(&[1, 2, 12], &[3, 12]);
-        tally.add(&[3], &[19]);
+        tally.add(&[1, 2, 2, 3, 2]);
+        tally.add(&[3, 9]);
         assert_eq!(tally.per_batch, vec![3, 2]);
         assert_eq!(tally.lookups, vec![5, 2]);
         assert_eq!(tally.ever, 4, "rows 1, 2, 3 and 9");
@@ -254,8 +237,8 @@ mod tests {
     #[test]
     fn a_report_gives_the_shares() {
         let mut tally = Tally::new(4);
-        tally.add(&[0, 1], &[]);
-        tally.add(&[0, 1, 2, 3], &[]);
+        tally.add(&[0, 1]);
+        tally.add(&[0, 1, 2, 3]);
         let report = tally.report();
         assert!(report.contains("transform rows 4; 2 batches, 3 lookups a batch"), "{report}");
         assert!(report.contains("mean 75.0%, min 50.0%, median 100.0%, max 100.0%"), "{report}");

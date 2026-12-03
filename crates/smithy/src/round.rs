@@ -421,7 +421,7 @@ mod tests {
     /// A trivial network for these track-agnostic loop tests: one linear layer from a constant input
     /// to a sigmoid output. What the network actually computes doesn't matter to anything tested
     /// here (the resume/backup/stop/duration bookkeeping, not prediction quality) --
-    /// `nnue_network.rs`'s and `transformer_network.rs`'s own tests already cover their real forward
+    /// `network_model.rs`'s and `transformer_network.rs`'s own tests already cover their real forward
     /// passes.
     fn sample_loss(vs: &nn::VarStore) -> impl Fn(&Tensor) -> Tensor {
         let linear = nn::linear(vs.root() / "probe", 1, 1, Default::default());

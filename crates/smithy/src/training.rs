@@ -1,4 +1,4 @@
-//! One run's training: one network (`nnue_network::Network` or `transformer_network::TransformerNetwork`)
+//! One run's training: one network (`network_model::Network` or `transformer_network::TransformerNetwork`)
 //! under one `AdamW`, over one stream, on a budget (`budget.rs`). `train` is the loop, for every track;
 //! what differs between the tracks comes in through its closures.
 //!
@@ -17,7 +17,7 @@ use crate::game_labels::RoundProgress;
 use crate::net_config::NetConfig;
 use crate::rounds_display::{print_progress, timing_line};
 use crate::{
-    attempt_config, batch, checkpoint_store, game_labels, history, nnue_network, round, test_cache, train_stream,
+    attempt_config, checkpoint_store, game_labels, history, network_batch, network_model, round, test_cache, train_stream,
     transformer_batch, transformer_network,
 };
 
@@ -96,15 +96,15 @@ pub(crate) trait Model {
     fn test_loss(&self, batch: &Self::Batch) -> Tensor;
 }
 
-impl Model for nnue_network::Network {
-    type Batch = batch::DenseBatch;
+impl Model for network_model::Network {
+    type Batch = network_batch::Batch;
 
-    fn training_loss(&self, batch: &batch::DenseBatch) -> Tensor {
-        nnue_network::Network::training_loss(self, batch)
+    fn training_loss(&self, batch: &network_batch::Batch) -> Tensor {
+        self.loss(batch)
     }
 
-    fn test_loss(&self, batch: &batch::DenseBatch) -> Tensor {
-        nnue_network::Network::test_loss(self, batch)
+    fn test_loss(&self, batch: &network_batch::Batch) -> Tensor {
+        self.loss(batch)
     }
 }
 
@@ -266,8 +266,7 @@ pub(crate) fn open_one_arm<M: Model>(
     let steps_per_round = config.training.steps_per_round;
     let resumed = std::path::Path::new(&arm.model_path).exists();
     if resumed {
-        // Through the transform's upgrade: a run's backup may predate the table (`load_store`).
-        nnue_network::load_store(&mut vs, &arm.model_path).unwrap_or_else(|message| panic!("{message}"));
+        network_model::load_store(&mut vs, &arm.model_path).unwrap_or_else(|message| panic!("{message}"));
     } else {
         starting_weights(&mut vs);
     }
@@ -553,7 +552,6 @@ mod tests {
     use super::*;
     use crate::bucketed_train_stream::BucketedTrainStream;
     use crate::candidates::export_budget_candidates;
-    use crate::feature_set::FeatureSet;
     use crate::grouped_test_set::GroupedTestSet;
     use crate::net_config;
     use crate::pgn_stream::StreamFile;
@@ -664,23 +662,27 @@ mod tests {
     }
 
     /// The smithy's training of an NNUE, as `Run::train` wires it, from random weights to its budget's
-    /// end, then a second call, which finds it finished.
+    /// end, then a second call, which finds it finished; every candidate a version 4 file.
     #[test]
     fn an_nnue_trains_to_its_budget_s_end() {
         let (dir, config, buckets, mut grouped) = fixture(
             "nnue",
-            &format!("labels: lc0\narchitecture:\n  kind: psq\n  embedding_dim: 8\n  value_head:\n    hidden_dim: [4]\n{TRAINING}"),
+            &format!(
+                "labels: lc0\narchitecture:\n  core: halfk\n  king_buckets: 8\n  threats: true\n  embedding_dim: 8\n  \
+                 transform_output: screlu\n  head:\n    hidden_dim: [4]\n    piece_counts: true\n{TRAINING}"
+            ),
         );
+        let net_config::Architecture::Nnue(architecture) = &config.architecture else { panic!("an NNUE config") };
         let device = tch::Device::Cpu;
         let run_dir = generation::run_dir(&dir);
         let to_batch = round::BatchBuilder {
-            prepare: |records: &[CacheRecord]| batch::host_batch(records, FeatureSet::Psq),
-            upload: |host: &batch::HostBatch| batch::upload(host, device),
+            prepare: |records: &[CacheRecord]| network_batch::host_batch(records, architecture),
+            upload: |host: &network_batch::HostBatch| network_batch::upload(host, device),
         };
         let run = |grouped: &mut GroupedTestSet| {
             let open = |budget: Budget, arm: &Arm| {
                 let vs = nn::VarStore::new(device);
-                let network = nnue_network::Network::of(&vs.root(), FeatureSet::Psq, &config.architecture).with_s(config.s_pawns());
+                let network = network_model::Network::new(&vs.root(), architecture).with_s(config.s_pawns());
                 let bounds = network.weight_bounds();
                 open_one_arm(&config, budget, arm, network, vs, bounds, |_| {})
             };
@@ -690,17 +692,23 @@ mod tests {
             };
             let parts = RunParts { source: "fixture", run_dir: run_dir.clone(), device };
             train(
-                &config, parts, 40, std::slice::from_mut(grouped), open, stream_from, &to_batch, batch::HostBatch::bytes, finish,
-                || {}, &AtomicBool::new(false),
+                &config, parts, 40, std::slice::from_mut(grouped), open, stream_from, &to_batch, network_batch::HostBatch::bytes,
+                finish, || {}, &AtomicBool::new(false),
             )
         };
         let first = run(&mut grouped);
         let again = run(&mut grouped);
         let run_dir_checked = run_dir.clone();
+        let expected = architecture.clone();
         cleaned_up(&dir, move || {
             assert!(first, "no stop was requested, so the run ends");
             assert!(again, "a finished run finishes again at once");
             assert_trained(&run_dir_checked);
+            for candidate in crate::candidates::read_budget_candidates(&run_dir_checked).unwrap() {
+                let path = crate::candidates::budget_candidate_path(&run_dir_checked, &candidate.round);
+                let network = fattorini::network::file::read(&std::fs::read(&path).unwrap()).unwrap_or_else(|error| panic!("{path}: {error}"));
+                assert_eq!(network.architecture, expected, "{path}");
+            }
         });
     }
 
