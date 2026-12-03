@@ -758,8 +758,6 @@ pub mod full_threats {
     use crate::movegen::queen::queen_attacks;
     use crate::movegen::rook::rook_attacks;
 
-    use super::oriented_square;
-
     /// The (attacker type, attacker square, target square) pairs an attacker colour can reach on an
     /// empty board.
     pub const PAIRS: usize = 3_766;
@@ -844,8 +842,11 @@ pub mod full_threats {
     /// (`push_move_changes`) alike, so the two cannot disagree.
     #[inline]
     pub fn row_of(perspective: Color, mirror: bool, attacker: Piece, from: Square, target: Piece, to: Square) -> usize {
-        let flip = if mirror { 7 } else { 0 };
-        let oriented = |square: Square| oriented_square(square, perspective) as usize ^ flip;
+        // `oriented_square` (Black's squares flipped by rank, `^ 56`) then the mirror (`^ 7`), as
+        // one XOR on the index: no `Square` built and checked for each square, which samply found
+        // (2026-12-03) about 1% of a typed network's search beside `row_of`'s own.
+        let flip = (if perspective == Color::Black { 56 } else { 0 }) ^ (if mirror { 7 } else { 0 });
+        let oriented = |square: Square| square as usize ^ flip;
         let relative = |piece: Piece| (piece.color() != perspective) as usize;
         row(relative(attacker), attacker.piece_type(), oriented(from), relative(target), target.piece_type(), oriented(to))
     }
@@ -1023,6 +1024,7 @@ pub mod full_threats {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::features::oriented_square;
         use crate::movegen::see::attackers_to;
 
         fn board(fen: &str) -> Board {
