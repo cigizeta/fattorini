@@ -1,3 +1,6 @@
+# STALE: Will be fixed later
+
+
 # lc0-alpha-pieces at width 128 (2026-11-18): the same transformer, corpus, labels, budget and test
 # set, the width doubled, to see whether a wider transformer gains on test loss. About 0.9M
 # parameters against 0.27M, about 3 to 4 times the cost a position. Differs from lc0-alpha-pieces by

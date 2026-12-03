@@ -5694,8 +5694,7 @@ mod tests {
     #[test]
     fn a_config_s_unit_gives_its_s_and_version_and_is_lc0_unless_written() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let text = std::fs::read_to_string(preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
-        let text = text.lines().filter(|line| !line.starts_with("unit:")).collect::<Vec<_>>().join("\n");
+        let text = PESTO_FORGE.lines().filter(|line| !line.starts_with("unit:")).collect::<Vec<_>>().join("\n");
         let dir = std::env::temp_dir().join(format!("smithy-unit-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml").to_str().unwrap().to_string();
@@ -5748,9 +5747,9 @@ mod tests {
     #[test]
     fn a_scaled_run_s_own_config_is_scaled_and_configs_refuse_a_scale() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let (full, full_net) = load_config(&preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
+        let (full, full_net) = load_config(&scratch_config("pesto-full", PESTO_FORGE)).unwrap();
         assert_eq!(full.scale, None);
-        let text = std::fs::read_to_string(preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
+        let text = PESTO_FORGE;
         let dir = std::env::temp_dir().join(format!("smithy-scaled-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml").to_str().unwrap().to_string();
@@ -5770,9 +5769,9 @@ mod tests {
         // The server reads every config in `configs/`: one written for a newer binary must leave it
         // running, that config simply not a forge to it.
         fattorini::pipeline::repository_root::enter_for_tests();
-        let text = std::fs::read_to_string(preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
+        let text = PESTO_FORGE;
         let (kind, unknown) = ("kind: psq_threats_screlu", "kind: a_kind_from_the_future");
-        assert!(text.contains(kind), "pesto-psq-threats-screlu's kind line");
+        assert!(text.contains(kind), "the fixture's kind line");
         let dir = std::env::temp_dir().join(format!("smithy-unknown-kind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml").to_str().unwrap().to_string();
@@ -5926,6 +5925,30 @@ mod tests {
         dir
     }
 
+    /// A PeSTO forge config in the format this build reads, `pesto-psq-threats-screlu`'s figures: the
+    /// tests' own, so they never depend on `configs/`, whose files change with the network
+    /// simplification (2026-12-03).
+    const PESTO_FORGE: &str = "training_positions: 1073741824\ntest_positions: 4194304\nround_robin_pairs: 400\ngate_elo_d: 35\n\
+        tune:\n  length: default\n  control: 10+0.1\nunit: lc0\nlabels: pesto\n\
+        architecture:\n  kind: psq_threats_screlu\n  embedding_dim: 256\n  value_head:\n    hidden_dim: []\n\
+        training:\n  training_batch_size: 4096\n  test_batch_size: 16384\n  steps_per_round: 4096\n  epochs: 4\n  \
+        learning_rate: [1.0e-3, 1.0e-5]\n  warmup_rounds: 1\n";
+
+    /// An Lc0 forge config in the format this build reads, the champion's figures
+    /// (`lc0-halfk-threats-screlu-hidden-512-8-budget`), for the same reason.
+    const LC0_FORGE: &str = "training_positions: 1073741824\ntest_positions: 4194304\nround_robin_pairs: 400\ngate_elo_d: 35\n\
+        tune:\n  length: default\n  control: 10+0.1\nunit: lc0\nlabels: lc0\n\
+        architecture:\n  kind: halfk_threats_screlu_hidden\n  king_buckets: 8\n  embedding_dim: 512\n  value_head:\n    hidden_dim: [16, 32]\n\
+        training:\n  training_batch_size: 8192\n  test_batch_size: 16384\n  steps_per_round: 4096\n  epochs: 4\n  \
+        learning_rate: [1.0e-3, 1.0e-5]\n  warmup_rounds: 1\n";
+
+    /// `text` written as a config file in a scratch directory of its own: its path.
+    fn scratch_config(name: &str, text: &str) -> String {
+        let path = format!("{}/{name}.yaml", scratch(name));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
     /// One game with the tags of task `seq` of `chore`, played from `fen` by `moves`.
     #[allow(clippy::too_many_arguments)]
     fn game(chore: &str, session: &str, seq: u64, white: &str, black: &str, result: &str, fen: &str, moves: &str) -> String {
@@ -5961,21 +5984,17 @@ mod tests {
     }
 
     #[test]
-    fn every_committed_forge_config_loads_and_the_others_are_not_forges() {
+    fn the_committed_configs_are_the_sources_and_the_simplified_networks_not_read_yet() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        for (name, source) in [("pesto-psq-threats-screlu", Some(Source::Pesto)), ("pesto-halfk-threats-screlu", Some(Source::Pesto)),
-            ("lc0-halfk-threats-screlu-hidden-512-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-threats-pairwise-hidden-512-8-budget", Some(Source::Lc0)), ("lc0-halfk-threats-pairwise-dual-512-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-threats-pairwise-hidden-768-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-threats-pairwise-dual-count-512-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-threats-screlu-dual-512-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-threats-screlu-hidden-count-512-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-threats-defence-screlu-hidden-512-8-budget", Some(Source::Lc0)),
-            ("lc0-halfk-full-threats-screlu-hidden-512-8-budget", Some(Source::Lc0))]
-        {
-            let (config, _) = load_config(&preprocessing_config::net_config_path(name)).unwrap_or_else(|message| panic!("{message}"));
-            assert_eq!(config.source, source, "{name}");
-            assert!(is_forge_config(name), "{name}");
+        // `lc0-psq-v1` and `lc0-halfk-v1` are written in the simplified architecture's keys (`core`,
+        // `threats`, `head`), which this build does not read yet: an error, never a panic, so the
+        // server listing `configs/` keeps running. The network simplification's trainer step makes
+        // them load, and this test then says every committed forge config loads.
+        for name in ["lc0-psq-v1", "lc0-halfk-v1"] {
+            let path = preprocessing_config::net_config_path(name);
+            let loaded = std::panic::catch_unwind(|| load_config(&path).map(|_| ()));
+            assert!(matches!(loaded, Ok(Err(_))), "{name}: an error, not a panic, not a config read");
+            assert!(!is_forge_config(name), "{name}");
         }
         for name in ["lc0", "pesto"] {
             assert!(load_config(&preprocessing_config::net_config_path(name)).is_err(), "{name}");
@@ -6062,14 +6081,15 @@ mod tests {
     #[test]
     fn only_a_source_s_generation_1_trains_on_its_corpus() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let (config, _) = load_config(&preprocessing_config::net_config_path("lc0-halfk-threats-screlu-hidden-512-8-budget")).unwrap();
+        let (config, _) = load_config(&scratch_config("lc0-on-source", LC0_FORGE)).unwrap();
         assert_eq!((config.on_source(1), config.on_source(2)), (Some(Source::Lc0), None));
     }
 
     #[test]
     fn a_scaled_run_s_scale_shrinks_a_forge_by_kind_and_one_is_the_config_itself() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let load = || load_config(&preprocessing_config::net_config_path("lc0-halfk-threats-screlu-hidden-512-8-budget")).unwrap();
+        let path = scratch_config("lc0-scale-shrinks", LC0_FORGE);
+        let load = || load_config(&path).unwrap();
         let (config, net) = load();
         let sizes = |config: &GenConfig, net: &NetConfig| {
             let training = &net.training;
@@ -6638,7 +6658,7 @@ mod tests {
     #[test]
     fn a_scaled_attempt_s_budget_is_sixteen_rounds_whatever_the_scale_and_the_data() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let path = preprocessing_config::net_config_path("lc0-halfk-threats-screlu-hidden-512-8-budget");
+        let path = scratch_config("lc0-sixteen-rounds", LC0_FORGE);
         for s in [16u64, scale::DEFAULT] {
             for training_positions in [1_073_741_824u64, 10_000_000_000] {
                 let (mut config, mut net) = load_config(&path).unwrap();

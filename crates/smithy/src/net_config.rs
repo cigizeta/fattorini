@@ -1135,13 +1135,4 @@ mod tests {
 
         let _ = load(path.to_str().unwrap());
     }
-
-    #[test]
-    fn every_committed_forge_config_s_network_loads() {
-        fattorini::pipeline::repository_root::enter_for_tests();
-        for name in ["lc0-halfk-threats-screlu-hidden-budget", "lc0-halfk-threats-screlu-hidden-512-budget"] {
-            let config = load(&format!("configs/{name}.yaml"));
-            assert_eq!((config.training.epochs, config.training.learning_rate.clone()), (Some(4.0), vec![1.0e-3, 1.0e-5]), "{name}");
-        }
-    }
 }

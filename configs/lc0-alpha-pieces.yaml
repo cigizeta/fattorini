@@ -1,3 +1,5 @@
+# STALE: Will be fixed later
+
 # The alpha_pieces transformer on Lc0's corpus, value head only (2026-11-18):
 # trained exactly as the NNUEs are, on the scattered buckets grouped by piece count, labelled by the
 # polyline, under the fixed budget, judged on the same frozen test set. Compared with an NNUE by

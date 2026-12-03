@@ -158,7 +158,11 @@ playing until replaced. The trials' records (`trials.tsv`) stay as history.
    each core's rows, the state rows, typed threats, the piece-count bucket, the header's keys. One
    implementation tested once, so the two agree by construction.
 2. **The trainer:** the keys as a struct, one batch format, one exporter writing the new header.
-   Then psq_v1 and halfk_v1 train on the training machine, hours each.
+   Then psq_v1 and halfk_v1 train on the training machine, hours each. It also restores the test
+   that every committed forge config loads (removed 2026-12-03, when `configs/` came to hold only
+   `lc0-psq-v1` and `lc0-halfk-v1`, which the old loader cannot read; a test now asserts they are
+   an error, not a panic), and runs the scaled attempt's end-to-end check of
+   scaled-attempt-rounds.md.
 3. **The engine, while they train:** the champion's whole-node profile first, then the inference
    code designed against it, reading the new header; ready when the networks are.
 
