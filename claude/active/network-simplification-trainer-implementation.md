@@ -260,3 +260,12 @@ deleted; `nnue_network.rs` deleted, its survivors moved; the new files keep thei
 - The developer deletes `batch.rs`, `feature_set.rs`, `stack_head.rs`, `export.rs` and
   `nnue_network.rs` (`git rm`), already out of `main.rs`.
 - Later, separately: removing the `unit:` key altogether (the developer, 2026-12-03, "we might").
+
+Tests and clippy clean, committed and pushed (the developer).
+
+**2026-12-03, step 2f, the scaled check:** a scaled attempt of each v1 config, run end to end on a
+machine without a GPU (the developer): scattered, trained 16 rounds, its candidates exported, then
+stopped at its round robin by the gate, generation 1, phase round robin saved: "the round robin waits
+for an engine that reads format version 4 networks; the candidates are exported, and the attempt
+resumes at its round robin". **Step 2 done.** The full attempts on the training machine may start;
+they stop at the same gate until step 3.
