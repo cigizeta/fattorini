@@ -464,13 +464,11 @@ dependencies = [
  "log",
  "mimalloc",
  "num_enum",
- "pgn-reader",
  "serde",
  "serde_yaml",
  "shakmaty",
  "shakmaty-syzygy",
  "windows-sys",
- "zstd 0.13.3",
 ]
 
 [[package]]
