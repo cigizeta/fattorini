@@ -166,6 +166,17 @@ and rays walked by file and rank), so both tables are plain `static`s; the rook'
 its mask, comparing `rook_attacks` and `bishop_attacks` with a run-time walk over `Square`s; the
 node count. **Measure:** three runs a side, medians; compile time noted.
 
+## Step 3d.12: the move picker's sort, one array of keys
+
+A psq-only profile after 3d.11 (run log) put `move_picker::sort_descending`, a stable insertion sort
+shifting `moves` and `scores` together, at 8.1% self, the search's largest function. Fix: each move
+becomes one `u64`, its score made unsigned (order kept) above its index inverted, sorted by
+`sort_unstable` descending; the moves and scores are rebuilt from the keys. The keys' order is the
+stable descending order exactly, so **the oracle** is a test against the old insertion sort (kept
+in the test) on random scores with many ties and the extremes, and the node count. Stockfish's
+partial sort (only quiets above `-3560 * depth` sorted) would save more but changes the search: a
+duel's question, not this step's.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -315,3 +326,15 @@ taking a long time" on the rook table at every build (not a lint: the `allow` do
 it). Then the subsets walked by the carry-rippler instead of a PDEP each (same order, the
 exhaustive test checks it against the instruction), to shorten the evaluation below the warning:
 the tests pass and the warning is gone.
+
+**2026-12-03, a psq-only profile after 3d.11** (`--search 12 psq`, inverted, self):
+`sort_descending` 8.1%, `sub_epi16` 6.7%, `add_epi16` 6.6%, `Bitboard::next` 3.5%,
+`alpha_beta_with_buffer` 3.0%, `SlidingAttackTable::attacks` 2.8% (now with no check before it),
+`bitor` 2.2%, `Scratch::push` 2.1%, `MovePicker::next` 2.1%, `full_threats::row` 2.0%,
+`update_i16_blocks` 2.0%. No lazy statics left in the list.
+
+**2026-12-03, 3d.12 measured and reverted:** three runs, medians: psq 1,643,423 to 1,642,236, halfk
+1,268,530 to 1,277,190: nothing, node counts unchanged (the order was exact). The keys' packing and
+the rebuild cost what the shifts did: a stage's moves are few. Insertion sort restored, with a
+note in its doc. The sort's 8.1% is then its comparisons and moves, inherent: only sorting fewer
+moves (Stockfish's partial sort, a search change for a duel) would cut it.

@@ -253,6 +253,8 @@ impl MovePicker {
 
 /// Insertion sort of `moves[from..until]` by `scores`, highest first, keeping the two in step:
 /// Stockfish's `partial_insertion_sort` with no limit. Stable, so equal scores keep generation order.
+/// A sort of packed `u64` keys by `sort_unstable`, the same order, measured no faster (2026-12-03):
+/// a stage's moves are few, where insertion is about as fast as any sort.
 fn sort_descending(moves: &mut [Move], scores: &mut [i32], from: usize, until: usize) {
     for i in (from + 1)..until {
         let mv = moves[i];
