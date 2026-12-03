@@ -941,20 +941,21 @@ pub mod full_threats {
         /// - for each slider among them, the first piece beyond the square on its ray, which the
         ///   square now blocks (`put`) or uncovers: the squares its attacks reach with the square
         ///   empty and not with it occupied.
-        fn push_changes(&self, piece: Piece, square: Square, put: bool, changes: &mut Vec<ThreatChange>) {
+        #[inline(always)]
+        fn push_changes(&self, piece: Piece, square: Square, put: bool, sink: &mut impl FnMut(ThreatChange)) {
             let here = Bitboard::from_square(square);
             let (with, without) = (self.occupancy | here, self.occupancy & !here);
             for to in (attacks_of(piece.piece_type(), square, piece.color(), with) & without).squares() {
-                changes.push(ThreatChange { attacker: piece, from: square, target: self.piece_on(to), to, added: put });
+                sink(ThreatChange { attacker: piece, from: square, target: self.piece_on(to), to, added: put });
             }
             for from in self.attackers_to(square, without).squares() {
                 let attacker = self.piece_on(from);
-                changes.push(ThreatChange { attacker, from, target: piece, to: square, added: put });
+                sink(ThreatChange { attacker, from, target: piece, to: square, added: put });
                 let (attacker_type, color) = (attacker.piece_type(), attacker.color());
                 if matches!(attacker_type, PieceType::Bishop | PieceType::Rook | PieceType::Queen) {
                     let beyond = attacks_of(attacker_type, from, color, without) & !attacks_of(attacker_type, from, color, with);
                     for to in (beyond & without).squares() {
-                        changes.push(ThreatChange { attacker, from, target: self.piece_on(to), to, added: !put });
+                        sink(ThreatChange { attacker, from, target: self.piece_on(to), to, added: !put });
                     }
                 }
             }
@@ -1001,11 +1002,18 @@ pub mod full_threats {
     /// emptied before anything lands on it, as castling in Chess960 would need. An attack made and
     /// broken within one move appears twice, once each way; the sum over the changes is exact.
     pub fn push_move_changes(parent: &Board, ops: &[(Piece, Square, bool)], changes: &mut Vec<ThreatChange>) {
+        for_each_move_change(parent, ops, |change| changes.push(change));
+    }
+
+    /// `push_move_changes` handing each change to `sink` as it is found, with nothing stored: the
+    /// engine's update maps each straight to its perspectives' rows (`QuantizedPsqNetwork::update_typed`).
+    #[inline(always)]
+    pub fn for_each_move_change(parent: &Board, ops: &[(Piece, Square, bool)], mut sink: impl FnMut(ThreatChange)) {
         let mut scratch = Scratch::of(parent);
         for put in [false, true] {
             for &(piece, square, added) in ops {
                 if added == put {
-                    scratch.push_changes(piece, square, put, changes);
+                    scratch.push_changes(piece, square, put, &mut sink);
                     scratch.apply(piece, square, put);
                 }
             }

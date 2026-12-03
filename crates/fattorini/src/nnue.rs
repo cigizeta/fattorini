@@ -1430,20 +1430,28 @@ const TYPED_THREATS: u8 = 2;
 
 /// The typed attacks one move makes or breaks, at most: four pieces taken off or put on (castling),
 /// each with its own attacks, its attackers and the sliders they uncover. Stockfish bounds its
-/// threat changes likewise (`MaxActiveDimensions`). Checked in debug builds only.
+/// threat changes likewise (`MaxActiveDimensions`). Sizes `TypedScratch`'s arrays, whose indexing
+/// panics past it.
 const MAX_TYPED_CHANGES: usize = 256;
 
+/// The rows one perspective's typed update can add or remove: its typed changes and its piece rows.
+const MAX_TYPED_ROWS: usize = MAX_TYPED_CHANGES + MAX_CHANGED_ROWS;
+
+/// Fixed arrays with counts, not `Vec`s: their pushes' capacity checks and writes were about 5% of
+/// a typed network's search (samply, 2026-12-03). Per thread rather than on the stack, so they are
+/// never zeroed, and an overflow is a panic, never a wrong sum.
 struct TypedScratch {
+    /// The pieces between two boards, for `update` without a move (`push_board_ops`).
     ops: Vec<(Piece, Square, bool)>,
-    changes: Vec<full_threats::ThreatChange>,
-    added: Vec<usize>,
-    removed: Vec<usize>,
+    added: [[usize; MAX_TYPED_ROWS]; 2],
+    removed: [[usize; MAX_TYPED_ROWS]; 2],
+    /// A refreshed perspective's typed rows, from scratch.
     rows: Vec<u32>,
 }
 
 impl TypedScratch {
     const fn new() -> TypedScratch {
-        TypedScratch { ops: Vec::new(), changes: Vec::new(), added: Vec::new(), removed: Vec::new(), rows: Vec::new() }
+        TypedScratch { ops: Vec::new(), added: [[0; MAX_TYPED_ROWS]; 2], removed: [[0; MAX_TYPED_ROWS]; 2], rows: Vec::new() }
     }
 }
 
@@ -2380,17 +2388,54 @@ impl QuantizedPsqNetwork {
         let first_row = layout.full_threat_row();
         TYPED_SCRATCH.with(|scratch| {
             let mut scratch = scratch.borrow_mut();
-            let TypedScratch { ops, changes: threat_changes, added, removed, rows } = &mut *scratch;
-            ops.clear();
-            threat_changes.clear();
-            match pieces {
-                Some(pieces) => ops.extend_from_slice(pieces.entries()),
-                None => push_board_ops(parent, child, ops),
+            let TypedScratch { ops, added, removed, rows } = &mut *scratch;
+            let (mut added_count, mut removed_count) = ([0usize; 2], [0usize; 2]);
+            for perspective in [Color::White, Color::Black] {
+                let index = perspective as usize;
+                if refreshed[index] {
+                    continue;
+                }
+                for &row in changes.added(perspective) {
+                    added[index][added_count[index]] = row;
+                    added_count[index] += 1;
+                }
+                for &row in changes.removed(perspective) {
+                    removed[index][removed_count[index]] = row;
+                    removed_count[index] += 1;
+                }
             }
-            full_threats::push_move_changes(parent, ops, threat_changes);
-            debug_assert!(threat_changes.len() <= MAX_TYPED_CHANGES, "{} typed changes in one move", threat_changes.len());
+            // A perspective not refreshed has the same mirror in parent and child.
+            let mirrors = [Color::White, Color::Black].map(|perspective| halfk_king(layout, child, perspective).1);
+            let entries: &[(Piece, Square, bool)] = match pieces {
+                Some(pieces) => pieces.entries(),
+                None => {
+                    ops.clear();
+                    push_board_ops(parent, child, ops);
+                    ops
+                }
+            };
             #[cfg(feature = "node-stats")]
-            crate::node_stats::typed_changes(threat_changes.len(), full_threats::cancelled_pairs(threat_changes));
+            let mut counted = Vec::new();
+            full_threats::for_each_move_change(parent, entries, |change| {
+                #[cfg(feature = "node-stats")]
+                counted.push(change);
+                for perspective in [Color::White, Color::Black] {
+                    let index = perspective as usize;
+                    if refreshed[index] {
+                        continue;
+                    }
+                    let row = first_row + full_threats::row_of(perspective, mirrors[index], change.attacker, change.from, change.target, change.to);
+                    if change.added {
+                        added[index][added_count[index]] = row;
+                        added_count[index] += 1;
+                    } else {
+                        removed[index][removed_count[index]] = row;
+                        removed_count[index] += 1;
+                    }
+                }
+            });
+            #[cfg(feature = "node-stats")]
+            crate::node_stats::typed_changes(counted.len(), full_threats::cancelled_pairs(&counted));
             for perspective in [Color::White, Color::Black] {
                 let index = perspective as usize;
                 if refreshed[index] {
@@ -2401,21 +2446,13 @@ impl QuantizedPsqNetwork {
                     }
                     continue;
                 }
-                // Not refreshed, so the perspective's mirror is the same in parent and child.
-                let (_, mirror) = halfk_king(layout, child, perspective);
-                added.clear();
-                removed.clear();
-                added.extend_from_slice(changes.added(perspective));
-                removed.extend_from_slice(changes.removed(perspective));
-                for change in threat_changes.iter() {
-                    let row = first_row + full_threats::row_of(perspective, mirror, change.attacker, change.from, change.target, change.to);
-                    if change.added {
-                        added.push(row);
-                    } else {
-                        removed.push(row);
-                    }
-                }
-                update_i16_avx2(&mut child_accumulators[index], &parent_accumulators[index], &self.transform, added, removed);
+                update_i16_avx2(
+                    &mut child_accumulators[index],
+                    &parent_accumulators[index],
+                    &self.transform,
+                    &added[index][..added_count[index]],
+                    &removed[index][..removed_count[index]],
+                );
             }
         })
     }
