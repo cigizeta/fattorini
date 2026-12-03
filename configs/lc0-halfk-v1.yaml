@@ -1,0 +1,42 @@
+# halfk_v1 (2026-12-03): the first halfk network of the simplified engine, one network
+# implementation, every tag reset. The champion's kind (lc0-halfk-threats-screlu-hidden-512-8-budget)
+# with the castling and en passant rows every network now has, under Elo's unit.
+
+# The forge. Each generation trains one run, each position labelled at the polyline measured on its
+# corpus.
+# From generation 2 on: 1024 x 1024 x 1024 training positions a generation plays, once: a failed
+# gate ends the attempt. Generation 1's are Lc0's corpus (lc0.yaml).
+training_positions: 1073741824
+# From generation 2 on: 4 x 1024 x 1024, each teacher's frozen test set. Generation 1's is lc0.yaml's.
+test_positions: 4194304
+round_robin_pairs: 400
+gate_elo_d: 35
+
+tune:
+  length: default
+  control: 10+0.1
+
+# The network: (96,028 +> 512) * 2 -> 16 -> 32 -> 1, each lane squared after the clip: 8 king
+# buckets of 704 piece rows, the 12 castling and en passant rows, 90,384 typed threat rows; in
+# training the piece factor's 704 rows and the threats' 16,384 factor rows besides.
+unit: elo
+labels: lc0
+
+# Always castling and enpassant, because of future MCTS work
+architecture:
+  core: halfk           # simplified name for halfkav2_hm
+  king_buckets: 8            # or 10 or 32.
+  threats: true              # Always typed and full
+  embedding_dim: 512
+  transform_output: screlu   # or pairwise
+  head:                # dual head dropped from the implementation
+    hidden_dim: [16, 32]
+    piece_counts: false
+
+training:
+  training_batch_size: 8192
+  test_batch_size: 16384
+  steps_per_round: 4096
+  epochs: 4
+  learning_rate: [1.0e-3, 1.0e-5]
+  warmup_rounds: 1
