@@ -1,6 +1,6 @@
 # The static evaluation in the transposition table (3d's option D)
 
-**Status:** decided 2026-12-03 (the developer: "keep our current design. Use our free bits to store
+**Status:** done 2026-12-03, exact and 2% faster on a real network (the run log). Decided 2026-12-03 (the developer: "keep our current design. Use our free bits to store
 the static evaluation, and maintain the power of two property"); written the same day, not yet
 compiled.
 
@@ -57,6 +57,14 @@ cleared slot reads none; store then probe returns the evaluation.
 while it trained): 2,889,959 nodes with and without the change, so exact. Nodes a second 3,901,253
 against 3,743,647, not a reading (the machine was busy, and PeSTO's evaluation is cheap). The
 network's oracle and the speed: `network_bench --search` on an idle machine, still to run.
+
+**2026-12-03, measured on halfk v1's round 40 network, kept** (`network_bench --search 10` on the
+exported `.nnue`, the training machine idle, its run paused; B, lazy updates, already reverted, so
+the branch is D alone). **Exact:** 2,738,598 nodes before and after. Before D (its parent,
+b3efecb): 1,113,949, 1,130,516, 1,116,180, median 1,116,180. With D: 1,139,116, 1,144,519,
+1,127,164, median 1,139,116; six earlier runs of the same build gave 1,133,727 to 1,168,843,
+median about 1,138,000. **+2%**, inside the 2% to 3% expected, every run with D but one above
+every run without. Under `node-stats`, evaluations with a table entry fell to 0.0%.
 
 ## Measured by
 
