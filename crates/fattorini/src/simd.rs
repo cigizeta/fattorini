@@ -310,9 +310,64 @@ pub(crate) fn hidden_values_avx2(sums: &[i32], denominators: &[f32], biases: &[f
     }
 }
 
+/// A dense `f32` layer, `outputs[o] = biases[o] + sum over i of weights[i][o] * x[i]`, from
+/// `transposed`, `[x.len()][outputs.len()]`: eight outputs at a time, bit for bit what the scalar
+/// `bias + row.iter().zip(x).map(|(w, v)| w * v).sum::<f32>()` gives. Each lane keeps one
+/// output's sum in the scalar order: it starts where `Iterator::sum` starts (its empty sum,
+/// `-0.0` in today's std), then for each input in turn a multiply and a separate add, each
+/// correctly rounded (never a fused multiply-add, which rounds once); the bias added last. The
+/// outputs past the last multiple of eight take the scalar expression itself.
+pub(crate) fn dense_f32_avx2(transposed: &[f32], biases: &[f32], x: &[f32], outputs: &mut [f32]) {
+    use std::arch::x86_64::{_mm256_add_ps, _mm256_loadu_ps, _mm256_mul_ps, _mm256_set1_ps, _mm256_storeu_ps};
+
+    let width = outputs.len();
+    debug_assert_eq!(transposed.len(), x.len() * width);
+    debug_assert_eq!(biases.len(), width);
+    let start = std::iter::empty::<f32>().sum::<f32>();
+    let blocks = width / 8;
+    for block in 0..blocks {
+        let offset = block * 8;
+        unsafe {
+            let mut sum = _mm256_set1_ps(start);
+            for (input, &value) in x.iter().enumerate() {
+                let weights = _mm256_loadu_ps(transposed.as_ptr().add(input * width + offset));
+                sum = _mm256_add_ps(sum, _mm256_mul_ps(weights, _mm256_set1_ps(value)));
+            }
+            _mm256_storeu_ps(outputs.as_mut_ptr().add(offset), _mm256_add_ps(_mm256_loadu_ps(biases.as_ptr().add(offset)), sum));
+        }
+    }
+    for output in blocks * 8..width {
+        outputs[output] = biases[output] + x.iter().enumerate().map(|(input, v)| transposed[input * width + output] * v).sum::<f32>();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_f32_matches_the_scalar_expression_bit_for_bit() {
+        // Widths below, at and past a block of eight, the head's 16 -> 32 and 32 -> 1, with values
+        // of mixed signs and magnitudes, and zeros, so that rounding and signed zeros both show.
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut draw = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let value = ((state >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 3.0;
+            if state >> 60 == 0 { 0.0 } else { value }
+        };
+        for (inputs, width) in [(16, 32), (32, 1), (1, 8), (7, 13), (32, 16)] {
+            let weight: Vec<f32> = (0..inputs * width).map(|_| draw()).collect();
+            let biases: Vec<f32> = (0..width).map(|_| draw()).collect();
+            let x: Vec<f32> = (0..inputs).map(|_| draw()).collect();
+            let transposed: Vec<f32> = (0..inputs * width).map(|index| weight[(index % width) * inputs + index / width]).collect();
+            let mut outputs = vec![f32::NAN; width];
+            dense_f32_avx2(&transposed, &biases, &x, &mut outputs);
+            for (output, row) in weight.chunks_exact(inputs).enumerate() {
+                let expected = biases[output] + row.iter().zip(&x).map(|(w, v)| w * v).sum::<f32>();
+                assert_eq!(outputs[output].to_bits(), expected.to_bits(), "{inputs} -> {width}, output {output}");
+            }
+        }
+    }
 
     #[test]
     fn i16_update_matches_scalar_sums_at_every_length() {

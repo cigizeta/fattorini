@@ -85,6 +85,24 @@ occupied square, about 32 `Bitboard::next` and `piece_at` calls an update, part 
 **the oracle** is `full_threats`' own tests (a move's changes against both boards' rows) and every
 update equal to a refresh. **Measure:** as 3d.3; the node count unchanged.
 
+## Step 3d.5: the later `f32` layers, eight outputs at a time
+
+The profile after 3d.4 (run log) traced the scalar-loop cluster, about 9% of halfk's search (the
+`zip` fold, `mul`, the `sum` closure, `range` `next`, `unchecked_add`), to `dense_into` under
+`evaluate_sums`: halfk's `16 -> 32` layer, 512 scalar multiply-adds an evaluation, and the `32 -> 1`.
+
+Fix: `dense_into` computes eight outputs in one AVX register. Each output keeps its own sum in
+the same order as today: start at `0.0`; for each input in order, a separate `_mm256_mul_ps` then
+`_mm256_add_ps`, never a fused multiply-add, which rounds once instead of twice; the bias added
+last. Every lane does exactly the scalar expression's operations, so every output is the same
+`f32`. It loads eight consecutive weights per input, so the layer's weights are kept transposed
+too (input-major), made once at load beside the file's order. A layer whose outputs are not a
+multiple of eight (the `32 -> 1`) keeps the scalar loop for its remainder.
+
+**Oracle:** the vectorized evaluation equals the scalar one bit for bit (the existing test), plus
+a new test of `dense_into` against the scalar expression on random layers of 16, 32 and 1 outputs;
+the node count unchanged. **Measure:** as 3d.3.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -159,3 +177,19 @@ against 251); `--search 8` 980,517 to 1,021,915 nodes a second (+4%), the node c
 **2026-12-03, 3d.4 measured:** push psq 183 to 176 ns (-4%), halfk 295 to 290 ns (-2%); `--search
 8` psq 1,452,516 to 1,461,757 (+0.6%), halfk 1,021,915 to 1,034,028 (+1.2%), both node counts
 unchanged. Small, as a copy of about 32 squares should be; at the edge of the noise.
+
+**2026-12-03, a halfk-only profile after 3d.4** (samply, inverted call tree), self time: the apply
+step `add_epi16` 8.7%, `sub_epi16` 8.6%, `copy_nonoverlapping` 3.5%, `update_i16_blocks` 2.3%
+(about 23% in all); `dpbusd` 4.2%; `Bitboard::next` 3.5%; then a run of scalar-loop frames, a `zip`
+fold 2.9%, `range` `next` 2.2%, `mul` 2.1%, `unchecked_add` 2.0%, a `sum` closure 1.9%, `ptr::write`
+1.6%, `slice` `next` 1.5% (about 14% together, callers to be read); `full_threats::row` 1.8%,
+`row_of` 1.6%, the update's threat closure 1.7%.
+
+**2026-12-03, 3d.5 written** (not yet compiled): `simd::dense_f32_avx2`, from each later layer's
+weights transposed at load (`Head::Hidden`'s `transposed`); its lanes start at `Iterator::sum`'s own
+empty sum, so a signed zero matches whatever std starts from. `dense_into` gone; the scalar `dense`
+keeps the expression the kernel's test and the evaluation test compare with.
+
+**2026-12-03, 3d.5 measured:** halfk's evaluation 248 to 188 ns (-24%), its push unchanged (295 ns);
+`--search 8` 1,034,028 to 1,144,424 nodes a second (+11%), the node count unchanged (16,250,333).
+psq unchanged (no later layer): 1,476,089. halfk since 3d.1: 907,230 to 1,144,424 (+26%).

@@ -57,8 +57,10 @@ pub enum Head {
     /// No hidden layer: the output's value is `bias + dot / denominator`, `PRODUCT_ONE` times the
     /// weights' scale.
     Output { weights: Vec<i16>, denominator: f32, bias: f32 },
-    /// The first hidden layer in `i8`; the later layers and the output in `f32`.
-    Hidden { first: I8Rows, rest: Vec<file::Layer> },
+    /// The first hidden layer in `i8`; the later layers and the output in `f32`, each also
+    /// `transposed` (`[inputs][outputs]`), so that the vectorized evaluation loads eight
+    /// outputs' weights of one input at once.
+    Hidden { first: I8Rows, rest: Vec<file::Layer>, transposed: Vec<Vec<f32>> },
 }
 
 /// A network ready for the engine.
@@ -145,5 +147,9 @@ fn quantize_head(layers: &[file::Layer]) -> Result<Head, String> {
         denominators.push(PRODUCT_ONE * scale);
     }
     let first = I8Rows { inputs: first.inputs, outputs: first.outputs, weights, denominators, bias: first.bias.clone() };
-    Ok(Head::Hidden { first, rest: rest.to_vec() })
+    let transposed = rest
+        .iter()
+        .map(|layer| (0..layer.inputs * layer.outputs).map(|index| layer.weight[(index % layer.outputs) * layer.inputs + index / layer.outputs]).collect())
+        .collect();
+    Ok(Head::Hidden { first, rest: rest.to_vec(), transposed })
 }

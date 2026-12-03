@@ -61,7 +61,7 @@ pub fn head(quantized: &Quantized, set: usize, inputs: &[u8]) -> f32 {
     let dot = |weights: &mut dyn Iterator<Item = i32>| -> i32 { weights.zip(inputs).map(|(weight, &input)| weight * i32::from(input)).sum() };
     match &quantized.head[set] {
         Head::Output { weights, denominator, bias } => bias + dot(&mut weights.iter().map(|&w| i32::from(w))) as f32 / denominator,
-        Head::Hidden { first, rest } => {
+        Head::Hidden { first, rest, .. } => {
             let mut values: Vec<f32> = first
                 .weights
                 .chunks_exact(first.inputs)
@@ -77,19 +77,14 @@ pub fn head(quantized: &Quantized, set: usize, inputs: &[u8]) -> f32 {
     }
 }
 
-/// `layer` applied to `x` in `f32`.
+/// `layer` applied to `x` in `f32`: the scalar expression `dense_f32_avx2` equals bit for bit.
 fn dense(layer: &super::file::Layer, x: &[f32]) -> Vec<f32> {
-    let mut outputs = vec![0.0; layer.outputs];
-    dense_into(layer, x, &mut outputs);
-    outputs
-}
-
-/// `layer` applied to `x` in `f32`, into `outputs`, `layer.outputs` long: no allocation, for the
-/// search's evaluation.
-fn dense_into(layer: &super::file::Layer, x: &[f32], outputs: &mut [f32]) {
-    for (output, (row, bias)) in outputs.iter_mut().zip(layer.weight.chunks_exact(layer.inputs).zip(&layer.bias)) {
-        *output = bias + row.iter().zip(x).map(|(w, v)| w * v).sum::<f32>();
-    }
+    layer
+        .weight
+        .chunks_exact(layer.inputs)
+        .zip(&layer.bias)
+        .map(|(row, bias)| bias + row.iter().zip(x).map(|(w, v)| w * v).sum::<f32>())
+        .collect()
 }
 
 /// `board`'s evaluation in pawns, from the side to move's view, from scratch.
@@ -147,7 +142,7 @@ pub fn vectorizable(quantized: &Quantized) -> bool {
 /// bit. `vectorizable` must hold.
 pub fn evaluate_sums(quantized: &Quantized, ours: &[i16], theirs: &[i16], set: usize, buffers: &mut Buffers) -> f32 {
     use crate::simd::{
-        dot_i16_avx2, dots_i8_8, hidden_values_avx2, pack_u8_avx2, pairwise_activations_i16_avx2, screlu_activations_i16_avx2, Activation,
+        dense_f32_avx2, dot_i16_avx2, dots_i8_8, hidden_values_avx2, pack_u8_avx2, pairwise_activations_i16_avx2, screlu_activations_i16_avx2, Activation,
     };
 
     let shift = quantized.shift;
@@ -166,7 +161,7 @@ pub fn evaluate_sums(quantized: &Quantized, ours: &[i16], theirs: &[i16], set: u
     }
     match &quantized.head[set] {
         Head::Output { weights, denominator, bias } => bias + dot_i16_avx2(weights, &buffers.inputs) as f32 / denominator,
-        Head::Hidden { first, rest } => {
+        Head::Hidden { first, rest, transposed } => {
             pack_u8_avx2(&buffers.inputs, &mut buffers.packed);
             let row_length = first.inputs;
             for block in 0..first.outputs / 8 {
@@ -179,15 +174,16 @@ pub fn evaluate_sums(quantized: &Quantized, ours: &[i16], theirs: &[i16], set: u
             let (mut current, mut next) = (first_buffer, second_buffer);
             let mut width = buffers.values.len();
             current[..width].copy_from_slice(&buffers.values);
-            for layer in hidden {
-                dense_into(layer, &current[..width], &mut next[..layer.outputs]);
+            for (layer, weights) in hidden.iter().zip(transposed) {
+                dense_f32_avx2(weights, &layer.bias, &current[..width], &mut next[..layer.outputs]);
                 for value in &mut next[..layer.outputs] {
                     *value = value.clamp(0.0, 1.0);
                 }
                 std::mem::swap(&mut current, &mut next);
                 width = layer.outputs;
             }
-            dense_into(output, &current[..width], &mut next[..1]);
+            let output_weights = transposed.last().expect("a head has its output");
+            dense_f32_avx2(output_weights, &output.bias, &current[..width], &mut next[..1]);
             next[0]
         }
     }
