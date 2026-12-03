@@ -656,6 +656,25 @@ pub(crate) fn dots_i16_8_avx2(rows: &[i16], activations: &[i16]) -> [i32; 8] {
     reduce_8_epi32(sums)
 }
 
+/// `sum(a[i] * b[i])` of two `i16` vectors by `madd`, a multiple of 16 long: an output read straight
+/// from the products. Integer arithmetic, so exact whatever the order.
+pub(crate) fn dot_i16_avx2(a: &[i16], b: &[i16]) -> i32 {
+    use std::arch::x86_64::{__m256i, _mm256_add_epi32, _mm256_loadu_si256, _mm256_madd_epi16, _mm256_setzero_si256};
+
+    debug_assert_eq!(a.len(), b.len());
+    debug_assert_eq!(a.len() % 16, 0);
+    let mut sum = unsafe { _mm256_setzero_si256() };
+    for chunk in 0..a.len() / 16 {
+        let offset = chunk * 16;
+        unsafe {
+            let left = _mm256_loadu_si256(a.as_ptr().add(offset) as *const __m256i);
+            let right = _mm256_loadu_si256(b.as_ptr().add(offset) as *const __m256i);
+            sum = _mm256_add_epi32(sum, _mm256_madd_epi16(left, right));
+        }
+    }
+    horizontal_sum_epi32(sum)
+}
+
 /// `inputs`, each in `0..=127` (a first layer's squares or products), packed to u8 into `packed`, in
 /// order. A multiple of 32 long.
 pub(crate) fn pack_u8_avx2(inputs: &[i16], packed: &mut [u8]) {

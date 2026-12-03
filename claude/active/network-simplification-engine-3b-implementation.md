@@ -92,4 +92,15 @@ plies, a null move every ninth ply when not in check: every update equal to a re
 every root through the cache equal too; the most rows one perspective changed printed.
 
 First run: 1,416 plies a variant, every update equal to its refresh. At most 31 rows a perspective
-in one update with typed threats, 6 without, far under `MAX_ROWS` (272).
+in one update with typed threats, 6 without, far under `MAX_ROWS` (272). Committed and pushed
+(the developer).
+
+**2026-12-03, 3b.4 written** (not yet compiled): `evaluate::evaluate_sums`, the vectorized
+evaluation, over `simd`'s screlu and pairwise activation kernels, `pack_u8_avx2`, `dots_i8_8` and
+`hidden_values_avx2`, and a new `simd::dot_i16_avx2` for the output-only head. `I8Rows` and the
+output head now hold their denominators (`PRODUCT_ONE * scale`), computed once at load, so both paths
+divide by the same `f32`. The head's later `f32` layers stay scalar, in the scalar path's order, so
+the result is bit for bit the same; they and the per-evaluation allocations there are 3d's.
+`vectorizable` says whether a network's widths suit the kernels (every v1 network's do). Test: on
+every variant and every position of 3a's set, the vectorized evaluation equal to the scalar one, bit
+for bit.

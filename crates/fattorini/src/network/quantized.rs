@@ -39,22 +39,24 @@ pub const MAX_HIDDEN_OUTPUTS: usize = 64;
 const MAX_SHIFT: u32 = 7;
 
 /// A first hidden layer in `i8`: row `r` scaled by `scales[r]`, so that its value is
-/// `bias[r] + dot / (PRODUCT_ONE * scales[r])`.
+/// `bias[r] + dot / denominators[r]`, `denominators[r] = PRODUCT_ONE * scales[r]`, computed once
+/// here so that every path divides by the same `f32`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct I8Rows {
     pub inputs: usize,
     pub outputs: usize,
     /// `[outputs][inputs]`, row-major.
     pub weights: Vec<i8>,
-    pub scales: Vec<f32>,
+    pub denominators: Vec<f32>,
     pub bias: Vec<f32>,
 }
 
 /// One head set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Head {
-    /// No hidden layer: the output's value is `bias + dot / (PRODUCT_ONE * scale)`.
-    Output { weights: Vec<i16>, scale: f32, bias: f32 },
+    /// No hidden layer: the output's value is `bias + dot / denominator`, `PRODUCT_ONE` times the
+    /// weights' scale.
+    Output { weights: Vec<i16>, denominator: f32, bias: f32 },
     /// The first hidden layer in `i8`; the later layers and the output in `f32`.
     Hidden { first: I8Rows, rest: Vec<file::Layer> },
 }
@@ -129,19 +131,19 @@ fn quantize_head(layers: &[file::Layer]) -> Result<Head, String> {
         let largest = first.weight.iter().fold(0.0f32, |most, weight| most.max(weight.abs()));
         let scale = if largest > 0.0 { i16::MAX as f32 / largest } else { 1.0 };
         let weights = first.weight.iter().map(|weight| (weight * scale).round() as i16).collect();
-        return Ok(Head::Output { weights, scale, bias: first.bias[0] });
+        return Ok(Head::Output { weights, denominator: PRODUCT_ONE * scale, bias: first.bias[0] });
     }
     if first.outputs > MAX_HIDDEN_OUTPUTS {
         return Err(format!("a first hidden layer of {} outputs, beyond the {MAX_HIDDEN_OUTPUTS} the head holds", first.outputs));
     }
     let mut weights = Vec::with_capacity(first.weight.len());
-    let mut scales = Vec::with_capacity(first.outputs);
+    let mut denominators = Vec::with_capacity(first.outputs);
     for row in first.weight.chunks_exact(first.inputs) {
         let largest = row.iter().fold(0.0f32, |most, weight| most.max(weight.abs()));
         let scale = if largest > 0.0 { i8::MAX as f32 / largest } else { 1.0 };
         weights.extend(row.iter().map(|weight| (weight * scale).round() as i8));
-        scales.push(scale);
+        denominators.push(PRODUCT_ONE * scale);
     }
-    let first = I8Rows { inputs: first.inputs, outputs: first.outputs, weights, scales, bias: first.bias.clone() };
+    let first = I8Rows { inputs: first.inputs, outputs: first.outputs, weights, denominators, bias: first.bias.clone() };
     Ok(Head::Hidden { first, rest: rest.to_vec() })
 }

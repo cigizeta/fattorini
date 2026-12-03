@@ -6,7 +6,7 @@
 use crate::board::color::Color;
 use crate::board::Board;
 
-use super::quantized::{Head, Quantized, HALF_ONE, PRODUCT_ONE};
+use super::quantized::{Head, Quantized, HALF_ONE};
 use super::rows::{piece_count_set, push_engine_rows};
 use super::spec::TransformOutput;
 
@@ -60,13 +60,13 @@ pub fn products(quantized: &Quantized, ours: &[i16], theirs: &[i16]) -> Vec<u8> 
 pub fn head(quantized: &Quantized, set: usize, inputs: &[u8]) -> f32 {
     let dot = |weights: &mut dyn Iterator<Item = i32>| -> i32 { weights.zip(inputs).map(|(weight, &input)| weight * i32::from(input)).sum() };
     match &quantized.head[set] {
-        Head::Output { weights, scale, bias } => bias + dot(&mut weights.iter().map(|&w| i32::from(w))) as f32 / (PRODUCT_ONE * scale),
+        Head::Output { weights, denominator, bias } => bias + dot(&mut weights.iter().map(|&w| i32::from(w))) as f32 / denominator,
         Head::Hidden { first, rest } => {
             let mut values: Vec<f32> = first
                 .weights
                 .chunks_exact(first.inputs)
-                .zip(first.scales.iter().zip(&first.bias))
-                .map(|(row, (scale, bias))| (bias + dot(&mut row.iter().map(|&w| i32::from(w))) as f32 / (PRODUCT_ONE * scale)).clamp(0.0, 1.0))
+                .zip(first.denominators.iter().zip(&first.bias))
+                .map(|(row, (denominator, bias))| (bias + dot(&mut row.iter().map(|&w| i32::from(w))) as f32 / denominator).clamp(0.0, 1.0))
                 .collect();
             let (output, hidden) = rest.split_last().expect("a head has its output");
             for layer in hidden {
@@ -89,6 +89,79 @@ pub fn evaluate(quantized: &Quantized, board: &Board) -> f32 {
     let theirs = sums(quantized, board, us.opposite());
     let set = if quantized.architecture.head.piece_counts { piece_count_set(board) } else { 0 };
     head(quantized, set, &products(quantized, &ours, &theirs))
+}
+
+/// What the vectorized evaluation writes on its way, reused: owned by the search thread.
+pub struct Buffers {
+    /// The head's inputs, `0..=127`, as `i16`.
+    inputs: Vec<i16>,
+    /// The same, packed to `u8` for the `i8` layer.
+    packed: Vec<u8>,
+    dots: Vec<i32>,
+    values: Vec<f32>,
+}
+
+impl Buffers {
+    pub fn new(quantized: &Quantized) -> Buffers {
+        let inputs = quantized.architecture.head_inputs();
+        let outputs = quantized.architecture.head.hidden.first().copied().unwrap_or(0);
+        Buffers { inputs: vec![0; inputs], packed: vec![0; inputs], dots: vec![0; outputs], values: vec![0.0; outputs] }
+    }
+}
+
+/// Whether `quantized`'s widths suit the kernels: lanes in blocks of 16 (a pairwise half too), the
+/// head's inputs in blocks of 32 for the `u8` packing, a first hidden layer's outputs in eights.
+/// Every network this project trains does; one that does not is evaluated by the scalar path.
+pub fn vectorizable(quantized: &Quantized) -> bool {
+    let architecture = &quantized.architecture;
+    let lanes = match architecture.transform_output {
+        TransformOutput::Screlu => architecture.embedding_dim,
+        TransformOutput::Pairwise => architecture.embedding_dim / 2,
+    };
+    let first = architecture.head.hidden.first().copied().unwrap_or(8);
+    lanes.is_multiple_of(16) && architecture.head_inputs().is_multiple_of(32) && first.is_multiple_of(8)
+}
+
+/// The evaluation in pawns from the side to move's sums, `ours`, and the other side's, `theirs`,
+/// head set `set`: `products` then `head`, vectorized, the same integers and the same `f32`, bit for
+/// bit. `vectorizable` must hold.
+pub fn evaluate_sums(quantized: &Quantized, ours: &[i16], theirs: &[i16], set: usize, buffers: &mut Buffers) -> f32 {
+    use crate::simd::{
+        dot_i16_avx2, dots_i8_8, hidden_values_avx2, pack_u8_avx2, pairwise_activations_i16_avx2, screlu_activations_i16_avx2, Activation,
+    };
+
+    let shift = quantized.shift;
+    let activation = Activation { one: (HALF_ONE << shift) as i16, rounding: ((1 << shift) >> 1) as i16, shift };
+    let half = buffers.inputs.len() / 2;
+    let (first_half, second_half) = buffers.inputs.split_at_mut(half);
+    match quantized.architecture.transform_output {
+        TransformOutput::Screlu => {
+            screlu_activations_i16_avx2(first_half, ours, activation);
+            screlu_activations_i16_avx2(second_half, theirs, activation);
+        }
+        TransformOutput::Pairwise => {
+            pairwise_activations_i16_avx2(first_half, ours, activation);
+            pairwise_activations_i16_avx2(second_half, theirs, activation);
+        }
+    }
+    match &quantized.head[set] {
+        Head::Output { weights, denominator, bias } => bias + dot_i16_avx2(weights, &buffers.inputs) as f32 / denominator,
+        Head::Hidden { first, rest } => {
+            pack_u8_avx2(&buffers.inputs, &mut buffers.packed);
+            let row_length = first.inputs;
+            for block in 0..first.outputs / 8 {
+                let rows = &first.weights[block * 8 * row_length..(block + 1) * 8 * row_length];
+                buffers.dots[block * 8..(block + 1) * 8].copy_from_slice(&dots_i8_8(rows, &buffers.packed));
+            }
+            hidden_values_avx2(&buffers.dots, &first.denominators, &first.bias, &mut buffers.values);
+            let (output, hidden) = rest.split_last().expect("a head has its output");
+            let mut values = buffers.values.clone();
+            for layer in hidden {
+                values = dense(layer, &values).into_iter().map(|value| value.clamp(0.0, 1.0)).collect();
+            }
+            dense(output, &values)[0]
+        }
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +268,24 @@ mod tests {
             }
             println!("{}: shift {}, largest difference {largest:.4} pawns", network.architecture.notation(), quantized.shift);
             assert!(largest <= TOLERANCE, "{}: {largest}", network.architecture.notation());
+        }
+    }
+
+    #[test]
+    fn the_vectorized_evaluation_equals_the_scalar_bit_for_bit() {
+        let boards = boards();
+        for (index, architecture) in variants().into_iter().enumerate() {
+            let quantized = Quantized::from(&random(architecture, 1 + index as u64)).unwrap();
+            assert!(vectorizable(&quantized), "{}", quantized.architecture.notation());
+            let mut buffers = Buffers::new(&quantized);
+            for board in &boards {
+                let us = board.side_to_move();
+                let (ours, theirs) = (sums(&quantized, board, us), sums(&quantized, board, us.opposite()));
+                let set = if quantized.architecture.head.piece_counts { piece_count_set(board) } else { 0 };
+                let scalar = head(&quantized, set, &products(&quantized, &ours, &theirs));
+                let vectorized = evaluate_sums(&quantized, &ours, &theirs, set, &mut buffers);
+                assert_eq!(scalar.to_bits(), vectorized.to_bits(), "{}: {scalar} against {vectorized}", quantized.architecture.notation());
+            }
         }
     }
 
