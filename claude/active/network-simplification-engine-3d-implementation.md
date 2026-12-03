@@ -103,6 +103,29 @@ multiple of eight (the `32 -> 1`) keeps the scalar loop for its remainder.
 a new test of `dense_into` against the scalar expression on random layers of 16, 32 and 1 outputs;
 the node count unchanged. **Measure:** as 3d.3.
 
+## Step 3d.6: the update's rows prefetched as they are found
+
+The apply step is about 23% of halfk's search (run log, after 3d.4): about 15 rows of 512 lanes a
+perspective from a 98 MB table, read block by block across the rows, a pattern the hardware
+prefetcher cannot follow. Part arithmetic (about 1,000 vector adds a push), part waiting: how much of
+each is not known.
+
+Fix: `simd::prefetch_row` issues one `_mm_prefetch` (`T0`) a cache line of a row; `update` calls it
+for each piece and threat row the moment it pushes the row to the scratch, so the loads run while it
+still finds the move's other changes. Prefetches change no value: **the oracle** is untouched (every
+update equal to a refresh; the node count). **Measure:** as 3d.3. If the push barely moves, the
+apply step is arithmetic, and cancelled pairs (option C) is next; if it drops, prefetching the
+refresh's rows too.
+
+## Step 3d.7: cancelled pairs dropped (option C)
+
+3d.6 showed the apply step is arithmetic: every row it skips is saved. A row both added and removed
+in one update (about 0.67 pairs of 15 rows a perspective, 3d.1) is dropped before the apply step, a
+search of the removed rows for each added one (a few dozen comparisons). Wrapping sums: the dropped
+pair and the reordered lists change no value, so **the oracle** stands (every update equal to a
+refresh, the node count). The node-stats counters still count the rows before the drop.
+**Measure:** as 3d.3; expected about 2% of the search, the apply step's share times 9%.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -193,3 +216,13 @@ keeps the expression the kernel's test and the evaluation test compare with.
 **2026-12-03, 3d.5 measured:** halfk's evaluation 248 to 188 ns (-24%), its push unchanged (295 ns);
 `--search 8` 1,034,028 to 1,144,424 nodes a second (+11%), the node count unchanged (16,250,333).
 psq unchanged (no later layer): 1,476,089. halfk since 3d.1: 907,230 to 1,144,424 (+26%).
+
+**2026-12-03, 3d.6 measured and reverted:** halfk's push 295 to 306 ns, `--search 8` 1,144,424 to
+1,084,851 nodes a second (-5%); psq 1,476,089 to 1,451,599. The rows were already in cache and the
+prefetches (16 a row) cost more than they hid: the apply step is arithmetic, not a memory wait.
+Removed; next, rows the update need not apply at all (step 3d.7).
+
+**2026-12-03, 3d.7 measured and reverted:** halfk's push 295 to 293 ns (noise); `--search 8`
+1,144,424 to 1,110,579 (-3%), and psq 1,476,089 to 1,408,217 (-5%) with nothing of psq's slower:
+the runs' own spread is about ±4%, wider than the 2% expected. The search for pairs costs about
+what the pairs save. Removed. Lesson: a gain under about 5% needs repeated runs to be seen.
