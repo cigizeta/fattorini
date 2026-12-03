@@ -130,3 +130,17 @@ Each sub-step: tests and clippy clean (`cargo clippy --workspace --all-targets`)
 nothing here runs in the search yet.
 
 ## Run log
+
+**2026-12-03, step 1a written** (not yet compiled): `crates/fattorini/src/network/mod.rs` and
+`network/spec.rs`, `pub mod network` in `lib.rs`. As planned, with these details:
+
+- `Core::halfk(buckets)` builds halfk from a count through `halfk::Layout::of_buckets`, so 8, 10
+  and 32 are the only counts that exist; `Architecture::validate` checks only what the types allow
+  (width positive, even for pairwise, hidden widths positive).
+- `RowMap` holds each block's size; every first row is a method summing the blocks before it.
+- `notation()` writes the transform output and piece counts as words after the notation:
+  `(96,028 +> 512) * 2 -> 16 -> 32 -> 1, screlu`; with both options, `..., pairwise, 8 heads by
+  piece count`.
+- `STATE_ROWS` and halfk's factor and layout come from `features::halfk`, typed threats' counts
+  from `features::full_threats`: the old modules stay the source of these constants until steps 2
+  and 3 move what survives.

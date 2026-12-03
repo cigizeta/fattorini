@@ -19,6 +19,8 @@ pub mod features;
 /// one place is what keeps those two from drifting apart.
 pub mod labels;
 pub mod movegen;
+/// The network of the simplified engine, specified by a few keys: shared by trainer and engine.
+pub mod network;
 /// What the search did with each quiet move, by history score and depth. Only under the
 /// `move-stats` feature, for measuring move ordering; the engine never builds it.
 #[cfg(feature = "move-stats")]
