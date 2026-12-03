@@ -1,18 +1,28 @@
 use crate::board::bitboard::Bitboard;
 use crate::board::square::Square;
 
-/// Precomputed PEXT-based sliding-attack data for one piece type (bishop or rook) --
-/// built once from a list of ray directions, then looked up via PEXT at runtime.
-/// Bishop and rook need identical machinery, differing only in which 4 directions they
+/// The rook's attack patterns, every square's together: `2^mask.count()` a square.
+pub const ROOK_PATTERNS: usize = 102_400;
+
+/// The bishop's, as `ROOK_PATTERNS`.
+pub const BISHOP_PATTERNS: usize = 5_248;
+
+/// Precomputed PEXT-based sliding-attack data for one piece type (bishop or rook), `N` its
+/// patterns -- built at compile time from a list of ray directions, then looked up via PEXT at
+/// runtime. Bishop and rook need identical machinery, differing only in which 4 directions they
 /// ray-cast along, so it lives here once rather than duplicated per piece.
-pub struct SlidingAttackTable {
+///
+/// Built by a `const fn` into a plain `static`, read with no check that it was initialised: as a
+/// `LazyLock`, every lookup (move generation, SEE, check detection, the network's threat changes)
+/// paid one, part of `Once::is_completed` and `atomic_load` in a psq search's profile (samply,
+/// 2026-12-03), as the step tables had (`Bitboard::step_attack_table`).
+pub struct SlidingAttackTable<const N: usize> {
     /// Per square, its relevant occupancy mask (see `relevant_mask`) and where its patterns start
     /// in `attacks`: side by side, so a lookup reads one entry, then one slot of `attacks`.
     squares: [SquareEntry; 64],
     /// Every square's precomputed attack bitboards, one per masked-occupancy pattern, square after
-    /// square in one flat array (Stockfish's layout): a lookup is one dependent load, where a table
-    /// per square (`Vec<Vec<_>>`) made it two.
-    attacks: Vec<Bitboard>,
+    /// square in one flat array (Stockfish's layout): a lookup is one dependent load.
+    attacks: [Bitboard; N],
 }
 
 #[derive(Clone, Copy)]
@@ -21,24 +31,32 @@ struct SquareEntry {
     offset: usize,
 }
 
-impl SlidingAttackTable {
-    /// Builds the full table for a piece that rays out along `directions`.
-    pub fn build(directions: [(i8, i8); 4]) -> SlidingAttackTable {
+impl<const N: usize> SlidingAttackTable<N> {
+    /// The full table for a piece that rays out along `directions`, at compile time: each
+    /// square's mask, then each subset of it in PEXT's order and the rays it leaves.
+    pub const fn build(directions: [(i8, i8); 4]) -> SlidingAttackTable<N> {
         let mut squares = [SquareEntry { mask: Bitboard::EMPTY, offset: 0 }; 64];
-        let mut attacks = Vec::new();
-
-        for square_value in 0u8..64 {
-            let square = Square::try_from(square_value).unwrap();
+        let mut attacks = [Bitboard::EMPTY; N];
+        let mut next = 0;
+        let mut square = 0;
+        while square < 64 {
             let mask = relevant_mask(square, &directions);
-            squares[square as usize] = SquareEntry { mask, offset: attacks.len() };
-
-            let pattern_count = 1usize << mask.count();
-            for index in 0..pattern_count {
-                let occupancy_subset = mask.pdep(index as u64);
-                attacks.push(ray_attacks(square, &directions, occupancy_subset));
+            squares[square] = SquareEntry { mask: Bitboard::from_bits(mask), offset: next };
+            // Every subset of the mask in the order PEXT indexes them, `pdep(mask, 0)`, `pdep(mask,
+            // 1)`, ...: the carry-rippler `(subset - mask) & mask` walks exactly that order, with no
+            // PDEP a pattern (compile time, see `ROOK_ATTACK_TABLE`).
+            let mut subset = 0u64;
+            loop {
+                attacks[next] = Bitboard::from_bits(ray_attacks(square, &directions, subset));
+                next += 1;
+                subset = subset.wrapping_sub(mask) & mask;
+                if subset == 0 {
+                    break;
+                }
             }
+            square += 1;
         }
-
+        assert!(next == N, "a sliding table's pattern count is not its N");
         SlidingAttackTable { squares, attacks }
     }
 
@@ -52,48 +70,52 @@ impl SlidingAttackTable {
     }
 }
 
+/// One square's bit at (`file`, `rank`), or none off the board.
+const fn bit(file: i8, rank: i8) -> u64 {
+    if file >= 0 && file < 8 && rank >= 0 && rank < 8 { 1u64 << (rank * 8 + file) } else { 0 }
+}
+
 /// The squares that could block one of a slider's rays from `square`, excluding the
 /// square itself and the far edge of each ray -- whether that exact square is occupied
 /// never changes the attack set (the ray either already stopped before it, or reaches
 /// it regardless of what's on it, since there's nothing beyond it to distinguish), so
 /// it's excluded to keep the mask, and therefore the attack table, as small as possible.
-fn relevant_mask(square: Square, directions: &[(i8, i8); 4]) -> Bitboard {
-    let mut mask = Bitboard::EMPTY;
-
-    for &(file_delta, rank_delta) in directions {
-        let mut ray = Vec::new();
-        let mut current = square;
-        while let Some(next) = current.try_offset(file_delta, rank_delta) {
-            ray.push(next);
-            current = next;
+const fn relevant_mask(square: usize, directions: &[(i8, i8); 4]) -> u64 {
+    let mut mask = 0;
+    let mut direction = 0;
+    while direction < 4 {
+        let (df, dr) = directions[direction];
+        let (mut file, mut rank) = ((square % 8) as i8 + df, (square / 8) as i8 + dr);
+        // A square counts when the ray goes on past it: the edge square is left out.
+        while bit(file + df, rank + dr) != 0 {
+            mask |= bit(file, rank);
+            file += df;
+            rank += dr;
         }
-        ray.pop(); // drop the edge square (does nothing if this ray had none at all)
-
-        for square_on_ray in ray {
-            mask = mask | Bitboard::from_square(square_on_ray);
-        }
+        direction += 1;
     }
-
     mask
 }
 
 /// The actual attack set from `square` along `directions`, given a specific blocker
 /// pattern -- walks each ray one step at a time, including (but not going past) the
 /// first occupied square in each direction.
-fn ray_attacks(square: Square, directions: &[(i8, i8); 4], occupancy: Bitboard) -> Bitboard {
-    let mut attacks = Bitboard::EMPTY;
-
-    for &(file_delta, rank_delta) in directions {
-        let mut current = square;
-        while let Some(next) = current.try_offset(file_delta, rank_delta) {
-            attacks = attacks | Bitboard::from_square(next);
-            if (occupancy & Bitboard::from_square(next)) != Bitboard::EMPTY {
+const fn ray_attacks(square: usize, directions: &[(i8, i8); 4], occupancy: u64) -> u64 {
+    let mut attacks = 0;
+    let mut direction = 0;
+    while direction < 4 {
+        let (df, dr) = directions[direction];
+        let (mut file, mut rank) = ((square % 8) as i8 + df, (square / 8) as i8 + dr);
+        while bit(file, rank) != 0 {
+            attacks |= bit(file, rank);
+            if occupancy & bit(file, rank) != 0 {
                 break;
             }
-            current = next;
+            file += df;
+            rank += dr;
         }
+        direction += 1;
     }
-
     attacks
 }
 
@@ -102,55 +124,56 @@ mod tests {
     use super::*;
 
     const ROOK_DIRECTIONS: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    const BISHOP_DIRECTIONS: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+
+    /// The attack set by walking `Square`s at run time, independent of the `const fn`s.
+    fn walked(square: Square, directions: &[(i8, i8); 4], occupancy: Bitboard) -> Bitboard {
+        let mut attacks = Bitboard::EMPTY;
+        for &(file_delta, rank_delta) in directions {
+            let mut current = square;
+            while let Some(next) = current.try_offset(file_delta, rank_delta) {
+                attacks = attacks | Bitboard::from_square(next);
+                if (occupancy & Bitboard::from_square(next)) != Bitboard::EMPTY {
+                    break;
+                }
+                current = next;
+            }
+        }
+        attacks
+    }
 
     #[test]
     fn relevant_mask_excludes_square_itself_and_ray_edges() {
         // A rook on A1: the mask should be A2-A7 (not A8, the edge) and B1-G1 (not H1).
-        let mask = relevant_mask(Square::A1, &ROOK_DIRECTIONS);
-        let expected = Bitboard::from_square(Square::A2)
-            | Bitboard::from_square(Square::A3)
-            | Bitboard::from_square(Square::A4)
-            | Bitboard::from_square(Square::A5)
-            | Bitboard::from_square(Square::A6)
-            | Bitboard::from_square(Square::A7)
-            | Bitboard::from_square(Square::B1)
-            | Bitboard::from_square(Square::C1)
-            | Bitboard::from_square(Square::D1)
-            | Bitboard::from_square(Square::E1)
-            | Bitboard::from_square(Square::F1)
-            | Bitboard::from_square(Square::G1);
+        let mask = Bitboard::from_bits(relevant_mask(Square::A1 as usize, &ROOK_DIRECTIONS));
+        let expected = [Square::A2, Square::A3, Square::A4, Square::A5, Square::A6, Square::A7]
+            .into_iter()
+            .chain([Square::B1, Square::C1, Square::D1, Square::E1, Square::F1, Square::G1])
+            .fold(Bitboard::EMPTY, |mask, square| mask | Bitboard::from_square(square));
         assert_eq!(mask, expected);
     }
 
+    /// Every square, every subset of its mask: the engine's compile-time tables, read through
+    /// `rook_attacks` and `bishop_attacks`, equal the run-time walk.
     #[test]
-    fn ray_attacks_stops_at_first_blocker_in_each_direction() {
-        // Rook on D4 with a blocker on D6 (two squares up) and nothing else: attacks
-        // reach D5 and D6 (captures the blocker) but not D7/D8; unobstructed directions
-        // still go all the way to the edge.
-        let occupancy = Bitboard::from_square(Square::D6);
-        let attacks = ray_attacks(Square::D4, &ROOK_DIRECTIONS, occupancy);
+    fn every_pattern_of_both_tables_equals_the_walked_rays() {
+        use crate::movegen::bishop::bishop_attacks;
+        use crate::movegen::rook::rook_attacks;
 
-        assert!((attacks & Bitboard::from_square(Square::D5)) != Bitboard::EMPTY);
-        assert!((attacks & Bitboard::from_square(Square::D6)) != Bitboard::EMPTY);
-        assert!((attacks & Bitboard::from_square(Square::D7)) == Bitboard::EMPTY);
-        assert!((attacks & Bitboard::from_square(Square::D8)) == Bitboard::EMPTY);
-        assert!((attacks & Bitboard::from_square(Square::A4)) != Bitboard::EMPTY);
-        assert!((attacks & Bitboard::from_square(Square::H4)) != Bitboard::EMPTY);
-    }
-
-    #[test]
-    fn table_lookup_matches_direct_ray_attacks_computation() {
-        let table = SlidingAttackTable::build(ROOK_DIRECTIONS);
-        let occupancy = Bitboard::from_square(Square::D6) | Bitboard::from_square(Square::B4);
-
-        assert_eq!(table.attacks(Square::D4, occupancy), ray_attacks(Square::D4, &ROOK_DIRECTIONS, occupancy));
-    }
-
-    #[test]
-    fn table_lookup_on_empty_board_reaches_every_edge() {
-        let table = SlidingAttackTable::build(ROOK_DIRECTIONS);
-        let attacks = table.attacks(Square::D4, Bitboard::EMPTY);
-        assert_eq!(attacks, ray_attacks(Square::D4, &ROOK_DIRECTIONS, Bitboard::EMPTY));
-        assert_eq!(attacks.count(), 14); // a rook on D4 sees all 7 squares in each of 2 open lines
+        let mut patterns = [0usize; 2];
+        for square in 0..64u8 {
+            let square = Square::try_from(square).unwrap();
+            let pieces: [(&[(i8, i8); 4], fn(Square, Bitboard) -> Bitboard); 2] =
+                [(&ROOK_DIRECTIONS, rook_attacks), (&BISHOP_DIRECTIONS, bishop_attacks)];
+            for (piece, (directions, lookup)) in pieces.into_iter().enumerate() {
+                let mask = Bitboard::from_bits(relevant_mask(square as usize, directions));
+                patterns[piece] += 1 << mask.count();
+                for index in 0..1u64 << mask.count() {
+                    let occupancy = mask.pdep(index);
+                    assert_eq!(lookup(square, occupancy), walked(square, directions, occupancy), "{square:?} {occupancy:?}");
+                }
+            }
+        }
+        assert_eq!(patterns, [ROOK_PATTERNS, BISHOP_PATTERNS]);
     }
 }

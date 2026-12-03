@@ -156,6 +156,16 @@ the compile-time tables equal `tables()`' (built through the move generator), th
 tests, the node count. **Measure:** three runs a side, medians, both networks. The move
 generator's rook and bishop tables are `LazyLock`s too: a later step if this one pays.
 
+## Step 3d.11: the rook and bishop tables at compile time
+
+The move generator's PEXT tables were `LazyLock`s, checked on every slider lookup: move generation,
+SEE, check detection, the threat changes. `SlidingAttackTable<N>` now holds a fixed array of `N`
+patterns (rook 102,400, bishop 5,248) and `build` is a `const fn` (a hand-written PDEP, the masks
+and rays walked by file and rank), so both tables are plain `static`s; the rook's needs
+`#[allow(long_running_const_eval)]`. **Oracle:** a test that walks every square and every subset of
+its mask, comparing `rook_attacks` and `bishop_attacks` with a run-time walk over `Square`s; the
+node count. **Measure:** three runs a side, medians; compile time noted.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -297,3 +307,11 @@ is about a third of the search, its threat changes the largest single item: step
 1,210,580), every run above the last step's median, node counts unchanged. psq gains more: its
 threat changes are a larger share of its search. `Tables` keeps only `squares`, built from the
 compile-time tables; the test builds the move generator's version itself.
+
+**2026-12-03, 3d.11 measured, kept:** three runs, medians: psq 1,607,711 to 1,643,423 (+2%; runs
+1,615,639, 1,643,423, 1,651,565), halfk 1,207,664 to 1,268,530 (+5%; runs 1,184,439, 1,271,440,
+1,268,530), node counts unchanged. A lib rebuild 15 to 21 s, with rustc's "constant evaluation is
+taking a long time" on the rook table at every build (not a lint: the `allow` does not silence
+it). Then the subsets walked by the carry-rippler instead of a PDEP each (same order, the
+exhaustive test checks it against the instruction), to shorten the evaluation below the warning:
+the tests pass and the warning is gone.
