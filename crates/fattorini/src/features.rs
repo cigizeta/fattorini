@@ -239,9 +239,12 @@ pub mod full_threats {
         bits
     }
 
+    /// A table by attacker colour, piece type and square, as `REACH` and `OFFSETS` are.
+    type ByAttacker<T> = [[[T; 64]; 6]; 2];
+
     /// `REACH` and `OFFSETS`: `attacker` 0 is White (pawns attack upward), 1 Black; the types in
     /// `PieceType`'s order.
-    const fn empty_board() -> ([[[u64; 64]; 6]; 2], [[[u16; 64]; 6]; 2]) {
+    const fn empty_board() -> (ByAttacker<u64>, ByAttacker<u16>) {
         const KNIGHT: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
         const DIAGONAL: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
         const STRAIGHT: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -490,10 +493,10 @@ pub mod full_threats {
         #[test]
         fn every_empty_board_pair_has_one_dense_index_and_its_factor() {
             let mut seen = vec![false; ROWS];
-            for attacker in 0..2 {
+            for (attacker, by_type) in REACH.iter().enumerate() {
                 for attacker_type in PieceType::ALL {
-                    for from in 0..64 {
-                        for to in Bitboard::from_bits(REACH[attacker][attacker_type as usize][from]).squares() {
+                    for (from, &reach) in by_type[attacker_type as usize].iter().enumerate() {
+                        for to in Bitboard::from_bits(reach).squares() {
                             for target in 0..2 {
                                 for target_type in PieceType::ALL {
                                     let index = row(attacker, attacker_type, from, target, target_type, to as usize);

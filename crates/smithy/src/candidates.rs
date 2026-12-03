@@ -192,6 +192,58 @@ pub(crate) fn export_budget_winner(config: &NetConfig, run_dir: &str, step: u64)
     export_candidate(config, run_dir, &checkpoints_dir, step, record.test_loss)
 }
 
+/// `smithy export`, run by hand, in no usage line: a running attempt's latest round exported as a
+/// `.nnue`, for the engine's speed work, which needs real weights long before the attempt ends and
+/// exports its candidates. Reads only; writes only the output.
+pub(crate) const EXPORT_COMMAND: &str = "export";
+
+pub(crate) fn run_export(args: &[String]) {
+    const USAGE: &str = "usage: smithy export <run dir> <output.nnue>, the run dir a lambda's, \
+                         .../attempt-<n>/gen-<g>/lambda-polyline";
+    let [run_dir, output_path] = args else {
+        eprintln!("{USAGE}");
+        process::exit(1);
+    };
+    match export_latest(run_dir.trim_end_matches('/'), output_path) {
+        Ok(line) => println!("{line}"),
+        Err(message) => {
+            eprintln!("{message}");
+            process::exit(1);
+        }
+    }
+}
+
+/// The latest checkpoint of `run_dir` written to `output_path`, by the attempt's frozen config. The
+/// latest is the last finished round's: training keeps it until its next round ends (`keep_steps`).
+fn export_latest(run_dir: &str, output_path: &str) -> Result<String, String> {
+    let attempt_dir = std::path::Path::new(run_dir)
+        .parent()
+        .and_then(|generation| generation.parent())
+        .ok_or_else(|| format!("{run_dir} is not .../attempt-<n>/gen-<g>/lambda-polyline"))?;
+    let config_path = attempt_dir.join("config.yaml");
+    let config_path = config_path.to_str().ok_or_else(|| format!("{} is not UTF-8", config_path.display()))?;
+    let config = crate::smithy::load_net_config(config_path)?;
+    if !matches!(config.architecture, Architecture::Nnue(_)) {
+        return Err(format!("{config_path}: not an NNUE network, nothing for the engine to read"));
+    }
+    let checkpoints_dir = format!("{run_dir}/checkpoints");
+    let Some(&step) = checkpoint_store::checkpoint_steps(&checkpoints_dir).last() else {
+        return Err(format!("{checkpoints_dir} holds no checkpoint yet: wait for the first round to end"));
+    };
+    let history_path = format!("{run_dir}/history.tsv");
+    let test_loss = history::read_all(&history_path)
+        .into_iter()
+        .find(|record| record.step == step)
+        .map_or_else(|| "not yet in history.tsv".to_string(), |record| format!("{:.7}", record.test_loss));
+    let checkpoint_path = checkpoint_store::checkpoint_path(&checkpoints_dir, step);
+    let staging_path = format!("{output_path}.partial");
+    // A checkpoint read the moment training writes or prunes it fails to load: `write_engine_network`
+    // then panics with the load's message, and running the command again reads the next one.
+    write_engine_network(&config, &checkpoint_path, &staging_path);
+    std::fs::rename(&staging_path, output_path).map_err(|error| format!("failed to rename {staging_path} to {output_path}: {error}"))?;
+    Ok(format!("step {step} (test loss {test_loss}) exported to {output_path}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

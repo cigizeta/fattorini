@@ -87,6 +87,8 @@ fn main() {
         Some(material::COMMAND) => material::run(&rest),
         // How many of the transform's rows a training batch touches, a check run by hand.
         Some(batch_rows::COMMAND) => batch_rows::run(&rest),
+        // A running attempt's latest round as a `.nnue`, for the engine's speed work: run by hand.
+        Some(candidates::EXPORT_COMMAND) => candidates::run_export(&rest),
         // Every player's old, classical tune files into its network's unit: run by hand once, when
         // the search's constants moved into that unit (2026-11-20). In no usage line.
         Some("translate-tunes") if rest.is_empty() => {
@@ -137,6 +139,11 @@ mod tests {
         {
             assert!(!USAGE.contains(command), "{command} is run by hand, a hidden feature");
         }
+    }
+
+    #[test]
+    fn the_usage_offers_no_export_command() {
+        assert!(!USAGE.contains(candidates::EXPORT_COMMAND), "export is run by hand, a hidden feature");
     }
 
     #[test]

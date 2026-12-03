@@ -160,10 +160,11 @@ mod tests {
         use crate::movegen::bishop::bishop_attacks;
         use crate::movegen::rook::rook_attacks;
 
+        type Lookup = fn(Square, Bitboard) -> Bitboard;
         let mut patterns = [0usize; 2];
         for square in 0..64u8 {
             let square = Square::try_from(square).unwrap();
-            let pieces: [(&[(i8, i8); 4], fn(Square, Bitboard) -> Bitboard); 2] =
+            let pieces: [(&[(i8, i8); 4], Lookup); 2] =
                 [(&ROOK_DIRECTIONS, rook_attacks), (&BISHOP_DIRECTIONS, bishop_attacks)];
             for (piece, (directions, lookup)) in pieces.into_iter().enumerate() {
                 let mask = Bitboard::from_bits(relevant_mask(square as usize, directions));

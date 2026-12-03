@@ -264,6 +264,11 @@ const NETWORK_KEYS: [&str; 4] = ["labels", "architecture", "training", "unit"];
 /// The forge config at `path`, one file: its forge keys, strictly, and its network's sections.
 /// An error for a file that is not one (no `architecture:`, as a tune config); a network section
 /// that cannot be read panics, as `net_config::load` does.
+/// `load_config`'s network half alone, for `smithy export`, which needs only the architecture.
+pub(crate) fn load_net_config(path: &str) -> Result<NetConfig, String> {
+    load_config(path).map(|(_, config)| config)
+}
+
 fn load_config(path: &str) -> Result<(GenConfig, NetConfig), String> {
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
     let mut keys: serde_yaml::Mapping = serde_yaml::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
