@@ -12,6 +12,18 @@ Kalo Games from 2026-11-06, its engine Kalo Chess (kalo-chess-rename.md), and Ka
 with no `chess/` level in `data/` or `configs/`, since later that day (kalo-chess-repository.md),
 and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and paths.
 
+## 2026-12-03, later: the v1 attempts
+
+**halfk v1's full attempt started on the training machine** (the developer, 2026-12-03), the first
+on the simplified trainer; psq v1 next, once halfk reaches its round robin's gate, where both wait
+for step 3 (network-simplification-trainer-implementation.md, step 2f). The typed threats attempt
+is not continued (scaled-attempt-rounds.md).
+
+**Before its end, an early network:** `bin/smithy export <run dir> <output.nnue>` (smithy-export.md,
+hidden, pushed) writes its latest round as a `.nnue`. The developer pastes `history.tsv`, Claude says
+when; the network goes to step 3d's speed work (network-simplification-engine-3d-implementation.md:
+"its levers waiting for a candidate"). This answers item 1's question below.
+
 ## 2026-12-03: next session starts here
 
 **Typed threats' engine side (the developer, 2026-12-02), in progress:** design

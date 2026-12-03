@@ -1,7 +1,9 @@
 # A hidden `smithy export`: a running attempt's latest round as a `.nnue`
 
 **Status:** decided and written 2026-12-03 (the developer: "When the loss is small enough, you
-instruct me to export the network. You may implement a hidden export command").
+instruct me to export the network. You may implement a hidden export command"). Tests and clippy
+clean the same day, committed and pushed (the developer), with three older clippy warnings fixed
+beside it. Not yet run on a real attempt.
 
 ## Why
 
