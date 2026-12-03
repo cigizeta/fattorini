@@ -3662,14 +3662,12 @@ impl Attempt<'_> {
         self.stop.load(Ordering::SeqCst)
     }
 
-    /// The teacher's network by its name (`publish`), `PESTO` for generation 1. A network trained under
-    /// another unit than the attempt's is refused (`refuse_teacher_in_another_unit`).
+    /// The teacher's network by its name (`publish`), `PESTO` for generation 1.
     fn teacher(&self, generation: u32) -> Result<String, String> {
         let path = self.dirs.teacher_nnue(generation);
         if !Path::new(&path).exists() {
             return Ok(PESTO.to_string());
         }
-        refuse_teacher_in_another_unit(&path, self.net.network_version())?;
         publish(&path)
     }
 
@@ -3720,12 +3718,6 @@ impl Attempt<'_> {
 
     fn train(&self, state: &GenState) -> Result<Ended, String> {
         let generation = state.generation;
-        // The students start from the teacher's weights (`seed`), so a teacher trained in another unit
-        // would carry it into the new training.
-        let teacher_nnue = self.dirs.teacher_nnue(generation);
-        if Path::new(&teacher_nnue).exists() {
-            refuse_teacher_in_another_unit(&teacher_nnue, self.net.network_version())?;
-        }
         // Self-play trains on the generation's own games, a sourced attempt's generation 1 on its source's
         // whole corpus; both are judged on the generation's frozen `TestSet`, frozen here the first time.
         let on_source = self.config.on_source(generation);
@@ -3964,15 +3956,6 @@ impl Attempt<'_> {
         let dir = self.dirs.run(state.generation);
         if candidates::read_candidate_step(&dir).is_ok() {
             return Ok(Ended::Done);
-        }
-        // The candidates are format version 4 files (`fattorini::network::file`), which the engine does
-        // not read yet: the attempt stops here, its phase saved, and resumes here once it does.
-        if matches!(self.net.architecture, net_config::Architecture::Nnue(_)) {
-            return Err(format!(
-                "{}: the round robin waits for an engine that reads format version 4 networks; the candidates are \
-                 exported, and the attempt resumes at its round robin",
-                self.name
-            ));
         }
         let listed = candidates::read_budget_candidates(&dir)?;
         let players: Vec<(String, String)> = listed
@@ -4428,20 +4411,6 @@ impl TestSet {
     }
 }
 
-/// An error unless the network at `path` was trained in the unit of the attempt it would teach, its
-/// format `version` (`NetConfig::network_version`): one in another unit, the atan's above all, may
-/// still play, but neither teaches self-play nor seeds a student, since its centipawns are not what
-/// the attempt's `sigma(cp / S)` reads.
-fn refuse_teacher_in_another_unit(path: &str, version: u32) -> Result<(), String> {
-    let found = fattorini::nnue::file_version(path)?;
-    if found != version {
-        return Err(format!(
-            "{path} is format version {found}, trained in another unit than this attempt's (version {version}): it may still play, but neither teaches nor is trained further here"
-        ));
-    }
-    Ok(())
-}
-
 /// What a sourced attempt's generation 1 trained on, `corpus.txt` in its directory, written at its
 /// first training and kept: the source's size may grow later, and the record says which size this
 /// attempt had.
@@ -4506,7 +4475,7 @@ fn untuned_parameters(name: &str) -> Result<SearchParameters, String> {
         return Ok(parameters);
     }
     let path = if Path::new(name).exists() { name.to_string() } else { remote::remote_path(name) };
-    let network = fattorini::nnue::Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?;
+    let network = fattorini::network::engine::Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?;
     let parameters = SearchParameters::DEFAULT.translated(network.pawn_percent());
     kept.lock().unwrap().insert(name.to_string(), parameters);
     Ok(parameters)
@@ -5030,7 +4999,7 @@ fn tune_job(status: &Status, player: &str, kind: TuneKind) -> Result<String, Str
     }
     remember_job(&tune_words(player, kind));
     let network = match &tune.network {
-        Some(path) => Some(fattorini::nnue::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?),
+        Some(path) => Some(fattorini::network::engine::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?),
         None => None,
     };
     // The speed every arena's clock is scaled to: this machine's, loaded as an arena's would be,
@@ -5062,7 +5031,7 @@ struct TrialPlayer {
     name: String,
     parameters: SearchParameters,
     time: Option<TimeParameters>,
-    network: Option<fattorini::nnue::Network>,
+    network: Option<fattorini::network::engine::Network>,
 }
 
 /// `side` resolved: a forge attempt's network or PeSTO, with the tunes its suffix names, which it must
@@ -5076,7 +5045,7 @@ fn trial_player(side: &trials::Side) -> Result<TrialPlayer, String> {
     };
     let (name, network) = match &player.network {
         Some(path) => {
-            let network = fattorini::nnue::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?;
+            let network = fattorini::network::engine::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?;
             (publish(path)?, Some(network))
         }
         None => (PESTO.to_string(), None),
@@ -5681,23 +5650,6 @@ fn attempt_generations(attempt: &Attempt, state: &mut GenState) -> Result<String
 mod tests {
     use super::*;
 
-    /// A teacher's header alone decides: it teaches an attempt of its own unit alone, and an atan one
-    /// none.
-    #[test]
-    fn a_teacher_teaches_an_attempt_of_its_own_unit_alone() {
-        use fattorini::nnue::{ATAN_VERSION, OLD_LOGISTIC_VERSION, VERSION};
-        let path = std::env::temp_dir().join(format!("smithy-teacher-{}.nnue", std::process::id())).to_str().unwrap().to_string();
-        for found in [ATAN_VERSION, OLD_LOGISTIC_VERSION, VERSION] {
-            let mut bytes = fattorini::nnue::MAGIC.to_vec();
-            bytes.extend_from_slice(&found.to_le_bytes());
-            std::fs::write(&path, &bytes).unwrap();
-            for attempt in [OLD_LOGISTIC_VERSION, VERSION] {
-                assert_eq!(refuse_teacher_in_another_unit(&path, attempt).is_ok(), found == attempt, "version {found} teaching {attempt}");
-            }
-        }
-        std::fs::remove_file(&path).ok();
-    }
-
     /// An NNUE config is Elo's whether it writes the unit or not; `lc0` and an unknown unit are errors.
     #[test]
     fn an_nnue_config_is_elos_and_refuses_another_unit() {
@@ -5712,7 +5664,7 @@ mod tests {
         };
         for unit in [None, Some("elo")] {
             let net = net_with(unit).unwrap();
-            assert_eq!((net.unit(), net.s_pawns(), net.network_version()), (net_config::Unit::Elo, fattorini::labels::S_PAWNS, 3), "{unit:?}");
+            assert_eq!((net.unit(), net.s_pawns()), (net_config::Unit::Elo, fattorini::labels::S_PAWNS), "{unit:?}");
         }
         assert!(net_with(Some("lc0")).unwrap_err().contains("unit: lc0 is refused"));
         assert!(net_with(Some("pawns")).is_err(), "an unknown unit");

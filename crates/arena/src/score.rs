@@ -11,7 +11,7 @@ use fattorini::bench::{bench_with, BENCH_DEPTH};
 use fattorini::board::Board;
 use fattorini::movegen::attacks::is_in_check;
 use fattorini::movegen::legal::legal_moves;
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::pipeline::protocol::{BookScore, SCORE_HASH_MB, SCORE_MAX_NODES};
 use fattorini::search::{choose_best_move_capped, default_parameters_for, SearchParameters};
 use fattorini::tablebase::SyzygyTablebase;

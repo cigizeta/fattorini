@@ -14,7 +14,8 @@ use crate::movegen::pawn::pawn_attacks;
 use crate::movegen::{noisy_moves, pseudo_legal_moves};
 use crate::movegen::rook::rook_attacks;
 use crate::movegen::see::{attackers_to, see_ge};
-use crate::nnue::Network;
+use crate::network::changes::PieceChanges;
+use crate::network::engine::{Evaluator, Network};
 use crate::tablebase::{SyzygyTablebase, TbResult};
 use crate::tt::{Bound, TranspositionTable};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1474,18 +1475,13 @@ struct Search<'a> {
     /// `tt` and `tablebase` are -- every Lazy SMP worker thread evaluates against the same loaded
     /// weights, and evaluating only ever needs `&self`, so there is nothing to synchronize.
     evaluator: Option<&'a Network>,
-    /// psq's quantized accumulators, one pair per ply (indexed by color, see
-    /// `QuantizedPsqNetwork::update`):
-    /// `accumulators[ply]` always describes the board being searched at `ply`. Entry 0 is computed
-    /// from scratch at the root, and every child's is updated from its parent's right after its
-    /// move is found legal, so evaluating a node costs only the head. Empty unless the evaluator
-    /// is a psq network. One set per `Search`, so each Lazy SMP thread has its own.
-    accumulators: Vec<[Vec<i16>; 2]>,
-    /// The threat rows each `accumulators` entry sums, per ply and color, sorted: a child's update
-    /// subtracts and adds only those that differ from its parent's. Empty unless the evaluator's
-    /// update diffs its threat rows (`diffs_threat_rows`, a defence network); a typed threats
-    /// network's accumulators sum its threats too, but its updates read them from the move.
-    threat_rows: Vec<[Vec<u32>; 2]>,
+    /// The network's per-ply accumulators and the rest of a thread's evaluation state
+    /// (`network::engine::Evaluator`): ply `p`'s always describes the board searched at `p`. Ply 0
+    /// is refreshed at the root, and every child's is updated from its parent's right after its move
+    /// is found legal, so evaluating a node costs only the head. `None` without a network, or to
+    /// make `evaluate` fall back to a from-scratch evaluation (a test's). One per `Search`, so each
+    /// Lazy SMP thread has its own.
+    network: Option<Evaluator>,
     /// What this search prunes, orders and windows by, in the evaluator's unit:
     /// `SearchParameters::DEFAULT` unless the caller gave others (`set_parameters`).
     parameters: SearchParameters,
@@ -1654,8 +1650,7 @@ fn new_search<'a>(
         // `None` is the inert value -- the PeSTO evaluation, exactly today's behavior.
         // `search_root` sets it directly on the `Search` this returns.
         evaluator: None,
-        accumulators: Vec::new(),
-        threat_rows: Vec::new(),
+        network: None,
         parameters: SearchParameters::DEFAULT,
         eval_margins: eval_margins(&SearchParameters::DEFAULT),
         stop_signal,
@@ -1722,21 +1717,16 @@ impl<'a> Search<'a> {
     /// relative, because every feature it reads is oriented for the mover and every piece identity
     /// is own/opponent rather than White/Black.
     ///
-    /// `ply` is where `board` sits in this search: a psq network reads `accumulators[ply]` instead
-    /// of recomputing them, so the caller must pass the ply `board` was reached at.
-    fn evaluate(&self, board: &Board, ply: u32) -> i32 {
+    /// `ply` is where `board` sits in this search: the network reads ply `ply`'s accumulators
+    /// instead of recomputing them, so the caller must pass the ply `board` was reached at.
+    fn evaluate(&mut self, board: &Board, ply: u32) -> i32 {
+        let incremental = self.network.as_ref().is_some_and(|network| (ply as usize) < network.plies());
         #[cfg(feature = "node-stats")]
-        crate::node_stats::evaluated(
-            ply as usize,
-            self.tt.probe(board.hash()).is_some(),
-            matches!(self.evaluator, Some(Network::Psq(..))) && (ply as usize) < self.accumulators.len(),
-        );
-        match self.evaluator {
-            Some(Network::Psq(_, network)) if (ply as usize) < self.accumulators.len() => {
-                network.evaluate_by_color_cp(&self.accumulators[ply as usize], board)
-            }
-            Some(network) => network.evaluate(board),
-            None => evaluate(board),
+        crate::node_stats::evaluated(ply as usize, self.tt.probe(board.hash()).is_some(), incremental);
+        match (self.evaluator, &mut self.network) {
+            (Some(engine), Some(network)) if incremental => network.evaluate(engine, ply as usize, board),
+            (Some(engine), _) => engine.evaluate(board),
+            (None, _) => evaluate(board),
         }
     }
 
@@ -1795,22 +1785,10 @@ impl<'a> Search<'a> {
         (value + beta) / 2
     }
 
-    /// Sets the evaluator, and for a psq network allocates one accumulator pair per ply and computes
-    /// the root's from scratch.
+    /// Sets the evaluator, and with a network its per-ply state, ply 0 refreshed from `root`.
     fn set_evaluator(&mut self, evaluator: Option<&'a Network>, root: &Board) {
         self.evaluator = evaluator;
-        self.accumulators = match evaluator {
-            // Every entry starts as the root's: entry 0 is then correct, and the rest are only
-            // buffers of the right size, each overwritten before it is read.
-            Some(Network::Psq(_, network)) => vec![network.refresh_by_color(root); MAX_PLY as usize + 2],
-            _ => Vec::new(),
-        };
-        self.threat_rows = match evaluator {
-            Some(Network::Psq(_, network)) if network.diffs_threat_rows() => {
-                vec![network.threat_rows_by_color(root); MAX_PLY as usize + 2]
-            }
-            _ => Vec::new(),
-        };
+        self.network = evaluator.map(|engine| Evaluator::new(engine, MAX_PLY as usize + 2, root));
     }
 
     /// Sets the search's parameters, in the evaluator's unit, and their margins.
@@ -1834,24 +1812,18 @@ impl<'a> Search<'a> {
         static_eval + self.eval_margins.futility * remaining as i32 <= alpha
     }
 
-    /// `accumulators[ply + 1]` from `accumulators[ply]`, for `child` reached from `parent` at
-    /// `ply` by `mv`, `None` for a null move: the changed rows read from the move. A no-op unless
-    /// the evaluator is psq.
+    /// Ply + 1's accumulators from ply's, for `child` reached from `parent` at `ply` by `mv`, `None`
+    /// for a null move: the changed rows read from the move. A no-op without a network.
     fn update_accumulators(&mut self, ply: u32, parent: &Board, child: &Board, mv: Option<Move>) {
-        let Some(Network::Psq(_, network)) = self.evaluator else {
+        let (Some(engine), Some(network)) = (self.evaluator, &mut self.network) else {
             return;
         };
         let ply = ply as usize;
-        if ply + 1 >= self.accumulators.len() {
+        if ply + 1 >= network.plies() {
             return;
         }
-        let (before, after) = self.accumulators.split_at_mut(ply + 1);
-        if self.threat_rows.is_empty() {
-            network.update_with_move(&before[ply], &mut after[0], parent, child, mv);
-        } else {
-            let (rows_before, rows_after) = self.threat_rows.split_at_mut(ply + 1);
-            network.update_with_move_and_threats(&before[ply], &mut after[0], &rows_before[ply], &mut rows_after[0], parent, child, mv);
-        }
+        let changes = mv.map_or_else(PieceChanges::none, |mv| PieceChanges::of_move(parent, mv));
+        network.push(engine, ply, parent, child, &changes);
         #[cfg(feature = "node-stats")]
         crate::node_stats::updated(ply + 1);
     }
@@ -5795,8 +5767,7 @@ mod tests {
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            threat_rows: Vec::new(),
+            network: None,
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5842,8 +5813,7 @@ mod tests {
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            threat_rows: Vec::new(),
+            network: None,
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5888,8 +5858,7 @@ mod tests {
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            threat_rows: Vec::new(),
+            network: None,
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -5960,8 +5929,7 @@ mod tests {
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            threat_rows: Vec::new(),
+            network: None,
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -6001,8 +5969,7 @@ mod tests {
             tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            threat_rows: Vec::new(),
+            network: None,
             parameters: SearchParameters::DEFAULT,
             eval_margins: eval_margins(&SearchParameters::DEFAULT),
             excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
@@ -7498,17 +7465,22 @@ mod tests {
     }
 
     #[test]
-    fn a_psq_search_with_incremental_accumulators_matches_one_that_refreshes_every_node() {
-        // The same fixed-depth search twice with the same psq network: once through
-        // `set_evaluator` (accumulators updated along the tree), once with the evaluator set but
-        // no accumulators, which makes `evaluate` fall back to a from-scratch evaluation at every
-        // node. Same score and same best move is what shows that every child's accumulators are
-        // updated before the child is evaluated, including after null moves and in quiescence.
-        //
-        // Float rounding differs between the two paths by about 1e-7, far below the half
-        // centipawn it would take to change a rounded score, so the two searches are expected to
-        // agree exactly.
-        let network = Network::from_psq(crate::nnue::tests::sample_network(16, &[8])).unwrap();
+    fn a_search_with_incremental_accumulators_matches_one_that_refreshes_every_node() {
+        // The same fixed-depth search twice with the same network: once through `set_evaluator`
+        // (accumulators updated along the tree), once with the evaluator set but no accumulators,
+        // which makes `evaluate` fall back to a from-scratch evaluation at every node. Same score,
+        // best move and nodes show that every child's accumulators are updated before the child is
+        // evaluated, after null moves and in quiescence included. The two paths compute the same
+        // integers and the same floats, so they agree exactly.
+        let architecture = crate::network::spec::Architecture {
+            core: crate::network::spec::Core::halfk(8).unwrap(),
+            threats: true,
+            embedding_dim: 32,
+            transform_output: crate::network::spec::TransformOutput::Screlu,
+            head: crate::network::spec::Head { hidden: vec![8], piece_counts: true },
+        };
+        let bytes = crate::network::file::write(&crate::network::testing::random(architecture, 3));
+        let network = Network::from_bytes(&bytes, "random").unwrap();
         let fens = [
             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10",
             "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
@@ -7526,7 +7498,7 @@ mod tests {
                 );
                 if incremental {
                     search.set_evaluator(Some(&network), &board);
-                    assert!(!search.accumulators.is_empty(), "test's own premise: the incremental path is on");
+                    assert!(search.network.is_some(), "test's own premise: the incremental path is on");
                 } else {
                     search.evaluator = Some(&network);
                 }

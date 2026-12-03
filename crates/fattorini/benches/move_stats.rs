@@ -16,7 +16,7 @@ use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
 use fattorini::move_stats::{bucket, bucket_low, take, MoveStats, BUCKETS, DEPTHS, OUTCOMES};
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::search::choose_best_move;
 use fattorini::tablebase::SyzygyTablebase;
 use fattorini::tt::TranspositionTable;

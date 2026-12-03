@@ -1,13 +1,12 @@
 //! The network as the engine plays with it.
 //!
-//! - `Engine`: a version 4 file quantized at load (`Quantized`), its pawn measured against PeSTO's
+//! - `Network`: a version 4 file quantized at load (`Quantized`), its pawn measured against PeSTO's
 //!   (`pawn_percent`, what the search scales its margins by), its search tuning read from beside the
 //!   file. Shared by every search thread.
 //! - `Evaluator`: a search thread's own state, the per-ply accumulators, the update's scratch, the
-//!   refresh cache and the evaluation's buffers. Ply 0 is refreshed at the root; each searched move
-//!   writes ply + 1 from ply (`push`); nothing happens on unmake.
-
-use std::sync::Arc;
+//!   refresh cache and the evaluation's buffers, for the `Network` each call names. Ply 0 is
+//!   refreshed at the root; each searched move writes ply + 1 from ply (`push`); nothing happens on
+//!   unmake.
 
 use crate::board::Board;
 use crate::labels::CEILING_PAWNS;
@@ -21,32 +20,32 @@ use super::quantized::Quantized;
 use super::rows::piece_count_set;
 
 /// A loaded network.
-pub struct Engine {
+pub struct Network {
     quantized: Quantized,
     vectorized: bool,
     pawn_percent: i32,
     tuning: Tuning,
 }
 
-impl Engine {
+impl Network {
     /// The network a `.nnue` file's `bytes` hold, `name` standing for the file in every error,
     /// untuned (no file sits beside bytes). Any other format version is refused by the header's
     /// message.
-    pub fn from_bytes(bytes: &[u8], name: &str) -> Result<Engine, String> {
-        let network = file::read(bytes).map_err(|error| format!("{name}: {error}"))?;
-        let quantized = Quantized::from(&network).map_err(|error| format!("{name}: {error}"))?;
+    pub fn from_bytes(bytes: &[u8], name: &str) -> Result<Network, String> {
+        let weights = file::read(bytes).map_err(|error| format!("{name}: {error}"))?;
+        let quantized = Quantized::from(&weights).map_err(|error| format!("{name}: {error}"))?;
         let vectorized = vectorizable(&quantized);
-        let mut engine = Engine { quantized, vectorized, pawn_percent: 100, tuning: Tuning::Untuned };
-        engine.pawn_percent = measure_label_percent(|board| engine.evaluate(board));
-        Ok(engine)
+        let mut network = Network { quantized, vectorized, pawn_percent: 100, tuning: Tuning::Untuned };
+        network.pawn_percent = measure_label_percent(|board| network.evaluate(board));
+        Ok(network)
     }
 
     /// The network in the file at `path`, with the search tuning beside it.
-    pub fn load(path: &str) -> Result<Engine, String> {
+    pub fn load(path: &str) -> Result<Network, String> {
         let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
-        let mut engine = Engine::from_bytes(&bytes, path)?;
-        engine.tuning = read_tuning_beside(path)?;
-        Ok(engine)
+        let mut network = Network::from_bytes(&bytes, path)?;
+        network.tuning = read_tuning_beside(path)?;
+        Ok(network)
     }
 
     /// `board`'s evaluation in centipawns from the side to move's view, from scratch.
@@ -81,9 +80,9 @@ fn centipawns(pawns: f32) -> i32 {
     (100.0 * pawns.clamp(-ceiling, ceiling)).round() as i32
 }
 
-/// A search thread's network state.
+/// A search thread's network state, for one `Network`, which every call names: the state is the
+/// thread's, the network shared.
 pub struct Evaluator {
-    engine: Arc<Engine>,
     stack: Vec<Accumulator>,
     scratch: Scratch,
     cache: RefreshCache,
@@ -91,40 +90,37 @@ pub struct Evaluator {
 }
 
 impl Evaluator {
-    /// State for `engine`, `plies` accumulators deep.
-    pub fn new(engine: Arc<Engine>, plies: usize) -> Evaluator {
-        let quantized = engine.quantized();
+    /// State for `network`, `plies` accumulators deep, ply 0 refreshed from `root`.
+    pub fn new(network: &Network, plies: usize, root: &Board) -> Evaluator {
+        let quantized = network.quantized();
         let stack = (0..plies).map(|_| Accumulator::new(quantized)).collect();
         let (cache, buffers) = (RefreshCache::new(quantized), Buffers::new(quantized));
-        Evaluator { engine, stack, scratch: Scratch::default(), cache, buffers }
+        let mut evaluator = Evaluator { stack, scratch: Scratch::default(), cache, buffers };
+        evaluator.stack[0].refresh(quantized, root, &mut evaluator.cache);
+        evaluator
     }
 
-    pub fn engine(&self) -> &Arc<Engine> {
-        &self.engine
-    }
-
-    /// Ply 0 from `board`, through the refresh cache.
-    pub fn root(&mut self, board: &Board) {
-        let Evaluator { engine, stack, cache, .. } = self;
-        stack[0].refresh(engine.quantized(), board, cache);
+    /// The plies it holds.
+    pub fn plies(&self) -> usize {
+        self.stack.len()
     }
 
     /// Ply + 1 from ply: `parent_board` the board at `ply`, `child_board` after the move, `changes`
     /// the move's pieces (`PieceChanges::none()` for a null move).
-    pub fn push(&mut self, ply: usize, parent_board: &Board, child_board: &Board, changes: &PieceChanges) {
-        let Evaluator { engine, stack, scratch, cache, .. } = self;
+    pub fn push(&mut self, network: &Network, ply: usize, parent_board: &Board, child_board: &Board, changes: &PieceChanges) {
+        let Evaluator { stack, scratch, cache, .. } = self;
         let (parents, children) = stack.split_at_mut(ply + 1);
-        update(engine.quantized(), &parents[ply], &mut children[0], parent_board, child_board, changes, scratch, cache);
+        update(network.quantized(), &parents[ply], &mut children[0], parent_board, child_board, changes, scratch, cache);
     }
 
     /// `board`'s evaluation in centipawns from the side to move's view, `board` the position at `ply`.
-    pub fn evaluate(&mut self, ply: usize, board: &Board) -> i32 {
-        let quantized = self.engine.quantized();
+    pub fn evaluate(&mut self, network: &Network, ply: usize, board: &Board) -> i32 {
+        let quantized = network.quantized();
         let us = board.side_to_move() as usize;
         let sums = &self.stack[ply].sums;
         let (ours, theirs) = (&sums[us], &sums[1 - us]);
         let set = if quantized.architecture.head.piece_counts { piece_count_set(board) } else { 0 };
-        let pawns = if self.engine.vectorized {
+        let pawns = if network.vectorized {
             evaluate_sums(quantized, ours, theirs, set, &mut self.buffers)
         } else {
             evaluate::head(quantized, set, &evaluate::products(quantized, ours, theirs))
@@ -132,14 +128,15 @@ impl Evaluator {
         centipawns(pawns)
     }
 
-    /// Ply `ply` refreshed from scratch, no cache: what a test compares an update against.
+    /// Whether ply `ply` equals a refresh of `board` from scratch, no cache: what a test compares an
+    /// update against.
     #[cfg(test)]
-    fn scratch_sums(&self, ply: usize, board: &Board) -> bool {
+    fn matches_scratch(&self, network: &Network, ply: usize, board: &Board) -> bool {
         use super::accumulator::refresh_from_scratch;
         use crate::board::color::Color;
         [Color::White, Color::Black].iter().all(|&perspective| {
-            let mut sums = vec![0; self.engine.quantized().architecture.embedding_dim];
-            refresh_from_scratch(self.engine.quantized(), board, perspective, &mut sums);
+            let mut sums = vec![0; network.quantized().architecture.embedding_dim];
+            refresh_from_scratch(network.quantized(), board, perspective, &mut sums);
             sums == self.stack[ply].sums[perspective as usize]
         })
     }
@@ -152,7 +149,7 @@ mod tests {
     use crate::network::spec::{Architecture, Core, Head, TransformOutput};
     use crate::network::testing::random;
 
-    fn engine() -> Arc<Engine> {
+    fn network() -> Network {
         let architecture = Architecture {
             core: Core::halfk(8).unwrap(),
             threats: true,
@@ -160,20 +157,19 @@ mod tests {
             transform_output: TransformOutput::Screlu,
             head: Head { hidden: vec![16, 32], piece_counts: true },
         };
-        Arc::new(Engine::from_bytes(&file::write(&random(architecture, 7)), "random").unwrap())
+        Network::from_bytes(&file::write(&random(architecture, 7)), "random").unwrap()
     }
 
     #[test]
-    fn the_evaluator_at_every_ply_equals_the_engine_from_scratch() {
-        let engine = engine();
-        assert!((25..=200).contains(&engine.pawn_percent()), "{}", engine.pawn_percent());
-        let mut evaluator = Evaluator::new(engine.clone(), 64);
+    fn the_evaluator_at_every_ply_equals_the_network_from_scratch() {
+        let network = network();
+        assert!((25..=200).contains(&network.pawn_percent()), "{}", network.pawn_percent());
         let mut seed = 0x51_7CC1_B727_220Au64;
         for fen in ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"] {
             let mut board = Board::from_fen(fen).unwrap().0;
-            evaluator.root(&board);
+            let mut evaluator = Evaluator::new(&network, 64, &board);
             for ply in 0..60 {
-                assert_eq!(evaluator.evaluate(ply, &board), engine.evaluate(&board), "{fen}, ply {ply}");
+                assert_eq!(evaluator.evaluate(&network, ply, &board), network.evaluate(&board), "{fen}, ply {ply}");
                 let moves = legal_moves(&board, board.side_to_move());
                 if moves.is_empty() {
                     break;
@@ -183,8 +179,8 @@ mod tests {
                 let parent = board;
                 let changes = PieceChanges::of_move(&board, mv);
                 board.make_move(mv);
-                evaluator.push(ply, &parent, &board, &changes);
-                assert!(evaluator.scratch_sums(ply + 1, &board), "{fen}, ply {}", ply + 1);
+                evaluator.push(&network, ply, &parent, &board, &changes);
+                assert!(evaluator.matches_scratch(&network, ply + 1, &board), "{fen}, ply {}", ply + 1);
             }
         }
     }
@@ -202,7 +198,7 @@ mod tests {
             1,
         ));
         bytes[4..8].copy_from_slice(&3u32.to_le_bytes());
-        let error = Engine::from_bytes(&bytes, "old.nnue").err().expect("refused");
+        let error = Network::from_bytes(&bytes, "old.nnue").err().expect("refused");
         assert!(error.contains("old.nnue: format version 3, written by an older Fattorini"), "{error}");
     }
 }

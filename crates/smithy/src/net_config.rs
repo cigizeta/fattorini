@@ -67,15 +67,6 @@ impl NetConfig {
             Unit::Elo => fattorini::labels::LOGISTIC,
         }
     }
-
-    /// The older format version a teacher in this config's unit was written as: what the self-play
-    /// teacher's unit check compares against until the engine reads the simplified files.
-    pub fn network_version(&self) -> u32 {
-        match self.unit() {
-            Unit::Lc0 => fattorini::nnue::OLD_LOGISTIC_VERSION,
-            Unit::Elo => fattorini::nnue::VERSION,
-        }
-    }
 }
 
 /// The model's shape: an NNUE network or the transformer.

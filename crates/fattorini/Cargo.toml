@@ -83,14 +83,6 @@ name = "search_bench"
 harness = false
 
 [[bench]]
-name = "nnue_bench"
-harness = false
-# In-process, unlike `search_bench` above, which drives a real UCI engine: this measures the cost of
-# one `evaluate` call rather than what a search does with it, and a process boundary would bury a
-# microsecond-scale number. Needs no libtorch -- the whole point of `fattorini::nnue` is that running a
-# trained network never touches `tch`/`libtorch`.
-
-[[bench]]
 name = "threat_table_bench"
 harness = false
 # Summing a large sparse table's rows, its own table and AVX2 loop: what a larger threat table costs

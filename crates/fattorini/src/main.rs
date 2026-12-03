@@ -9,10 +9,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// and the third-party notices a release embeds. `pawn-scale` measures a network's pawn.
 /// `translate-tune` converts a player's old, classical tune files into its network's unit. `bench` searches a fixed set of positions and prints `<n> nodes <n> nps`
 /// last (`bench::bench`); `bench <depth>` searches them to that depth instead of the default.
-/// `bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...` benches a
-/// network file instead.
-/// `graft-typed <source> <output>` writes a halfk network with untyped threats as a typed threats
-/// network that evaluates as it does, to bench typed threats' cost (`nnue::graft_typed_threats`).
+/// `bench-network <network> [<depth>] [--set <name>=<value>]...` benches a network file instead.
 /// `tm-probe [<depth>]` measures the time management's factors on those positions.
 ///
 /// Any other argument stops the engine, so a typo is never silently ignored.
@@ -37,7 +34,6 @@ fn main() {
             }
         },
         ["bench-network", rest @ ..] => run_bench_network(rest),
-        ["graft-typed", source, output] => graft_typed(source, output),
         ["tm-probe"] => run_tm_probe(fattorini::bench::TM_PROBE_DEPTH),
         ["tm-probe", depth] => match depth.parse::<u32>() {
             Ok(depth) if depth > 0 => run_tm_probe(depth),
@@ -47,7 +43,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]... | fattorini graft-typed <source> <output> | fattorini tm-probe [<depth>]");
+            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--set <name>=<value>]... | fattorini tm-probe [<depth>]");
             std::process::exit(2);
         }
     }
@@ -78,23 +74,6 @@ fn refuse_an_older_cpu() {
     }
 }
 
-/// `fattorini graft-typed <source> <output>`: the graft written, then how many of the pawn scale's
-/// positions it evaluates otherwise than its source, which should be none.
-fn graft_typed(source: &str, output: &str) {
-    match fattorini::nnue::graft_typed_threats(source, output) {
-        Ok((differing, total)) => {
-            println!("wrote {output}: {differing} of {total} positions evaluated otherwise than {source}");
-            if differing > 0 {
-                std::process::exit(1);
-            }
-        }
-        Err(error) => {
-            eprintln!("fattorini graft-typed: {error}");
-            std::process::exit(1);
-        }
-    }
-}
-
 /// `fattorini bench [<depth>]`, with what the build embeds, as the engine plays.
 fn run_bench(depth: u32) {
     let evaluator = fattorini::uci::embedded_evaluator();
@@ -104,30 +83,22 @@ fn run_bench(depth: u32) {
     println!("{}", fattorini::bench::bench_line(nodes, seconds));
 }
 
-/// `fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...`:
-/// `bench` with the network file at `<network>` in place of the embedded one, its tuning read beside
-/// it as the engine reads it, its output multiplied by `factor` when asked
-/// (`Network::with_output_scale`: the same evaluation in another unit's numbers), then each `--set`
-/// overriding one of `SearchParameters::NAMES`. Prints the pawn percent and the parameters, then
-/// `bench`'s line, last. How two networks' cost per depth is compared, and how a unit's manual
-/// constants are calibrated against another's on one evaluation.
+/// `fattorini bench-network <network> [<depth>] [--set <name>=<value>]...`: `bench` with the network
+/// file at `<network>` in place of the embedded one, its tuning read beside it as the engine reads it,
+/// then each `--set` overriding one of `SearchParameters::NAMES`. Prints the pawn percent and the
+/// parameters, then `bench`'s line, last. How two networks' cost per depth is compared.
 fn run_bench_network(arguments: &[&str]) {
     let usage = || -> ! {
-        eprintln!("usage: fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...");
+        eprintln!("usage: fattorini bench-network <network> [<depth>] [--set <name>=<value>]...");
         std::process::exit(2);
     };
     let [path, rest @ ..] = arguments else { usage() };
     let names = fattorini::search::SearchParameters::NAMES;
     let mut depth = fattorini::bench::BENCH_DEPTH;
-    let mut scale = None;
     let mut overrides: Vec<(usize, i32)> = Vec::new();
     let mut rest = rest.iter();
     while let Some(&argument) = rest.next() {
         match argument {
-            "--scale" => match rest.next().map(|value| value.parse::<f32>()) {
-                Some(Ok(factor)) if factor > 0.0 && scale.is_none() => scale = Some(factor),
-                _ => usage(),
-            },
             "--set" => {
                 let Some((name, value)) = rest.next().and_then(|pair| pair.split_once('=')) else { usage() };
                 let (Some(index), Ok(value)) = (names.iter().position(|known| *known == name), value.parse::<i32>()) else {
@@ -141,11 +112,8 @@ fn run_bench_network(arguments: &[&str]) {
             },
         }
     }
-    let network = match fattorini::nnue::Network::load(path) {
-        Ok(network) => match scale {
-            Some(factor) => network.with_output_scale(factor),
-            None => network,
-        },
+    let network = match fattorini::network::engine::Network::load(path) {
+        Ok(network) => network,
         Err(error) => {
             eprintln!("fattorini bench-network: {error}");
             std::process::exit(1);
@@ -216,7 +184,7 @@ fn pawn_scale(network: Option<&str>) {
         })
     });
     let (name, percent) = match path.as_deref() {
-        Some(path) => match fattorini::nnue::Network::load(path) {
+        Some(path) => match fattorini::network::engine::Network::load(path) {
             Ok(network) => (path.to_string(), network.pawn_percent()),
             Err(error) => {
                 eprintln!("{error}");

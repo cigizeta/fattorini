@@ -19,7 +19,7 @@ use fattorini::board::piece::Piece;
 use fattorini::board::piece_type::PieceType;
 use fattorini::board::Board;
 use fattorini::labels::Curve;
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::pipeline::preprocessing_config;
 
 use super::buckets::{LabelSet, Labelling};
@@ -65,8 +65,8 @@ fn load_network(network: &str) -> Result<(Network, Curve, String), String> {
         let player = network.split_once('@').map_or(network, |(player, _)| player);
         fattorini::pipeline::players::resolve_network_file(player)?
     };
-    let curve = fattorini::nnue::curve_of_version(fattorini::nnue::file_version(&path)?);
-    Ok((Network::load(&path)?, curve, path))
+    // Every network the engine reads is Elo's: one curve.
+    Ok((Network::load(&path)?, fattorini::labels::LOGISTIC, path))
 }
 
 /// The test set and polyline the network at `path` trained with, as training finds them: its

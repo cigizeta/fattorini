@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::search::{
     choose_best_move_with_progress, single_move_limit, time_limit, SearchParameters, TimeParameters, DEFAULT_MOVE_OVERHEAD_MS,
     MAX_PLY,

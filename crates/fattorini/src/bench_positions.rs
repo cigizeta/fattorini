@@ -1,5 +1,5 @@
 //! Stockfish's bench positions: what `search_bench`, `move_stats` and `nnue_bench --search-only`
-//! search, and what a network's pawn scale is measured on when it loads (`nnue::Network`).
+//! search, and what a network's pawn scale is measured on when it loads (`network::engine::Network`).
 
 use crate::board::Board;
 use crate::movegen::legal::legal_moves;

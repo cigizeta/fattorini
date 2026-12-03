@@ -1,4 +1,18 @@
-//! What the network's tests share: a random network of realistic magnitudes.
+//! What tests share, this crate's and the arena's and the smithy's: a random network of realistic
+//! magnitudes, and one written as a file.
+
+/// A small random network of every key's commonest value (psq, typed threats, 32 wide, screlu, no
+/// hidden layer), written to `path`: a file for a test that needs one to load, whatever its values.
+pub fn write_sample(path: &str) -> Result<(), String> {
+    let architecture = Architecture {
+        core: super::spec::Core::Psq,
+        threats: true,
+        embedding_dim: 32,
+        transform_output: super::spec::TransformOutput::Screlu,
+        head: super::spec::Head { hidden: Vec::new(), piece_counts: false },
+    };
+    std::fs::write(path, super::file::write(&random(architecture, 1))).map_err(|error| format!("{path}: {error}"))
+}
 
 use super::file::{Layer, Network};
 use super::spec::Architecture;

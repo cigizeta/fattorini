@@ -71,4 +71,28 @@ live, in `nnue.rs`, not moved yet, so this step stays additive; they move in 3c.
 deletions. Tests: a random halfk 8 network with threats and piece counts, two openings, 60 random
 plies: the evaluator's evaluation at every ply equal to the engine's from scratch, every pushed ply's
 sums equal to a refresh from scratch; its pawn scale inside the clamp; a version 3 file refused by
-its version.
+its version. Committed and pushed (the developer).
+
+**2026-12-03, 3c.2 written** (not yet compiled). Changes from the plan:
+
+- **`Engine` renamed `network::engine::Network`:** `uci.rs` has its own `Engine` (the UCI engine),
+  and every caller already said `Network` for the loaded network, so most call sites changed only
+  their import. **`Evaluator` holds no network:** the search holds a borrowed `&Network`, so every
+  `Evaluator` call takes it (`new(network, plies, root)`, `push(network, ...)`,
+  `evaluate(network, ...)`).
+- **Search:** `accumulators` and `threat_rows` became one `network: Option<Evaluator>`; `evaluate`
+  takes `&mut self` (the evaluation's buffers); `None` with a network set is the from-scratch path,
+  as the old empty stack was. The incremental-against-scratch search test runs on a random halfk 8
+  network with threats and piece counts.
+- **UCI:** `shown_score` and its test gone (one unit); `format_info_line` lost its evaluator.
+- **`main.rs`:** `graft-typed` and `bench-network --scale` gone.
+- **Arena and smithy:** every load on the new `Network`. `material.rs` reads Elo's curve alone.
+  `refuse_teacher_in_another_unit`, `NetConfig::network_version` and their tests gone. The round
+  robin's gate gone.
+- **`network::testing` public**, with `write_sample(path)`: the arena's and UCI's tests write a
+  version 4 file through it.
+- Still in `nnue.rs` until 3c.3: `Tuning`, the tuning files' readers and paths, the pawn scale's
+  measurement, `MAGIC`; `node_stats`' typed counters (only the old update calls them).
+- **`benches/nnue_bench.rs` deleted here, not in 3c.3:** it passed the old network to the search;
+  porting 2,779 lines of old-kind modes only to delete them a step later made no sense. Its small
+  replacement still comes in 3c.3. Tests passed; clippy found only the bench.

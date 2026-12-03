@@ -269,7 +269,7 @@ impl Tune {
                 // In the tuned network's unit: the classical specs translated by its pawn scale, measured
                 // once here, its one use in a tune (PeSTO's 100). A teacher's tune is in that unit already.
                 let pawn_percent = match &player.network {
-                    Some(path) => fattorini::nnue::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?.pawn_percent(),
+                    Some(path) => fattorini::network::engine::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?.pawn_percent(),
                     None => 100,
                 };
                 let translated = spsa::translated_specs(kind, pawn_percent);

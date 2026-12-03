@@ -261,7 +261,7 @@ fn untuned_parameters(player: &str, attempt_dir: &dyn Fn(&str) -> Result<String,
         return Ok(SearchParameters::DEFAULT);
     }
     let path = players::resolve_network_file_in(player, attempt_dir)?;
-    let network = fattorini::nnue::Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?;
+    let network = fattorini::network::engine::Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?;
     Ok(SearchParameters::DEFAULT.translated(network.pawn_percent()))
 }
 
@@ -643,9 +643,9 @@ mod tests {
         let attempts = |attempt: &str| -> Result<String, String> { Ok(format!("{root}/attempts/{attempt}")) };
         let candidate = format!("{root}/attempts/fine-a1/gen-1/lambda-polyline/candidate.nnue");
         std::fs::create_dir_all(std::path::Path::new(&candidate).parent().unwrap()).unwrap();
-        fattorini::nnue::PsqNetwork::sample_for_tests(8).write(&candidate).unwrap();
+        fattorini::network::testing::write_sample(&candidate).unwrap();
         // Untuned, a network plays the defaults in its own unit.
-        let pawn_percent = fattorini::nnue::Network::load(&candidate).unwrap().pawn_percent();
+        let pawn_percent = fattorini::network::engine::Network::load(&candidate).unwrap().pawn_percent();
         let untuned = SearchParameters::DEFAULT.translated(pawn_percent);
 
         let name = "fine-g1-lpolyline-a1";

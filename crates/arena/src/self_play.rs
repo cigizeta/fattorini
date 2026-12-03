@@ -14,7 +14,7 @@ use fattorini::board::color::Color;
 use fattorini::board::Board;
 use fattorini::movegen::attacks::is_in_check;
 use fattorini::movegen::legal::legal_moves;
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::search::{
     choose_best_move_multipv_with_progress, choose_best_move_with_progress, is_insufficient_material, MultiPvLine, SearchParameters,
     MATE_SCORE, MAX_PLY,

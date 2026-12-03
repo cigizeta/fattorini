@@ -399,7 +399,7 @@ pub fn translate_tune(name: &str) -> Result<Vec<String>, String> {
     let name = name.split_once('@').map_or(name, |(name, _)| name);
     let player = FattoriniPlayer::resolve(name)?;
     let pawn_percent = match &player.network {
-        Some(path) => nnue::Network::load(path)?.pawn_percent(),
+        Some(path) => crate::network::engine::Network::load(path)?.pawn_percent(),
         None => 100,
     };
     let mut paths = Vec::new();

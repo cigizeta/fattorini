@@ -10,7 +10,7 @@
 //! - `evaluate`: the quantized evaluation, step by step in integers.
 //! - `changes`: the pieces a move changes.
 //! - `accumulator`: both perspectives' sums, refreshed (through the refresh cache) and updated.
-//! - `engine`: the network the engine plays with (`Engine`) and a search thread's state (`Evaluator`).
+//! - `engine`: the network the engine plays with (`Network`) and a search thread's state (`Evaluator`).
 //!
 //! Until the trainer and the engine switch to this module, the older network code (`features`'
 //! feature sets, `nnue`'s kinds) runs beside it, unchanged.
@@ -25,5 +25,4 @@ pub mod quantized;
 pub mod reference;
 pub mod rows;
 pub mod spec;
-#[cfg(test)]
-mod testing;
+pub mod testing;

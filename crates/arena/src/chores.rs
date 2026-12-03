@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fattorini::bench::loaded_bench;
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use lan_http::{self as http, Listener, Reply, Request};
 use fattorini::pipeline::{home, remote};
 use fattorini::pipeline::protocol::{

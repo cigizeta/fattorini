@@ -17,7 +17,7 @@ use std::sync::Arc;
 use rusqlite::Connection;
 
 use fattorini::board::color::Color;
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::search::TimeParameters;
 use fattorini::tablebase::SyzygyTablebase;
 

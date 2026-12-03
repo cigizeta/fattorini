@@ -2,7 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use crate::bench_positions::{board, POSITIONS};
-use crate::nnue::Network;
+use crate::network::engine::Network;
 use crate::search::{choose_best_move_with_parameters, default_parameters_for, SearchParameters};
 use crate::tablebase::SyzygyTablebase;
 use crate::tt::TranspositionTable;
