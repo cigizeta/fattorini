@@ -36,6 +36,11 @@ the champion 0.621359); 14 to 18, +0.00017; 19 to 23, +0.00014; 24 to 28, +0.000
 +0.00009 (v1 0.619212, old 0.619124). Inside the band throughout. v1 trains a round in 104 s against
 the old attempt's 112 s.
 
+**Paused at round 40** (test loss 0.618593), exported as `data/halfk-v1-r40.nnue` for step 3d,
+to be resumed from its checkpoint (the developer, 2026-12-03). On that network: the zero share
+35.2% (zero-share-counter.md, A stays closed), and lazy updates about 8% slower, reverted
+(lazy-updates.md). Next on resuming: the forecast's windows from round 32 on.
+
 ## 2026-12-03: next session starts here
 
 **Typed threats' engine side (the developer, 2026-12-02), in progress:** design
