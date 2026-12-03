@@ -126,6 +126,25 @@ pair and the reordered lists change no value, so **the oracle** stands (every up
 refresh, the node count). The node-stats counters still count the rows before the drop.
 **Measure:** as 3d.3; expected about 2% of the search, the apply step's share times 9%.
 
+## Step 3d.8: the release profile
+
+The workspace had no `[profile.release]`: 16 codegen units and thin local LTO. It gains
+`lto = "fat"` and `codegen-units = 1` (the bench profile inherits them). Not `panic = "abort"`:
+lan-http and the smithy catch panics, and a profile is the whole workspace's. Code generation
+only, no value changes: **the oracle** is the node count. **Measure:** `--search 8` three times
+before and three after, the median of each, since the runs spread by about ±4% (3d.7); release
+builds get slower, to note.
+
+## Step 3d.9: the table aligned to 64 bytes
+
+`Quantized.table` is a `Vec<i16>`, aligned to 2 bytes by its type, to 16 by the allocator in
+practice: if a row's start is 16 and not 32 bytes aligned, half the apply step's 32-byte loads
+straddle a cache line. Fix: the table (and the transform's bias) in a small type that allocates
+on a 64-byte boundary and derefs to `[i16]`, so no caller changes; a row is 512 or 256 lanes,
+1,024 or 512 bytes, so every row then starts on a line. The refresh cache's entries alike if the
+table alone moves the push. No value changes: **the oracle** as 3d.8, with a test that the table's
+start is 64-byte aligned. **Measure:** as 3d.8.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -226,3 +245,24 @@ Removed; next, rows the update need not apply at all (step 3d.7).
 1,144,424 to 1,110,579 (-3%), and psq 1,476,089 to 1,408,217 (-5%) with nothing of psq's slower:
 the runs' own spread is about ±4%, wider than the 2% expected. The search for pairs costs about
 what the pairs save. Removed. Lesson: a gain under about 5% needs repeated runs to be seen.
+
+**2026-12-03, 3d.8 measured, kept:** `--search 8` three runs a side, medians. Before (the old
+defaults through `CARGO_PROFILE_BENCH_LTO=false CARGO_PROFILE_BENCH_CODEGEN_UNITS=16`): psq
+1,464,270, halfk 1,107,694 (its runs 1,112,171, 1,107,694, 981,944). After: psq 1,515,416 (+3.5%),
+halfk 1,183,319 (+7%; runs 1,143,283, 1,183,319, 1,184,645). Node counts unchanged. A clean
+rebuild of the bench: 8 to 20 s.
+
+**2026-12-03, 3d.9 written** (not yet compiled): `quantized::AlignedI16`, `Vec`s of a 64-byte
+aligned `Line` of 32 `i16`, derefs to `[i16]`; `Quantized.table` is one, its callers unchanged.
+The bias left a `Vec`: read once a refresh, not a row a pass. The engine allocates through
+mimalloc, which may already have aligned the table: the measurement says.
+
+**2026-12-03, 3d.9 measured and reverted:** three runs, medians: psq 1,524,874 (3d.8: 1,515,416),
+halfk 1,150,223 (3d.8: 1,183,319; runs 1,183,575, 1,150,223, 1,144,000). No gain beyond the
+noise: mimalloc most likely aligns so large an allocation already. Removed.
+
+**Where 3d stands:** halfk 907,230 to about 1.17M nodes a second (+29%), psq 1,444,379 to about
+1.52M, every step exact. Kept: 3d.2, 3d.3, 3d.4, 3d.5, 3d.8. Measured and dropped: prefetching
+(3d.6), cancelled pairs (3d.7), alignment (3d.9). What is left waits for a candidate: `i8` threat
+rows (half the apply step's arithmetic, not exact) and the sparse first layer (option A, its gain
+set by a real network's zeros).

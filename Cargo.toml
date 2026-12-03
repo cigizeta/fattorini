@@ -17,6 +17,14 @@ dead_code = "deny"
 unused = "deny"
 non_shorthand_field_patterns = "deny"
 
+# Whole-program optimization: one codegen unit and fat LTO let the engine's hot paths (the
+# accumulator's update, the head, the search) inline across modules and crates. Slower release
+# builds. No `panic = "abort"`: lan-http and the smithy catch panics (`catch_unwind`), and a profile
+# is the workspace's.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # The versions every crate shares. Why each crate needs a dependency is said where it uses it.
 [workspace.dependencies]
 fattorini = { path = "crates/fattorini" }
