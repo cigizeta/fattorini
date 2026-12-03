@@ -24,6 +24,16 @@ hidden, pushed) writes its latest round as a `.nnue`. The developer pastes `hist
 when; the network goes to step 3d's speed work (network-simplification-engine-3d-implementation.md:
 "its levers waiting for a candidate"). This answers item 1's question below.
 
+**The forecast, written before the readings (the developer, 2026-12-03): v1 matches the interrupted
+typed threats attempt** (`lc0-halfk-full-threats-screlu-hidden-512-8-budget` attempt 1). The same
+network in training (piece rows, typed threats and their factor rows, the castling and en passant
+rows, head, `elo` unit, data, schedule; the old layout's never-active untyped threat rows aside), so
+a lasting gap means the new trainer. **The test:** test loss, v1 minus the old attempt, in windows of
+5 rounds, each within +/-0.0002 (a single round moves up to 0.0003), up to the old attempt's last
+round (past 106). A gap in the first rounds: look at the initialization; a later drift: the
+trainer's batches or optimizer. **Readings:** rounds 9 to 13, -0.00008 (v1 0.621052, old 0.621137;
+the champion 0.621359).
+
 ## 2026-12-03: next session starts here
 
 **Typed threats' engine side (the developer, 2026-12-02), in progress:** design
