@@ -63,3 +63,12 @@ the old code reads (the trainer's factor rows stay: `rows.rs` reads them); `stac
 4. Nodes a second at depth 16 on a v1 candidate, recorded as 3d's starting point.
 
 ## Run log
+
+**2026-12-03, 3c.1 written** (not yet compiled): `network/engine.rs`, `Engine` and `Evaluator`, and
+`network/testing.rs`, the random test network shared by the tests (moved out of `evaluate.rs`'s).
+One change from the plan: the pawn scale, `Tuning` and `read_tuning_beside` are called where they
+live, in `nnue.rs`, not moved yet, so this step stays additive; they move in 3c.3, with the
+deletions. Tests: a random halfk 8 network with threats and piece counts, two openings, 60 random
+plies: the evaluator's evaluation at every ply equal to the engine's from scratch, every pushed ply's
+sums equal to a refresh from scratch; its pawn scale inside the clamp; a version 3 file refused by
+its version.
