@@ -12,6 +12,24 @@ Kalo Games from 2026-11-06, its engine Kalo Chess (kalo-chess-rename.md), and Ka
 with no `chess/` level in `data/` or `configs/`, since later that day (kalo-chess-repository.md),
 and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and paths.
 
+## 2026-12-04: next session starts here
+
+**Decided (the developer, 2026-12-03): the trainer bounds the threat weights to `i8`, and halfk v1
+restarts from scratch with the bound** (i8-threat-rows.md, its status and measurements). So
+**do not resume halfk v1's round 40 run.** In order:
+
+1. Design the trainer's bound (i8-threat-rows.md's "Next"), then its plan in `active/`, then the
+   code. The engine's `i8` threat table (`k = 0`) after it, or beside it.
+2. Optional, Claude's recommendation: the speed check of `k = 2` on `data/halfk-v1-r40.nnue`
+   before retraining.
+3. Restart halfk v1 with the bound; psq v1 after its gate, as before. The forecast against the old
+   typed attempt no longer holds for the restarted run (a different trainer constraint).
+
+Done on 2026-12-03, kept for reference: D (static evaluation in the table) +2% on a real network,
+kept (tt-static-eval.md); B (lazy updates) reverted (lazy-updates.md); the zero share 35.2%, A
+stays closed (zero-share-counter.md); a samply profile of the real network (i8-threat-rows.md's
+"Why"). samply needs xperf from the Windows Performance Toolkit and an administrator Git Bash.
+
 ## 2026-12-03, later: the v1 attempts
 
 **halfk v1's full attempt started on the training machine** (the developer, 2026-12-03), the first
