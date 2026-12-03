@@ -110,3 +110,7 @@ it under quiescence; a `zip` fold 4.2%; `RtlAllocateHeap` 3.5%, from `RawVec`; t
 layer (`dpbusd`) 3.2%. The allocation is `evaluate_sums`' later layers: step 3d.2. The apply step
 waits on the 98 MB table's rows: a prefetch, or `i8` threat rows as Stockfish keeps them, joins the
 options, to rank on a halfk-only profile after 3d.2.
+
+**2026-12-03, 3d.2 measured:** halfk's evaluation 330 to 251 ns (-24%), its push unchanged (313 ns);
+`--search 8` 907,230 to 980,517 nodes a second (+8%), the node count unchanged (16,250,333), as an
+evaluation equal bit for bit must leave it. psq unchanged (no hidden layer): 1,413,104.
