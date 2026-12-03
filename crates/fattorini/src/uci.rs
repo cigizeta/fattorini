@@ -1886,12 +1886,12 @@ mod tests {
         let offered = |pv: &[Move]| ponder_move(&board, pv, &tt).map(format_move);
         assert_eq!(offered(&[e2e4]), None, "nothing stored, nothing offered");
 
-        tt.store(after.hash(), Move::new(Square::E7, Square::E5, None), 1, 0, crate::tt::Bound::Exact);
+        tt.store(after.hash(), Move::new(Square::E7, Square::E5, None), 1, 0, crate::tt::Bound::Exact, None);
         assert_eq!(offered(&[e2e4]), Some("e7e5".to_string()));
         let d7d5 = parse_move("d7d5", &legal_moves(&after, after.side_to_move())).unwrap();
         assert_eq!(offered(&[e2e4, d7d5]), Some("d7d5".to_string()), "a longer PV's second move comes first");
 
-        tt.store(after.hash(), Move::new(Square::E7, Square::E4, None), 2, 0, crate::tt::Bound::Exact);
+        tt.store(after.hash(), Move::new(Square::E7, Square::E4, None), 2, 0, crate::tt::Bound::Exact, None);
         assert_eq!(offered(&[e2e4]), None, "a stored move illegal there is not offered");
     }
 

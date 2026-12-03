@@ -94,6 +94,9 @@ pub struct Entry {
     score: i32,
     /// Which side of the true score `score` actually represents -- see `Bound`.
     bound: Bound,
+    /// The position's raw static evaluation (before the correction history), when the search
+    /// had one: a hit that does not end the node reads it instead of evaluating again.
+    eval: Option<i32>,
 }
 
 impl Entry {
@@ -115,6 +118,36 @@ impl Entry {
     /// Which side of the true score `score` represents.
     pub fn bound(&self) -> Bound {
         self.bound
+    }
+
+    /// The position's raw static evaluation, if one was stored with the entry.
+    pub fn eval(&self) -> Option<i32> {
+        self.eval
+    }
+}
+
+/// The largest evaluation, either sign, the data word's 15 free bits hold: the field is
+/// `eval + EVAL_OFFSET`, `1..=32767`, so that 0, a cleared slot's, means none. The network's
+/// evaluations are clamped well inside it (`CEILING_PAWNS`, 12,800 cp).
+const MAX_STORED_EVAL: i32 = 16_383;
+const EVAL_OFFSET: i32 = MAX_STORED_EVAL + 1;
+const EVAL_SHIFT: u32 = 49;
+
+/// The evaluation's 15 bits, already shifted into place. Out of range is stored as none, never
+/// clamped: a clamped value would differ from the evaluation, and the search must read back exactly
+/// what it would have computed.
+fn pack_eval(eval: Option<i32>) -> u64 {
+    match eval {
+        Some(eval) if (-MAX_STORED_EVAL..=MAX_STORED_EVAL).contains(&eval) => ((eval + EVAL_OFFSET) as u64) << EVAL_SHIFT,
+        _ => 0,
+    }
+}
+
+/// The inverse of `pack_eval`, from the whole data word.
+fn unpack_eval(bits: u64) -> Option<i32> {
+    match ((bits >> EVAL_SHIFT) & 0x7FFF) as i32 {
+        0 => None,
+        field => Some(field - EVAL_OFFSET),
     }
 }
 
@@ -324,11 +357,12 @@ impl TranspositionTable {
     pub fn probe(&self, hash: u64) -> Option<Entry> {
         let slot = &self.entries[(hash & self.mask) as usize];
         let key = slot.key.load(Ordering::Relaxed);
-        let (best_move, depth, score, bound, generation) = unpack_entry_data(slot.data.load(Ordering::Relaxed));
+        let data = slot.data.load(Ordering::Relaxed);
+        let (best_move, depth, score, bound, generation) = unpack_entry_data(data);
         if generation == NEVER_WRITTEN_GENERATION || key != hash {
             return None;
         }
-        Some(Entry { best_move, depth, score, bound })
+        Some(Entry { best_move, depth, score, bound, eval: unpack_eval(data) })
     }
 
     /// Asks the CPU to start loading the slot `probe(hash)` will read, without waiting for it: a
@@ -362,7 +396,10 @@ impl TranspositionTable {
     /// concurrently with no `Arc`/`Mutex` at all -- only `new_search`/`clear` genuinely mutate
     /// (`self.generation`, a plain field), and both only ever need to run before any thread
     /// shares this table, never concurrently with one that does.
-    pub fn store(&self, hash: u64, best_move: Move, depth: u32, score: i32, bound: Bound) {
+    ///
+    /// `eval` is the position's raw static evaluation when the search has one, packed into the
+    /// data word's free bits (`pack_eval`): the entry stays 16 bytes, the table a power of two.
+    pub fn store(&self, hash: u64, best_move: Move, depth: u32, score: i32, bound: Bound, eval: Option<i32>) {
         let slot = &self.entries[(hash & self.mask) as usize];
         let existing_key = slot.key.load(Ordering::Relaxed);
         let (_, existing_depth, _, _, existing_generation) = unpack_entry_data(slot.data.load(Ordering::Relaxed));
@@ -381,7 +418,7 @@ impl TranspositionTable {
         }
 
         slot.key.store(hash, Ordering::Relaxed);
-        slot.data.store(pack_entry_data(best_move, depth, score, bound, self.generation), Ordering::Relaxed);
+        slot.data.store(pack_entry_data(best_move, depth, score, bound, self.generation) | pack_eval(eval), Ordering::Relaxed);
     }
 
     /// UCI's own `info hashfull` value: how full the table is with entries from the *current*
@@ -435,6 +472,41 @@ mod tests {
 
     fn some_move() -> Move {
         Move::new(Square::E2, Square::E4, None)
+    }
+
+    #[test]
+    fn the_eval_round_trips_at_both_ends_of_its_range_and_as_none() {
+        for eval in [Some(-MAX_STORED_EVAL), Some(-1), Some(0), Some(1), Some(12_800), Some(MAX_STORED_EVAL), None] {
+            assert_eq!(unpack_eval(pack_eval(eval)), eval);
+        }
+    }
+
+    #[test]
+    fn an_eval_out_of_range_is_stored_as_none_never_clamped() {
+        assert_eq!(unpack_eval(pack_eval(Some(MAX_STORED_EVAL + 1))), None);
+        assert_eq!(unpack_eval(pack_eval(Some(-MAX_STORED_EVAL - 1))), None);
+    }
+
+    #[test]
+    fn the_eval_leaves_every_other_field_as_it_was() {
+        let data = pack_entry_data(some_move(), 255, -crate::search::MATE_SCORE, Bound::Upper, 255);
+        for eval in [Some(-MAX_STORED_EVAL), Some(MAX_STORED_EVAL), None] {
+            let packed = data | pack_eval(eval);
+            assert_eq!(unpack_entry_data(packed), unpack_entry_data(data));
+            assert_eq!(unpack_eval(packed), eval);
+        }
+    }
+
+    #[test]
+    fn store_then_probe_returns_the_eval_and_a_cleared_slot_reads_none() {
+        let mut table = TranspositionTable::new(1);
+        table.store(42, some_move(), 3, 100, Bound::Exact, Some(-321));
+        assert_eq!(table.probe(42).expect("stored").eval(), Some(-321));
+        table.store(43, some_move(), 3, 100, Bound::Exact, None);
+        assert_eq!(table.probe(43).expect("stored").eval(), None);
+        table.clear();
+        table.store(42, some_move(), 3, 100, Bound::Exact, None);
+        assert_eq!(table.probe(42).expect("stored").eval(), None);
     }
 
     fn other_move() -> Move {
@@ -585,7 +657,7 @@ mod tests {
     #[test]
     fn store_then_probe_returns_what_was_stored() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Exact);
+        table.store(42, some_move(), 3, 100, Bound::Exact, None);
 
         let entry = table.probe(42).expect("just stored this hash");
         assert_eq!(entry.best_move(), some_move());
@@ -599,7 +671,7 @@ mod tests {
         // A 2-slot table masks every hash down to its lowest bit, so 0 and 2 land in the same
         // slot despite being different positions.
         let table = TranspositionTable::with_slots(2);
-        table.store(0, some_move(), 1, 10, Bound::Exact);
+        table.store(0, some_move(), 1, 10, Bound::Exact, None);
         assert!(table.probe(2).is_none());
     }
 
@@ -624,12 +696,12 @@ mod tests {
     #[test]
     fn store_replaces_an_index_collision_regardless_of_depth_or_bound() {
         let table = TranspositionTable::with_slots(2);
-        table.store(0, some_move(), 5, 10, Bound::Exact);
+        table.store(0, some_move(), 5, 10, Bound::Exact, None);
         // Same slot as hash 0 (see the collision test above), but a shallower search and a
         // different move -- a key mismatch always wins regardless, per the replacement
         // policy's first tier: there's no comparison to make when the slot never belonged to
         // this position to begin with.
-        table.store(2, other_move(), 1, -10, Bound::Upper);
+        table.store(2, other_move(), 1, -10, Bound::Upper, None);
 
         assert!(table.probe(0).is_none());
         let entry = table.probe(2).expect("just stored this hash");
@@ -640,10 +712,10 @@ mod tests {
     #[test]
     fn store_refuses_to_replace_a_same_position_entry_that_improves_on_nothing() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 5, 100, Bound::Lower);
+        table.store(42, some_move(), 5, 100, Bound::Lower, None);
         // Same position, shallower depth, not Exact, same generation -- none of the
         // replacement conditions hold, so the stronger existing entry must survive.
-        table.store(42, other_move(), 2, -50, Bound::Upper);
+        table.store(42, other_move(), 2, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), some_move());
@@ -655,10 +727,10 @@ mod tests {
     #[test]
     fn store_replaces_a_same_position_entry_when_the_new_bound_is_exact() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 5, 100, Bound::Lower);
+        table.store(42, some_move(), 5, 100, Bound::Lower, None);
         // Shallower depth, but Exact always wins -- the strongest bound is always worth
         // keeping regardless of depth.
-        table.store(42, other_move(), 1, -50, Bound::Exact);
+        table.store(42, other_move(), 1, -50, Bound::Exact, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), other_move());
@@ -668,8 +740,8 @@ mod tests {
     #[test]
     fn store_replaces_a_same_position_entry_when_the_new_depth_is_strictly_greater() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Lower);
-        table.store(42, other_move(), 4, -50, Bound::Upper);
+        table.store(42, some_move(), 3, 100, Bound::Lower, None);
+        table.store(42, other_move(), 4, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), other_move());
@@ -680,8 +752,8 @@ mod tests {
     fn store_does_not_replace_a_same_position_entry_on_an_equal_depth_tie() {
         // Strict inequality: a tie keeps the existing entry rather than replacing it.
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Lower);
-        table.store(42, other_move(), 3, -50, Bound::Upper);
+        table.store(42, some_move(), 3, 100, Bound::Lower, None);
+        table.store(42, other_move(), 3, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), some_move());
@@ -690,9 +762,9 @@ mod tests {
     #[test]
     fn store_replaces_a_stale_generation_entry_even_at_a_shallower_depth() {
         let mut table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 5, 100, Bound::Lower);
+        table.store(42, some_move(), 5, 100, Bound::Lower, None);
         table.new_search(); // a new go begins: the entry above now belongs to a previous search
-        table.store(42, other_move(), 1, -50, Bound::Upper);
+        table.store(42, other_move(), 1, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), other_move());
@@ -739,7 +811,7 @@ mod tests {
         // exactly half, so hashfull should read 500 (permille), not some other rounding.
         let table = TranspositionTable::with_slots(8);
         for hash in [0u64, 1, 2, 3] {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         assert_eq!(table.hashfull(), 500);
     }
@@ -748,7 +820,7 @@ mod tests {
     fn hashfull_is_1000_when_every_sampled_slot_is_written_this_generation() {
         let table = TranspositionTable::with_slots(8);
         for hash in 0u64..8 {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         assert_eq!(table.hashfull(), 1000);
     }
@@ -760,7 +832,7 @@ mod tests {
         // report the table as empty *for this search*, not still full from the last one.
         let mut table = TranspositionTable::with_slots(8);
         for hash in 0u64..8 {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         table.new_search();
         assert_eq!(table.hashfull(), 0);
@@ -773,7 +845,7 @@ mod tests {
         // instead (100/1000 permille), matching Stockfish's own real, fixed sampling window.
         let table = TranspositionTable::with_slots(2048);
         for hash in 0u64..100 {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         assert_eq!(table.hashfull(), 100);
     }
@@ -781,7 +853,7 @@ mod tests {
     #[test]
     fn clear_forgets_every_entry_without_changing_the_size() {
         let mut table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Exact);
+        table.store(42, some_move(), 3, 100, Bound::Exact, None);
         table.clear();
 
         assert!(table.probe(42).is_none());

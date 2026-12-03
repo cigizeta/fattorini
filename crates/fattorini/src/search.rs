@@ -1984,7 +1984,7 @@ impl<'a> Search<'a> {
             // check, and `probe`'s own callers' `entry.depth() >= remaining` cutoff
             // check, both already treat a larger stored depth as more authoritative, so
             // this needs no special-casing on either end.
-            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact);
+            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact, None);
             return score;
         }
 
@@ -2101,8 +2101,11 @@ impl<'a> Search<'a> {
         // (both futility techniques, which the root also uses).
         // `raw_eval` is what the correction history learns against; `node_eval`, corrected, is what
         // every reader below and `quiescence` see.
+        // A table hit that did not end the node carries the evaluation stored with it, the
+        // evaluation of this same position (the full key), so reading it is exact and skips the
+        // network.
         let raw_eval = if !in_check && (ply > 0 || remaining <= FUTILITY_MAX_DEPTH) {
-            Some(self.evaluate(board, ply))
+            Some(tt_entry.and_then(|entry| entry.eval()).unwrap_or_else(|| self.evaluate(board, ply)))
         } else {
             None
         };
@@ -2168,7 +2171,7 @@ impl<'a> Search<'a> {
             // than that either, so this correctly can never fire in that case, rather than
             // needing a separate special-cased guard for it.
             if !is_win(alpha) && !is_tb_win(alpha) && self.is_razored(e, alpha, remaining) {
-                return self.quiescence_from(board, ply, alpha, beta, None, eval);
+                return self.quiescence_from(board, ply, alpha, beta, None, raw_eval.zip(eval));
             }
         }
 
@@ -2270,7 +2273,7 @@ impl<'a> Search<'a> {
             }
             // `alpha`/`beta` as this call was given them, so quiescence continues the same
             // window. No store here: `quiescence` probes and stores this same position itself.
-            return self.quiescence_from(board, ply, alpha, beta, None, node_eval);
+            return self.quiescence_from(board, ply, alpha, beta, None, raw_eval.zip(node_eval));
         }
 
         // Saved before the loop below ever touches `alpha` -- `classify_bound` (used at this
@@ -2805,7 +2808,7 @@ impl<'a> Search<'a> {
         }
         let best = best_move.expect("an interior node with a legal move always sets best_move");
         let bound = classify_bound(best_score, original_alpha, beta);
-        self.tt.store(board.hash(), best, remaining, score_to_tt(best_score, ply), bound);
+        self.tt.store(board.hash(), best, remaining, score_to_tt(best_score, ply), bound, raw_eval);
         // The correction history learns where a quiet best move's search corrects the static
         // evaluation (Stockfish's conditions): never in check (no evaluation), never from a
         // capture (its score is the exchange's, not the evaluation's error), never from a mate or
@@ -2902,9 +2905,12 @@ impl<'a> Search<'a> {
     /// so its evaluation is exactly the stand pat, and recomputing it would only cost time (a
     /// trained network's evaluation is far dearer than the PeSTO one). `None` evaluates.
     /// Read only when not in check, where the stand pat exists, as the caller's own value does.
+    /// `(raw, corrected)`: the raw for the table's entry, the corrected as the caller computed it,
+    /// since the correction history may have moved since (a null-move search before the leaf), so
+    /// correcting the raw again here would not be exact.
     fn quiescence_from(
         &mut self, board: &Board, ply: u32, mut alpha: i32, beta: i32, prev_to_sq: Option<Square>,
-        evaluation: Option<i32>,
+        evaluation: Option<(i32, i32)>,
     ) -> i32 {
         // Same two-tier stop mechanism as `alpha_beta_with_buffer`, and for the same reason:
         // quiescence shares `self.nodes`/`self.deadline`/`self.stopped`/`self.stop_signal` with
@@ -2974,7 +2980,7 @@ impl<'a> Search<'a> {
             // stale as remaining depth changes, unlike an ordinary quiescence score, so it
             // is stored as trustworthy at any remaining depth, not just "at least as deep
             // as a fixed-0 quiescence call always is anyway."
-            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact);
+            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact, None);
             return score;
         }
 
@@ -3028,7 +3034,17 @@ impl<'a> Search<'a> {
         // `best_score`) so delta pruning below can keep reading the position's own *static*
         // value even after `best_score` itself has since improved past it.
         // Corrected (`corr`) as the main search's evaluation is; one handed down already is.
-        let stand_pat = if in_check { None } else { Some(evaluation.unwrap_or_else(|| self.evaluate(board, ply) + self.correction(board))) };
+        // The raw evaluation: handed down, else the table hit's (this same position's), else the
+        // network's; stored with this node's entry below.
+        let (raw_eval, stand_pat) = if in_check {
+            (None, None)
+        } else {
+            let (raw, corrected) = evaluation.unwrap_or_else(|| {
+                let raw = tt_entry.and_then(|entry| entry.eval()).unwrap_or_else(|| self.evaluate(board, ply));
+                (raw, raw + self.correction(board))
+            });
+            (Some(raw), Some(corrected))
+        };
         let mut best_score = match stand_pat {
             Some(stand_pat) => {
                 if stand_pat >= beta {
@@ -3221,7 +3237,7 @@ impl<'a> Search<'a> {
         // it. A missed caching opportunity, not a correctness gap -- the position is just
         // searched again in full next time it's reached.
         if let Some(mv) = best_move {
-            self.tt.store(board.hash(), mv, 0, score_to_tt(best_score, ply), classify_bound(best_score, original_alpha, beta));
+            self.tt.store(board.hash(), mv, 0, score_to_tt(best_score, ply), classify_bound(best_score, original_alpha, beta), raw_eval);
         }
         best_score
     }
@@ -5172,7 +5188,7 @@ mod tests {
         // would silently shave this node down to `remaining == 3`, below
         // `NULL_MOVE_MIN_REMAINING`, defeating the very scenario this test means to isolate. Real
         // play has both techniques active and stacking at once; this test isolates one of them.
-        tt.store(board.hash(), Move::new(Square::D1, Square::D2, None), 0, 0, Bound::Upper);
+        tt.store(board.hash(), Move::new(Square::D1, Square::D2, None), 0, 0, Bound::Upper, None);
         let stop_signal = AtomicBool::new(false);
         let mut search =
             new_search(5, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal);
@@ -5196,7 +5212,7 @@ mod tests {
         // fails_high`'s own harmless pre-existing TT move: keeps Internal Iterative Reduction
         // from claiming this node's own `remaining == 4` before null-move pruning's `remaining >=
         // NULL_MOVE_MIN_REMAINING` check gets to see it.
-        tt.store(board.hash(), Move::new(Square::G7, Square::G6, None), 0, 0, Bound::Upper);
+        tt.store(board.hash(), Move::new(Square::G7, Square::G6, None), 0, 0, Bound::Upper, None);
         let stop_signal = AtomicBool::new(false);
         let mut search =
             new_search(5, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal);
@@ -5232,7 +5248,7 @@ mod tests {
         assert!(gives_check(&board, checking_move));
 
         let tt = TranspositionTable::new(1);
-        tt.store(board.hash(), checking_move, 0, 0, Bound::Upper);
+        tt.store(board.hash(), checking_move, 0, 0, Bound::Upper, None);
         let stop_signal = AtomicBool::new(false);
         let beta = 0;
 
@@ -6124,7 +6140,7 @@ mod tests {
         // doesn't itself trigger a cutoff (`0 <= alpha` is false against `-INFINITY`), so this
         // only ever supplies the ordering hint, not an outright resolved score.
         let mv_knight = Move::new(Square::D6, Square::F7, None);
-        tt.store(board.hash(), mv_knight, 0, 0, Bound::Upper);
+        tt.store(board.hash(), mv_knight, 0, 0, Bound::Upper, None);
 
         let stop_signal = AtomicBool::new(false);
         let mut search = quiescence_search(&tt, &stop_signal);
@@ -6156,7 +6172,7 @@ mod tests {
 
         let tt = TranspositionTable::new(1);
         let quiet_king_move = Move::new(Square::E1, Square::E2, None);
-        tt.store(board.hash(), quiet_king_move, 0, 0, Bound::Upper);
+        tt.store(board.hash(), quiet_king_move, 0, 0, Bound::Upper, None);
 
         let stop_signal = AtomicBool::new(false);
         let mut search = quiescence_search(&tt, &stop_signal);
@@ -6671,7 +6687,7 @@ mod tests {
             Board::from_fen("rnbqkb1r/pp2pppp/8/2Pp4/8/2nQ4/PPP2PPP/R1B1KBNR w KQkq - 0 6")
                 .unwrap();
         let tt = TranspositionTable::new(1);
-        tt.store(board.hash(), Move::new(Square::B2, Square::C3, None), 5, 0, Bound::Exact);
+        tt.store(board.hash(), Move::new(Square::B2, Square::C3, None), 5, 0, Bound::Exact, None);
 
         let (pv, _score, _nodes, stopped, _seldepth, ..) = search_root(
             &board, 1, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12],
@@ -6868,7 +6884,7 @@ mod tests {
         // depth 2, matching `remaining = target_depth(3) - ply(1)` below exactly, so the probe's
         // `entry.depth() >= remaining` check passes and this resolves via the Exact-bound cutoff
         // unconditionally, regardless of score. A null window, since only non-PV nodes cut off.
-        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact);
+        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact, None);
         let stop_signal = AtomicBool::new(false);
         let mut search = new_search(
             3, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal,
@@ -6885,7 +6901,7 @@ mod tests {
         // empty. Not the cutoff test's position: there the black rook already mates White.
         let (board, _) = Board::from_fen("4k3/8/8/8/8/8/5PPP/R5K1 w - - 0 1").unwrap();
         let tt = TranspositionTable::new(1);
-        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact);
+        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact, None);
         let stop_signal = AtomicBool::new(false);
         let mut search = new_search(
             3, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal,
@@ -7397,7 +7413,7 @@ mod tests {
         let cases = [(mate_in(5), mate_in(1)), (mated_in(5), mated_in(1)), (tb_win_at(5), tb_win_at(1)), (tb_loss_at(5), tb_loss_at(1))];
         for (index, (stored_at_ply_5, expected_at_ply_1)) in cases.into_iter().enumerate() {
             let hash = 0x1234_5678_9ABC_0000 + index as u64;
-            tt.store(hash, mv, 3, score_to_tt(stored_at_ply_5, 5), Bound::Exact);
+            tt.store(hash, mv, 3, score_to_tt(stored_at_ply_5, 5), Bound::Exact, None);
             let entry = tt.probe(hash).expect("the entry was just stored");
             assert_eq!(score_from_tt(entry.score(), 1), expected_at_ply_1);
         }
