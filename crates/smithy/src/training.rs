@@ -40,6 +40,7 @@ pub(crate) fn budget_of(config: &NetConfig, train_rows: u64) -> Budget {
         config.training.steps_per_round,
         config.training.warmup_rounds.expect("net_config::load already validated this is Some"),
         config.training.epochs.expect("net_config::load already validated this is Some"),
+        config.training.rounds,
         &config.training.learning_rate,
     )
 }
@@ -579,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_budget_replays_as_unfinished_for_a_run_with_no_history() {
-        let budget = Budget::new(80, 10, 2, 1, 2.0, &[1e-2, 1e-4]);
+        let budget = Budget::new(80, 10, 2, 1, 2.0, None, &[1e-2, 1e-4]);
         let standing = replay("data/networks/train-main-test-no-such-run/history.tsv", &budget);
         assert!(!standing.finished);
     }

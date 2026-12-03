@@ -400,7 +400,7 @@ function work(view, waiting, stop = "") {
         + gamesLine("round robin", view, played, total, 2)
         + table(["rank", "candidate", "points", "games", "score"],
           // The score and its margin each in a slot of its own width, so both align whatever their digits.
-          // A candidate by its label, its checkpoint's epoch: `epoch 2.25`.
+          // A candidate by its label, its checkpoint's round: `r14`.
           view.standings.map((s, i) => [String(i + 1), s.label, number(s.points, 1), whole(s.games),
             { html: `<span class="share">${escape(percent(s.score))}</span> <span class="margin">±${escape(percent(s.margin))}</span>` }]))
           .replace("<table>", `<table class="standings">`);
@@ -530,7 +530,9 @@ function training(run, round = null, polyline = null) {
   const plan = run ? run.plan : null;
   const rates = plan
     ? `<div class="muted">learning rate falling geometrically from ${escape(plan.start.toExponential(0))} `
-      + `to ${escape(plan.end.toExponential(0))} over ${escape(String(plan.epochs))} epochs</div>`
+      + `to ${escape(plan.end.toExponential(0))} over `
+      + (plan.rounds != null ? `${escape(String(plan.rounds))} rounds (a scaled attempt)` : `${escape(String(plan.epochs))} epochs`)
+      + `</div>`
     : "";
   const head = `<h2>Training</h2>${values}${rates}${trainingProgress(r, round)}`;
   if (!run) return head;

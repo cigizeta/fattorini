@@ -420,6 +420,10 @@ pub struct Training {
     /// budget to its end (`budget.rs`). The former `schedule:` key is refused by the smithy's
     /// `load_config`.
     pub epochs: Option<f64>,
+    /// A scaled attempt's budget in rounds, `scale::ROUNDS`, in place of `epochs`: set by the smithy's
+    /// `scale_forge` alone, never read from a file.
+    #[serde(skip)]
+    pub rounds: Option<u64>,
     /// Read by nothing: every architecture trains on its training set fully shuffled, scattered into
     /// buckets and shuffled again every epoch, with no buffer to size. Kept so that `load` refuses
     /// the key rather than silently ignoring a value meant to take effect.

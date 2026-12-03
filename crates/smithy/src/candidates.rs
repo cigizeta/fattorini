@@ -260,12 +260,12 @@ pub(crate) fn feature_set_of(kind: &ArchitectureKind) -> FeatureSet {
     }
 }
 
-/// One candidate of a budgeted run (`budget.rs`): a checkpoint at a quarter epoch, as `candidates.txt`
-/// lists it.
+/// One candidate of a budgeted run (`budget.rs`): a checkpoint at a sixteenth of its rounds, as
+/// `candidates.txt` lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BudgetCandidate {
-    /// The epoch as its file names it, `2.00`, `2.25`, ...
-    pub(crate) epoch: String,
+    /// Its name, its round (`budget::round_label`): `r8`, `r296`, ...
+    pub(crate) round: String,
     pub(crate) step: u64,
     pub(crate) test_loss: f64,
 }
@@ -276,14 +276,14 @@ pub(crate) fn budget_record_path(run_dir: &str) -> String {
     format!("{run_dir}/candidates.txt")
 }
 
-/// The engine network of a budgeted run's candidate at `epoch` (`budget::epoch_label`).
-pub(crate) fn budget_candidate_path(run_dir: &str, epoch: &str) -> String {
-    format!("{run_dir}/candidates/epoch-{epoch}.nnue")
+/// The engine network of a budgeted run's candidate `round` (`budget::round_label`), as `r14`.
+pub(crate) fn budget_candidate_path(run_dir: &str, round: &str) -> String {
+    format!("{run_dir}/candidates/{round}.nnue")
 }
 
 /// Ends a budgeted run's training: every candidate's checkpoint exported to
-/// `candidates/epoch-<e>.nnue`, each staged and renamed, then `candidates.txt` listing them,
-/// `epoch<TAB>step<TAB>test_loss` a line. No `candidate.nnue`: the round robin among these chooses it
+/// `candidates/r<N>.nnue`, each staged and renamed, then `candidates.txt` listing them,
+/// `round<TAB>step<TAB>test_loss` a line. No `candidate.nnue`: the round robin among these chooses it
 /// (`export_budget_winner`). Doing it again after a crash rewrites the same files. The line saying so.
 pub(crate) fn export_budget_candidates(config: &NetConfig, run_dir: &str, plan: &Budget) -> String {
     let history_path = format!("{run_dir}/history.tsv");
@@ -298,34 +298,34 @@ pub(crate) fn export_budget_candidates(config: &NetConfig, run_dir: &str, plan: 
         log::info!("no candidate networks: the engine has no forward pass for transformer networks yet");
     }
     let mut candidates = Vec::new();
-    for (epoch, step) in plan.candidates() {
+    for (round, step) in plan.candidates() {
         let Some(record) = records.iter().find(|record| record.step == step) else {
-            log::error!("{history_path} records no round at step {step}, the candidate of epoch {epoch}. Stop and look at the run.");
+            log::error!("{history_path} records no round at step {step}, the candidate of round {round}. Stop and look at the run.");
             process::exit(1);
         };
-        let epoch = budget::epoch_label(epoch);
+        let round = budget::round_label(round);
         if engine_file {
-            let output_path = budget_candidate_path(run_dir, &epoch);
+            let output_path = budget_candidate_path(run_dir, &round);
             let staging_path = format!("{output_path}.partial");
             let checkpoint_path = checkpoint_store::checkpoint_path(&checkpoints_dir, step);
             write_engine_network(config, &checkpoint_path, &staging_path, step, record.learning_rate);
             std::fs::rename(&staging_path, &output_path)
                 .unwrap_or_else(|error| panic!("failed to rename {staging_path} to {output_path}: {error}"));
         }
-        candidates.push(BudgetCandidate { epoch, step, test_loss: record.test_loss });
+        candidates.push(BudgetCandidate { round, step, test_loss: record.test_loss });
     }
     write_budget_record(&budget_record_path(run_dir), &candidates);
     format!(
-        "{} candidates exported, epochs {} to {}",
+        "{} candidates exported, rounds {} to {}",
         candidates.len(),
-        candidates.first().map_or("", |candidate| candidate.epoch.as_str()),
-        candidates.last().map_or("", |candidate| candidate.epoch.as_str())
+        candidates.first().map_or("", |candidate| candidate.round.as_str()),
+        candidates.last().map_or("", |candidate| candidate.round.as_str())
     )
 }
 
 fn write_budget_record(path: &str, candidates: &[BudgetCandidate]) {
     let rendered: String =
-        candidates.iter().map(|candidate| format!("{}\t{}\t{}\n", candidate.epoch, candidate.step, candidate.test_loss)).collect();
+        candidates.iter().map(|candidate| format!("{}\t{}\t{}\n", candidate.round, candidate.step, candidate.test_loss)).collect();
     let staging_path = format!("{path}.partial");
     std::fs::write(&staging_path, rendered).unwrap_or_else(|error| panic!("failed to write {staging_path}: {error}"));
     std::fs::rename(&staging_path, path).unwrap_or_else(|error| panic!("failed to rename {staging_path} to {path}: {error}"));
@@ -339,9 +339,9 @@ pub(crate) fn read_budget_candidates(run_dir: &str) -> Result<Vec<BudgetCandidat
         .filter(|line| !line.is_empty())
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [epoch, step, test_loss] = fields[..] else { return Err(format!("{path}: not epoch, step, test loss: {line}")) };
+            let [round, step, test_loss] = fields[..] else { return Err(format!("{path}: not round, step, test loss: {line}")) };
             Ok(BudgetCandidate {
-                epoch: epoch.to_string(),
+                round: round.to_string(),
                 step: step.parse().map_err(|error| format!("{path}: invalid step {step}: {error}"))?,
                 test_loss: test_loss.parse().map_err(|error| format!("{path}: invalid test loss {test_loss}: {error}"))?,
             })
@@ -373,12 +373,13 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         assert!(read_budget_candidates(dir).is_err(), "no candidates.txt before the training is done");
         let candidates = vec![
-            BudgetCandidate { epoch: "2.00".to_string(), step: 589824, test_loss: 0.6213 },
-            BudgetCandidate { epoch: "2.25".to_string(), step: 663552, test_loss: 0.6201 },
+            BudgetCandidate { round: "r144".to_string(), step: 589824, test_loss: 0.6213 },
+            BudgetCandidate { round: "r162".to_string(), step: 663552, test_loss: 0.6201 },
         ];
         write_budget_record(&budget_record_path(dir), &candidates);
         assert_eq!(read_budget_candidates(dir), Ok(candidates));
-        std::fs::write(budget_record_path(dir), "2.00\t589824\n").unwrap();
+        assert_eq!(budget_candidate_path("run", "r144"), "run/candidates/r144.nnue");
+        std::fs::write(budget_record_path(dir), "r144\t589824\n").unwrap();
         assert!(read_budget_candidates(dir).is_err(), "a line short of a field");
         std::fs::remove_dir_all(dir).ok();
     }

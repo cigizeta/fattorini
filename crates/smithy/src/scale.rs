@@ -23,6 +23,22 @@ pub(crate) const MIN_BATCH: u64 = 256;
 /// rounds, so the bucket scatter, the stream and the rounds all see more than one batch.
 pub(crate) const MIN_POSITIONS: u64 = 16 * MIN_BATCH;
 
+/// The most positions a scaled attempt's training set or corpus share holds, whatever the corpus: a
+/// 10B corpus at 1/1024 would be about 9.8M positions to convert, label and scatter, where `ROUNDS`
+/// rounds read some 16,000 (the developer, 2026-12-03: no long wait on a full dataset). Enough beyond
+/// that for the scatter, the stream and the test set to mean something.
+pub(crate) const MAX_POSITIONS: u64 = 1 << 20;
+
+/// A scaled attempt's budget, in rounds, whatever its data: the run's shape kept (warm-up, the rate's
+/// fall, nine candidates, the last nine rounds) in minutes on a CPU (the developer, 2026-12-03).
+pub(crate) const ROUNDS: u64 = 16;
+
+/// A count of positions scaled by `1/s` (`volume`, floored at `MIN_POSITIONS`), then capped at
+/// `MAX_POSITIONS`; never above `value` itself.
+pub(crate) fn positions(value: u64, s: u64) -> u64 {
+    volume(value, s, MIN_POSITIONS).min(MAX_POSITIONS.max(MIN_POSITIONS.min(value)))
+}
+
 /// The fewest pairs each round robin pairing plays: two, so a pairing has more than one result.
 pub(crate) const MIN_PAIRS: u32 = 2;
 
@@ -96,6 +112,14 @@ mod tests {
         assert_eq!(volume(100_663_296, DEFAULT, MIN_POSITIONS), 98_304);
         assert_eq!(games(400, DEFAULT, MIN_PAIRS), 12);
         assert_eq!(depth(9, DEFAULT), 4);
+    }
+
+    #[test]
+    fn positions_shrink_by_the_scale_then_stop_at_the_cap() {
+        assert_eq!(positions(10_000_000_000, DEFAULT), MAX_POSITIONS, "a 10B corpus: capped");
+        assert_eq!(positions(4_194_304, DEFAULT), 4_096, "4M at 1/1024: under the cap, as `volume`");
+        assert_eq!(positions(1_000, DEFAULT), 1_000, "never above the value itself");
+        assert_eq!(positions(10_000_000_000, 1), MAX_POSITIONS, "the cap holds at any scale");
     }
 
     #[test]

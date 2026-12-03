@@ -325,30 +325,22 @@ fn config_name_of(path: &str) -> String {
     Path::new(path).file_stem().map_or(String::new(), |stem| stem.to_string_lossy().into_owned())
 }
 
-/// `config` and its network shrunk by a scaled attempt's `s` (`scale.rs`): its data volumes and its
-/// work a round by `1/s`, its pairs by `sqrt(s)`, its shape kept.
+/// `config` and its network shrunk by a scaled attempt's `s` (`scale.rs`): its work a round by `1/s`,
+/// its budget `scale::ROUNDS` rounds whatever its data, its training positions by `1/s` up to
+/// `scale::MAX_POSITIONS`, its test positions by `1/s`, its pairs by `sqrt(s)`; the rest of its shape
+/// kept. A scale of 1 is the config itself: the rounds and the cap from 2 on.
 fn scale_forge(config: &mut GenConfig, net: &mut NetConfig, s: u64) {
     let training = &mut net.training;
     let batch = |size: i64| scale::volume(size.max(0) as u64, s, scale::MIN_BATCH) as i64;
-    let full_round = training.training_batch_size.max(1) as f64 * training.steps_per_round.max(1) as f64;
     training.training_batch_size = batch(training.training_batch_size);
     training.test_batch_size = batch(training.test_batch_size);
     training.steps_per_round = scale::volume(training.steps_per_round, s, 1);
-    let epochs = training.epochs.map(|epochs| scaled_epochs(epochs, s, full_round, training));
-    training.epochs = epochs;
-    config.training_positions = scale::volume(config.training_positions, s, scale::MIN_POSITIONS);
+    if s > 1 {
+        training.rounds = Some(scale::ROUNDS);
+        config.training_positions = scale::positions(config.training_positions, s);
+    }
     config.test_positions = scale::volume(config.test_positions, s, scale::MIN_BATCH);
     config.round_robin_pairs = scale::games(config.round_robin_pairs, s, scale::MIN_PAIRS);
-}
-
-/// A budget's epochs in an attempt scaled by `s`, so that it keeps the full attempt's count of rounds: a
-/// round's rows go from `full_round` to the scaled batch times the scaled
-/// round, the training set's rows by `1/s`, so the epochs scale by `s` times the round's ratio. That is
-/// `1/s` when both shrink by `s`, more once the batch stops at `scale::MIN_BATCH` (found 2026-11-18: at
-/// 1/1024 a plain `1/s` left a few rounds, the candidates collapsing to five).
-fn scaled_epochs(epochs: f64, s: u64, full_round: f64, scaled: &net_config::Training) -> f64 {
-    let scaled_round = scaled.training_batch_size.max(1) as f64 * scaled.steps_per_round.max(1) as f64;
-    epochs * s as f64 * scaled_round / full_round
 }
 
 impl GenConfig {
@@ -380,10 +372,12 @@ fn attempts_of(config: &str) -> Vec<u32> {
 }
 
 /// A scaled attempt's share of a source's training `files`: the first of them, in their fixed order, until
-/// they hold `1/s` of the corpus's positions (`scale::volume`), at least one file. The same files every
-/// time, so the share's buckets are made once.
+/// they hold `1/s` of the corpus's positions, capped at `scale::MAX_POSITIONS` from a scale of 2
+/// (`scale::positions`), at least one file, so one file above the cap is taken whole. The same files
+/// every time, so the share's buckets are made once.
 fn scaled_share(files: Vec<StreamFile>, s: u64) -> Vec<StreamFile> {
-    let wanted = scale::volume(files.iter().map(|file| file.positions).sum(), s, scale::MIN_POSITIONS);
+    let corpus = files.iter().map(|file| file.positions).sum();
+    let wanted = if s > 1 { scale::positions(corpus, s) } else { scale::volume(corpus, s, scale::MIN_POSITIONS) };
     let mut held = 0;
     files
         .into_iter()
@@ -894,7 +888,7 @@ impl ScoreDealing {
 enum View {
     #[default]
     None,
-    /// The round robin: its candidates' labels (`lambda 0.05`, `epoch 2.25`), and each pairing's two.
+    /// The round robin: its candidates' labels (`r14`), and each pairing's two.
     RoundRobin { labels: Vec<String>, players: Vec<(usize, usize)> },
     /// The gate, its SPRT at `elo_d`.
     Gate { elo_d: f64 },
@@ -918,6 +912,7 @@ impl ForgeFiles {
             steps_per_round: training.steps_per_round,
             warmup_rounds: training.warmup_rounds.expect("net_config::load already validated this is Some"),
             epochs: training.epochs.expect("net_config::load already validated this is Some"),
+            rounds: training.rounds,
             training_batch_size: training.training_batch_size as u64,
             rates: training.learning_rate.clone(),
         };
@@ -2839,6 +2834,8 @@ struct Schedule {
     steps_per_round: u64,
     warmup_rounds: u64,
     epochs: f64,
+    /// A scaled attempt's rounds in place of `epochs` (`net_config::Training::rounds`).
+    rounds: Option<u64>,
     /// The batch its steps are counted in.
     training_batch_size: u64,
 }
@@ -2849,7 +2846,7 @@ impl Schedule {
     fn budget(&self, arm_dir: &str) -> Option<Budget> {
         let text = std::fs::read_to_string(format!("{arm_dir}/{}", attempt_config::FILE)).ok()?;
         let train_rows: u64 = text.lines().find_map(|line| line.strip_prefix("train_rows\t"))?.trim().parse().ok()?;
-        Budget::checked(train_rows, self.training_batch_size, self.steps_per_round, self.warmup_rounds, self.epochs, &self.rates)
+        Budget::checked(train_rows, self.training_batch_size, self.steps_per_round, self.warmup_rounds, self.epochs, self.rounds, &self.rates)
             .ok()
     }
 }
@@ -3095,18 +3092,20 @@ struct RunView {
     plan: Option<RatePlan>,
 }
 
-/// A budget's learning rate, falling geometrically from `start` to `end` over `epochs`.
+/// A budget's learning rate, falling geometrically from `start` to `end` over `epochs`, or over a
+/// scaled attempt's `rounds`, which the page then says instead.
 #[derive(Serialize)]
 struct RatePlan {
     start: f64,
     end: f64,
     epochs: f64,
+    rounds: Option<u64>,
 }
 
 impl RatePlan {
     fn of(schedule: &Schedule) -> Option<RatePlan> {
         let &[start, end] = schedule.rates.as_slice() else { return None };
-        Some(RatePlan { start, end, epochs: schedule.epochs })
+        Some(RatePlan { start, end, epochs: schedule.epochs, rounds: schedule.rounds })
     }
 }
 
@@ -3119,7 +3118,7 @@ impl RunView {
 
 #[derive(Clone, Serialize)]
 struct StandingView {
-    /// The candidate by its checkpoint's epoch: `epoch 2.25`.
+    /// The candidate by its checkpoint's round: `r14`.
     label: String,
     points: f64,
     games: u64,
@@ -3374,7 +3373,7 @@ impl Status {
             _ => {
                 // Its players as the round robin chose them: the run's checkpoints in `candidates.txt`.
                 let listed = candidates::read_budget_candidates(&dirs.run(generation)).unwrap_or_default();
-                let labels: Vec<String> = listed.iter().map(|candidate| epoch_label(&candidate.epoch)).collect();
+                let labels: Vec<String> = listed.iter().map(|candidate| candidate.round.clone()).collect();
                 let players = round_robin_players(labels.len());
                 let record = dirs.round_robin(generation);
                 let results = Path::new(&record).exists().then(|| recorded_pairs(&record, players.len()).ok()).flatten();
@@ -3764,8 +3763,10 @@ impl Attempt<'_> {
         // a source's corpus, shared by every forge of that source; per generation for self-play. A disposable local cache, outside the attempt's directory, so
         // the archive never moves it; an attempt's older generations' buckets go.
         let bucket_dir = if let Some(on) = on_source {
-            // A scaled share has buckets of its own: the full corpus's are never mixed with it.
-            let scaled = share.map_or(String::new(), |s| format!("-s{s}"));
+            // A scaled share has buckets of its own: the full corpus's are never mixed with it. `-capped`
+            // since its share stops at `scale::MAX_POSITIONS` (2026-12-03): an older `-s1024` holds the
+            // uncapped share, never to be reused for it.
+            let scaled = share.map_or(String::new(), |s| if s > 1 { format!("-s{s}-capped") } else { format!("-s{s}") });
             format!("{BUCKETS_ROOT}/{}{scaled}", source_buckets(on))
         } else {
             let attempt_buckets = format!("{BUCKETS_ROOT}/{}", self.name);
@@ -3900,7 +3901,7 @@ impl Attempt<'_> {
         // nothing an arena must wait long for. A transformer's are recorded without networks
         // (`export_budget_candidates`): none to publish.
         for candidate in candidates::read_budget_candidates(&run_dir).unwrap_or_default() {
-            let path = candidates::budget_candidate_path(&run_dir, &candidate.epoch);
+            let path = candidates::budget_candidate_path(&run_dir, &candidate.round);
             if Path::new(&path).is_file() {
                 publish(&path)?;
             }
@@ -3967,14 +3968,14 @@ impl Attempt<'_> {
         let listed = candidates::read_budget_candidates(&dir)?;
         let players: Vec<(String, String)> = listed
             .iter()
-            .map(|candidate| Ok((epoch_label(&candidate.epoch), publish(&candidates::budget_candidate_path(&dir, &candidate.epoch))?)))
+            .map(|candidate| Ok((candidate.round.clone(), publish(&candidates::budget_candidate_path(&dir, &candidate.round))?)))
             .collect::<Result<_, String>>()?;
         let (ended, winner) = self.round_robin(state, &players, self.config.round_robin_pairs)?;
         if let Ended::Stopped = ended {
             return Ok(Ended::Stopped);
         }
         let line = candidates::export_budget_winner(self.net, &dir, listed[winner].step);
-        log::info!("round robin: epoch {} wins, {line}", listed[winner].epoch);
+        log::info!("round robin: {} wins, {line}", listed[winner].round);
         publish(&generation::candidate_network_path(&dir))?;
         Ok(Ended::Done)
     }
@@ -4312,11 +4313,6 @@ fn recorded_pairs(record: &str, count: usize) -> Result<Vec<Vec<i32>>, String> {
         }
     }
     Ok(results)
-}
-
-/// A budget's candidate as the round robin shows it, its epoch as `candidates.txt` spells it.
-fn epoch_label(epoch: &str) -> String {
-    format!("epoch {epoch}")
 }
 
 
@@ -5804,6 +5800,10 @@ mod tests {
         // One file already holds the share: it alone.
         assert_eq!(paths(scaled_share(files(&[200_000, 200_000]), 1024)), ["f0"]);
         assert_eq!(paths(scaled_share(files(&[10, 20]), 1)), ["f0", "f1"], "a scale of 1 is the whole corpus");
+        // A 10B corpus of 1M-position files: 1/1024 would be about 9.8M, capped at 2^20, two files.
+        assert_eq!(paths(scaled_share(files(&[1_000_000; 10_000]), 1024)), ["f0", "f1"], "the cap, not 1/1024");
+        // One file above the cap is still taken whole.
+        assert_eq!(paths(scaled_share(files(&[5_000_000_000, 5_000_000_000]), 1024)), ["f0"]);
     }
 
     #[test]
@@ -6086,9 +6086,15 @@ mod tests {
         let (mut same, mut same_net) = load();
         scale_forge(&mut same, &mut same_net, 1);
         assert_eq!(sizes(&same, &same_net), sizes(&config, &net), "a scale of 1 is the config itself");
+        assert_eq!(same_net.training.rounds, None, "a scale of 1 trains its epochs");
         let (mut small, mut small_net) = load();
         scale_forge(&mut small, &mut small_net, scale::DEFAULT);
         assert_eq!(sizes(&small, &small_net), (1_048_576, 4_096, 12, 256, 256, 4, net.training.warmup_rounds), "the shape is kept");
+        assert_eq!(small_net.training.rounds, Some(scale::ROUNDS), "a scaled attempt trains 16 rounds");
+        let (mut ten_billion, mut ten_billion_net) = load();
+        ten_billion.training_positions = 10_000_000_000;
+        scale_forge(&mut ten_billion, &mut ten_billion_net, scale::DEFAULT);
+        assert_eq!(ten_billion.training_positions, scale::MAX_POSITIONS, "a 10B training set scales to the cap");
         let (mut tiny, mut tiny_net) = load();
         scale_forge(&mut tiny, &mut tiny_net, u64::MAX);
         assert_eq!(
@@ -6577,7 +6583,7 @@ mod tests {
         let dir = scratch("arm-rounds");
         let path = format!("{dir}/history.tsv");
         std::fs::write(format!("{dir}/{}", attempt_config::FILE), "schedule\tbudget\ntrain_rows\t1000\n").unwrap();
-        let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, training_batch_size: 10 };
+        let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, rounds: None, training_batch_size: 10 };
         let record = |step: u64, rate: f64, train: f64, test: f64| super::super::history::EvalRecord {
             step, learning_rate: rate, train_loss: train, test_loss: test, train_duration_secs: 1.0, test_duration_secs: 0.5,
             between_secs: 0.25,
@@ -6603,7 +6609,7 @@ mod tests {
         let dir = scratch("budget-rounds");
         let path = format!("{dir}/history.tsv");
         // 100 steps an epoch, rounds of 10, 2 epochs: 20 rounds.
-        let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, training_batch_size: 10 };
+        let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, rounds: None, training_batch_size: 10 };
         let status = test_status(Arc::new(Mutex::new(Shared::default())));
         super::super::history::append(
             &path,
@@ -6630,41 +6636,18 @@ mod tests {
     }
 
     #[test]
-    fn a_scaled_budget_keeps_the_full_run_s_rounds_whatever_the_floors() {
-        let training = |batch: i64, round: u64| net_config::Training {
-            learning_rate: vec![1.0e-3, 1.0e-5],
-            training_batch_size: batch,
-            test_batch_size: batch,
-            steps_per_round: round,
-            attention: None,
-            warmup_rounds: Some(1),
-            patience_rounds: None,
-            epochs: Some(4.0),
-            shuffle_buffer: None,
-        };
-        let rows: u64 = 1_200_000_000;
-        let rounds = |rows: u64, training: &net_config::Training| {
-            Budget::new(
-                rows,
-                training.training_batch_size as u64,
-                training.steps_per_round,
-                1,
-                training.epochs.unwrap(),
-                &training.learning_rate,
-            )
-            .total_rounds()
-        };
-        let full = rounds(rows, &training(4096, 4096));
-        assert_eq!(full, 287);
-        // 1/16: batch and round both shrink by 16. 1/1024: the batch stops at 256, the round at 4.
-        for s in [16u64, 1024] {
-            let mut scaled = training(4096, 4096);
-            let full_round = 4096.0 * 4096.0;
-            scaled.training_batch_size = scale::volume(4096, s, scale::MIN_BATCH) as i64;
-            scaled.steps_per_round = scale::volume(4096, s, 1);
-            scaled.epochs = Some(scaled_epochs(4.0, s, full_round, &scaled));
-            let got = rounds(rows / s, &scaled);
-            assert!(got.abs_diff(full) <= 1, "1/{s}: {got} rounds against {full}");
+    fn a_scaled_attempt_s_budget_is_sixteen_rounds_whatever_the_scale_and_the_data() {
+        fattorini::pipeline::repository_root::enter_for_tests();
+        let path = preprocessing_config::net_config_path("lc0-halfk-threats-screlu-hidden-512-8-budget");
+        for s in [16u64, scale::DEFAULT] {
+            for training_positions in [1_073_741_824u64, 10_000_000_000] {
+                let (mut config, mut net) = load_config(&path).unwrap();
+                config.training_positions = training_positions;
+                scale_forge(&mut config, &mut net, s);
+                let budget = crate::training::budget_of(&net, config.training_positions);
+                assert_eq!(budget.total_rounds(), scale::ROUNDS, "1/{s} of {training_positions}");
+                assert_eq!(budget.candidate_rounds(), (8..=16).collect::<Vec<u64>>(), "the last nine rounds play");
+            }
         }
     }
 
