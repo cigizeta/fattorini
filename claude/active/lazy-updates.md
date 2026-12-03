@@ -74,6 +74,17 @@ As D: `network_bench --search` on both v1 shapes, three runs a side, medians, on
 node counts equal; `node-stats`' updates a node before and after (they should fall by about the
 never-read share).
 
+## Run log
+
+**2026-12-03, written, tests and clippy clean** (the developer; two clippy warnings in the new test
+fixed). **Exact:** `network_bench --search 8`, with B and without (D's commit, b1425b1): psq
+1,335,607 nodes both, halfk 16,250,333 nodes both. **Speed, not a reading but a warning** (the
+training machine while it trained, one run a side, B first): psq 1,122,024 against 1,222,600 nodes
+a second (-8%), halfk 829,437 against 959,410 (-14%), where 2% to 3% was expected the other way.
+Suspects if it holds: the board copied each push (about 200 bytes), the eager update's overlap with
+the table's prefetch lost, `update` no longer inlined. **Next:** three runs a side, alternated, on an
+idle machine, D's commit against B's; slower there too, B reverted with the reason here.
+
 ## Order
 
 After D's network reading (`network_bench --search`, before and after D), so each is measured alone.
