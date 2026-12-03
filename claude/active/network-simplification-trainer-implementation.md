@@ -193,4 +193,21 @@ Tests and clippy clean, committed and pushed (the developer).
 Tests: every variant's output shape and parameter names; the sparse transform equal to the dense
 matmul, values and gradients, for psq_v1's, halfk_v1's and the pairwise 10-bucket shapes; piece
 counts reading and training only each position's set; one set without them; a fresh network's
-factorised start, block by block.
+factorised start, block by block. Tests and clippy clean, committed and pushed (the developer).
+
+**2026-12-03, step 2d written** (not yet compiled):
+
+- `rows::factor_row(architecture, engine_row)`: an engine row's factor, if any, the one definition
+  `push_training_rows` and the export both read.
+- `network/file.rs`: `file::Network` (the architecture, the transform's bias, the engine rows'
+  table, each head set's layers as `file::Layer`), `write` (panics on blocks of the wrong length, a
+  writer's bug) and `read` (an error for a file short or long). Tests: three variants round-trip
+  with every value distinct; a short and a long file refused; a misshapen network refused at write.
+- `network/reference.rs`: `evaluate(network, board)`, plain `f32`, from `push_engine_rows`.
+- `network_model::Network::export`: the engine rows with their factors folded, each head set
+  sliced. The trainer's agreement test: every variant, every weight drawn (factor rows included),
+  written and read back, `reference::evaluate` equal to the trainer's pawns on four positions, both
+  sides to move, within 1e-4. A dropped factor, a misplaced row, a block out of order or the sides
+  swapped would each fail it, so no separate guard tests.
+- Not yet: wiring the export into `candidates::write_engine_network`, which is the switch's (2a and
+  2e), as the old export functions go then.

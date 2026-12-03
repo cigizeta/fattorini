@@ -21,6 +21,8 @@ use tch::{nn, Kind, Tensor};
 use super::network_batch::Batch;
 use super::nnue_network::{bce_loss, score, TRANSFORM_BOUNDS};
 use fattorini::labels::S_PAWNS;
+use fattorini::network::file;
+use fattorini::network::rows::factor_row;
 use fattorini::network::spec::{Architecture, Core, TransformOutput};
 
 /// The fan-in a fresh transform is drawn for, whatever its real row count: 4,876, the old psq_threats
@@ -160,6 +162,40 @@ impl Network {
         let (us, them) = batch.dense(self.table.size()[0]);
         let transform = |rows: &Tensor| (rows.matmul(&self.table) + &self.bias).clamp(0.0, 1.0);
         self.head(transform(&us), transform(&them), batch)
+    }
+
+    /// The network as a file holds it (`fattorini::network::file`): the engine's rows alone, each with
+    /// its factor row folded in (`rows::factor_row`), the factors dropped; each head set sliced from
+    /// its layers' tensors.
+    pub fn export(&self) -> file::Network {
+        let floats = |tensor: &Tensor| Vec::<f32>::try_from(tensor.to_device(tch::Device::Cpu).contiguous().view([-1])).expect("f32 weights");
+        let architecture = &self.architecture;
+        let width = architecture.embedding_dim;
+        let training = floats(&self.table);
+        let engine_rows = architecture.rows().engine_rows();
+        let mut table = training[..engine_rows * width].to_vec();
+        for row in 0..engine_rows {
+            if let Some(factor) = factor_row(architecture, row) {
+                let factor = &training[factor * width..(factor + 1) * width];
+                for (weight, shared) in table[row * width..(row + 1) * width].iter_mut().zip(factor) {
+                    *weight += shared;
+                }
+            }
+        }
+        let head = (0..architecture.head_sets() as i64)
+            .map(|set| {
+                self.hidden
+                    .iter()
+                    .chain([&self.output])
+                    .map(|layer| {
+                        let weight = layer.weight.get(set);
+                        let (outputs, inputs) = (weight.size()[0] as usize, weight.size()[1] as usize);
+                        file::Layer { inputs, outputs, weight: floats(&weight), bias: floats(&layer.bias.get(set)) }
+                    })
+                    .collect()
+            })
+            .collect();
+        file::Network { architecture: architecture.clone(), bias: floats(&self.bias), table, head }
     }
 
     /// The transform output and the head, from each side's clipped transform `[positions, embedding]`.
@@ -305,6 +341,31 @@ mod tests {
         let network = Network::new(&vs.root(), architecture);
         assert_eq!(network.output.weight.size()[0], 1);
         assert_eq!(network.pawns(&batch(architecture)).size(), [POSITIONS.len() as i64, 1], "sets 0 and 7 both read set 0");
+    }
+
+    /// The trainer's forward pass and the reference evaluation through a written and read file agree,
+    /// for every variant, on every position from both sides to move. Every weight drawn, the factor
+    /// rows included, so a factor left unfolded, a row misplaced, a block out of order or the sides
+    /// swapped would each fail it.
+    #[test]
+    fn the_exported_file_evaluates_as_the_trainer_does() {
+        use fattorini::network::reference;
+        for architecture in variants() {
+            let vs = nn::VarStore::new(Device::Cpu);
+            let network = Network::new(&vs.root(), &architecture);
+            tch::no_grad(|| {
+                for (name, mut variable) in vs.variables() {
+                    let bound = if name.starts_with("transform") { 0.05 } else { 0.5 };
+                    let _ = variable.uniform_(-bound, bound);
+                }
+            });
+            let exported = file::read(&file::write(&network.export())).expect("a written file reads back");
+            let trainer: Vec<f32> = Vec::try_from(network.pawns(&batch(&architecture)).view([-1])).unwrap();
+            for (fen, trainer) in POSITIONS.iter().zip(trainer) {
+                let reference = reference::evaluate(&exported, &Board::from_fen(fen).unwrap().0);
+                assert!((reference - trainer).abs() < 1e-4, "{}: {fen}: reference {reference}, trainer {trainer}", architecture.notation());
+            }
+        }
     }
 
     #[test]

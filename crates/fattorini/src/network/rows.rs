@@ -94,21 +94,22 @@ pub fn push_engine_rows(architecture: &Architecture, board: &Board, perspective:
 pub fn push_training_rows(architecture: &Architecture, board: &Board, perspective: Color, rows: &mut Vec<u32>) {
     let start = rows.len();
     push_engine_rows(architecture, board, perspective, rows);
-    let map = architecture.rows();
-    let factors: Vec<u32> = rows[start..]
-        .iter()
-        .filter_map(|&row| {
-            let row = row as usize;
-            if row < map.pieces {
-                (map.piece_factor > 0).then(|| (map.piece_factor_row() + halfk::factor_row(row)) as u32)
-            } else if row >= map.threat_row() {
-                Some((map.threat_factor_row() + full_threats::factor_row(row - map.threat_row())) as u32)
-            } else {
-                None
-            }
-        })
-        .collect();
+    let factors: Vec<u32> = rows[start..].iter().filter_map(|&row| factor_row(architecture, row as usize).map(|factor| factor as u32)).collect();
     rows.extend(factors);
+}
+
+/// The training row whose weights an engine row shares, if it has one: a halfk piece row's factor
+/// (its plane and square, whatever the bucket), a typed threat row's (its colours and squares,
+/// whatever the types). Training sums the two; the export folds the factor into the engine row.
+pub fn factor_row(architecture: &Architecture, engine_row: usize) -> Option<usize> {
+    let map = architecture.rows();
+    if engine_row < map.pieces {
+        (map.piece_factor > 0).then(|| map.piece_factor_row() + halfk::factor_row(engine_row))
+    } else if architecture.threats && engine_row >= map.threat_row() {
+        Some(map.threat_factor_row() + full_threats::factor_row(engine_row - map.threat_row()))
+    } else {
+        None
+    }
 }
 
 /// The head's weight set a position reads when the head has piece counts: `(pieces - 1) / 4`, kings
