@@ -6,12 +6,16 @@
 //! - `header`: the `.nnue` header, which carries the specification.
 //! - `file`: a whole `.nnue` file, the header and the weights.
 //! - `reference`: the evaluation in plain `f32`, the oracle the trainer and the engine are tested against.
+//! - `quantized`: a file's network as the engine computes with it, quantized at load.
+//! - `evaluate`: the quantized evaluation, step by step in integers.
 //!
 //! Until the trainer and the engine switch to this module, the older network code (`features`'
 //! feature sets, `nnue`'s kinds) runs beside it, unchanged.
 
+pub mod evaluate;
 pub mod file;
 pub mod header;
+pub mod quantized;
 pub mod reference;
 pub mod rows;
 pub mod spec;

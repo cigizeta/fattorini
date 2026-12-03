@@ -74,3 +74,13 @@ Scalar first, SIMD in 3b, so the oracle tests every integer step plainly:
 Incremental updates, the refresh cache, SIMD (3b); the search, loading and deletions (3c).
 
 ## Run log
+
+**2026-12-03, 3a written** (not yet compiled): `network/quantized.rs` and `network/evaluate.rs`, as
+planned. `MAX_SHIFT` 7 (`255 << 8` would not fit `i16`). The tolerance starts at 0.05 pawns, to be
+confirmed or changed by the first run's printed differences. Not yet written: the measured-fit
+test, which needs a trained v1 network; it comes before 3c plays one.
+
+First run: every variant at shift 5, the largest difference from the reference 0.0065 to 0.0192
+pawns (psq screlu 0.0187, halfk_v1's shape 0.0151, its pairwise and piece-count variant 0.0173,
+halfk 10 without threats 0.0192, halfk 32 pairwise 0.0065, psq pairwise 0.0142). Tolerance set to
+0.03. Clippy's two `clone`s on a `Copy` board removed.
