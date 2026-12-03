@@ -838,28 +838,154 @@ pub mod full_threats {
         (2 * attacker + target) * 4096 + 64 * from as usize + to as usize
     }
 
+    /// The typed row of one attack on the board, from 0, seen from `perspective`: the colours made
+    /// relative to it, both squares oriented, and mirrored left-right when `mirror`. Every typed row
+    /// the engine reads goes through it, a whole board's (`push_rows_from`) and a move's changes
+    /// (`push_move_changes`) alike, so the two cannot disagree.
+    #[inline]
+    pub fn row_of(perspective: Color, mirror: bool, attacker: Piece, from: Square, target: Piece, to: Square) -> usize {
+        let flip = if mirror { 7 } else { 0 };
+        let oriented = |square: Square| oriented_square(square, perspective) as usize ^ flip;
+        let relative = |piece: Piece| (piece.color() != perspective) as usize;
+        row(relative(attacker), attacker.piece_type(), oriented(from), relative(target), target.piece_type(), oriented(to))
+    }
+
     /// Pushes onto `rows` `perspective`'s typed row of every attack on `board`, from `first_row`,
     /// both squares mirrored left-right when `mirror` (decided by the perspective's king).
     pub fn push_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u32>) {
-        let flip = if mirror { 7 } else { 0 };
-        let oriented = |square: Square| oriented_square(square, perspective) as usize ^ flip;
         let occupancy = board.all_occupancy();
         let colors = [perspective, perspective.opposite()];
-        for (attacker, attacker_color) in colors.into_iter().enumerate() {
+        for attacker_color in colors {
             for attacker_type in PieceType::ALL {
-                for square in board.bitboard(Piece::new(attacker_color, attacker_type)).squares() {
-                    let attacks = attacks_of(attacker_type, square, attacker_color, occupancy);
+                let attacker = Piece::new(attacker_color, attacker_type);
+                for from in board.bitboard(attacker).squares() {
+                    let attacks = attacks_of(attacker_type, from, attacker_color, occupancy);
                     if attacks & occupancy == Bitboard::EMPTY {
                         continue;
                     }
-                    let from = oriented(square);
-                    for (target, target_color) in colors.into_iter().enumerate() {
+                    for target_color in colors {
                         for target_type in PieceType::ALL {
-                            for to in (attacks & board.bitboard(Piece::new(target_color, target_type))).squares() {
-                                rows.push((first_row + row(attacker, attacker_type, from, target, target_type, oriented(to))) as u32);
+                            let target = Piece::new(target_color, target_type);
+                            for to in (attacks & board.bitboard(target)).squares() {
+                                rows.push((first_row + row_of(perspective, mirror, attacker, from, target, to)) as u32);
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// One attack a move makes (`added`) or breaks, in absolute colours and squares: a perspective's
+    /// row is `row_of` it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ThreatChange {
+        pub attacker: Piece,
+        pub from: Square,
+        pub target: Piece,
+        pub to: Square,
+        pub added: bool,
+    }
+
+    /// The pieces of a board as a move's operations change them, one at a time: the parent's copy,
+    /// so the parent itself is never touched.
+    struct Scratch {
+        pieces: [Bitboard; 12],
+        mailbox: [Option<Piece>; 64],
+        occupancy: Bitboard,
+    }
+
+    impl Scratch {
+        fn of(board: &Board) -> Scratch {
+            let mut pieces = [Bitboard::EMPTY; 12];
+            for color in [Color::White, Color::Black] {
+                for piece_type in PieceType::ALL {
+                    let piece = Piece::new(color, piece_type);
+                    pieces[piece as usize] = board.bitboard(piece);
+                }
+            }
+            let mut mailbox = [None; 64];
+            for square in board.all_occupancy().squares() {
+                mailbox[square as usize] = board.piece_at(square);
+            }
+            Scratch { pieces, mailbox, occupancy: board.all_occupancy() }
+        }
+
+        fn both(&self, piece_type: PieceType) -> Bitboard {
+            self.pieces[Piece::new(Color::White, piece_type) as usize] | self.pieces[Piece::new(Color::Black, piece_type) as usize]
+        }
+
+        /// Every piece, both colours, attacking `square` through `occupancy`: `see::attackers_to`
+        /// on these pieces.
+        fn attackers_to(&self, square: Square, occupancy: Bitboard) -> Bitboard {
+            let diagonal = self.both(PieceType::Bishop) | self.both(PieceType::Queen);
+            let straight = self.both(PieceType::Rook) | self.both(PieceType::Queen);
+            let attackers = (knight_attacks(square) & self.both(PieceType::Knight))
+                | (king_attacks(square) & self.both(PieceType::King))
+                | (bishop_attacks(square, occupancy) & diagonal)
+                | (rook_attacks(square, occupancy) & straight)
+                | (pawn_attacks(square, Color::Black) & self.pieces[Piece::new(Color::White, PieceType::Pawn) as usize])
+                | (pawn_attacks(square, Color::White) & self.pieces[Piece::new(Color::Black, PieceType::Pawn) as usize]);
+            attackers & occupancy
+        }
+
+        fn piece_on(&self, square: Square) -> Piece {
+            self.mailbox[square as usize].expect("an occupied square holds a piece")
+        }
+
+        /// Pushes the attacks that putting `piece` on the empty `square` (`put`), or removing it
+        /// from there, makes or breaks, read before the operation is applied:
+        ///
+        /// - the piece's own attacks on occupied squares;
+        /// - every piece attacking the square, which now attacks the piece or no longer does;
+        /// - for each slider among them, the first piece beyond the square on its ray, which the
+        ///   square now blocks (`put`) or uncovers: the squares its attacks reach with the square
+        ///   empty and not with it occupied.
+        fn push_changes(&self, piece: Piece, square: Square, put: bool, changes: &mut Vec<ThreatChange>) {
+            let here = Bitboard::from_square(square);
+            let (with, without) = (self.occupancy | here, self.occupancy & !here);
+            for to in (attacks_of(piece.piece_type(), square, piece.color(), with) & without).squares() {
+                changes.push(ThreatChange { attacker: piece, from: square, target: self.piece_on(to), to, added: put });
+            }
+            for from in self.attackers_to(square, without).squares() {
+                let attacker = self.piece_on(from);
+                changes.push(ThreatChange { attacker, from, target: piece, to: square, added: put });
+                let (attacker_type, color) = (attacker.piece_type(), attacker.color());
+                if matches!(attacker_type, PieceType::Bishop | PieceType::Rook | PieceType::Queen) {
+                    let beyond = attacks_of(attacker_type, from, color, without) & !attacks_of(attacker_type, from, color, with);
+                    for to in (beyond & without).squares() {
+                        changes.push(ThreatChange { attacker, from, target: self.piece_on(to), to, added: !put });
+                    }
+                }
+            }
+        }
+
+        fn apply(&mut self, piece: Piece, square: Square, put: bool) {
+            let here = Bitboard::from_square(square);
+            if put {
+                self.pieces[piece as usize] = self.pieces[piece as usize] | here;
+                self.occupancy = self.occupancy | here;
+                self.mailbox[square as usize] = Some(piece);
+            } else {
+                self.pieces[piece as usize] = self.pieces[piece as usize] & !here;
+                self.occupancy = self.occupancy & !here;
+                self.mailbox[square as usize] = None;
+            }
+        }
+    }
+
+    /// Pushes onto `changes` every attack a move makes or breaks, `parent` the board before it and
+    /// `ops` its pieces taken off (`false`) and put on (`true`), as `PieceChanges::of_move` gives
+    /// them. Every removal is applied before any put, whatever their order in `ops`: a square is
+    /// emptied before anything lands on it, as castling in Chess960 would need. An attack made and
+    /// broken within one move appears twice, once each way; the sum over the changes is exact.
+    pub fn push_move_changes(parent: &Board, ops: &[(Piece, Square, bool)], changes: &mut Vec<ThreatChange>) {
+        let mut scratch = Scratch::of(parent);
+        for put in [false, true] {
+            for &(piece, square, added) in ops {
+                if added == put {
+                    scratch.push_changes(piece, square, put, changes);
+                    scratch.apply(piece, square, put);
                 }
             }
         }
@@ -1006,6 +1132,86 @@ pub mod full_threats {
 
         fn row_u32(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> u32 {
             row(attacker, attacker_type, from, target, target_type, to) as u32
+        }
+
+        /// Rows counted with a sign, those counted zero dropped: a multiset difference.
+        fn signed(rows: impl IntoIterator<Item = (usize, i32)>) -> std::collections::BTreeMap<usize, i32> {
+            let mut counts = std::collections::BTreeMap::new();
+            for (row, sign) in rows {
+                *counts.entry(row).or_insert(0) += sign;
+            }
+            counts.retain(|_, count| *count != 0);
+            counts
+        }
+
+        /// The move's changes, for both perspectives and both mirrors, equal the child's rows minus
+        /// the parent's, as multisets.
+        fn assert_the_changes_agree(parent: &Board, mv: crate::board::chess_move::Move, context: &str) {
+            let mut child = *parent;
+            child.make_move(mv);
+            let mut changes = Vec::new();
+            push_move_changes(parent, crate::nnue::PieceChanges::of_move(parent, mv).entries(), &mut changes);
+            for perspective in [Color::White, Color::Black] {
+                for mirror in [false, true] {
+                    let (mut before, mut after) = (Vec::new(), Vec::new());
+                    push_rows_from(parent, perspective, 0, mirror, &mut before);
+                    push_rows_from(&child, perspective, 0, mirror, &mut after);
+                    let expected = signed(after.into_iter().map(|row| (row as usize, 1)).chain(before.into_iter().map(|row| (row as usize, -1))));
+                    let actual = signed(changes.iter().map(|c| (row_of(perspective, mirror, c.attacker, c.from, c.target, c.to), if c.added { 1 } else { -1 })));
+                    assert_eq!(actual, expected, "{context}, {mv:?}, {perspective:?}, mirror {mirror}");
+                }
+            }
+        }
+
+        fn assert_every_move_agrees(board: &Board, context: &str) -> usize {
+            let moves = crate::movegen::legal::legal_moves(board, board.side_to_move());
+            for &mv in &moves {
+                assert_the_changes_agree(board, mv, context);
+            }
+            moves.len()
+        }
+
+        #[test]
+        fn every_moves_changes_are_the_childs_rows_minus_the_parents() {
+            // Every legal move at every ply of random games, captures, promotions, castling, en
+            // passant, checks and king moves among them.
+            let mut seed = 0x9E3779B97F4A7C15u64;
+            let mut checked = 0;
+            for fen in POSITIONS {
+                for game in 0..3 {
+                    let mut board = board(fen);
+                    for ply in 0..60 {
+                        let moves = crate::movegen::legal::legal_moves(&board, board.side_to_move());
+                        if moves.is_empty() {
+                            break;
+                        }
+                        checked += assert_every_move_agrees(&board, &format!("{fen}, game {game}, ply {ply}"));
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        board.make_move(moves[(seed >> 32) as usize % moves.len()]);
+                    }
+                }
+            }
+            assert!(checked > 10_000, "only {checked} moves checked");
+        }
+
+        #[test]
+        fn the_hand_cases_agree() {
+            for fen in [
+                // The bishop d1 moving uncovers the rook a1 on the rook g1, and is attacked by it.
+                "4k3/8/8/8/8/8/K7/R2B2r1 w - - 0 1",
+                // En passant empties d5 and e5: the rook a5 and the queen h5 then attack each other.
+                "4k3/8/8/R2pP2q/8/8/8/4K3 w - d6 0 1",
+                // Promotions, by a push and by capturing the knight b8.
+                "1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1",
+                // A slider capturing along its own ray: the rook a1 takes a4, the rook a8 behind it.
+                "r3k3/8/8/8/p7/8/8/R3K3 w Q - 0 1",
+                // Both castlings, each rook's new square in the other pieces' lines.
+                "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+            ] {
+                assert_every_move_agrees(&board(fen), fen);
+            }
         }
     }
 }

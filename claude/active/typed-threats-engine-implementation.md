@@ -199,3 +199,21 @@ own; exports happen only inside a run (`export_budget_candidates`, at the end of
 round robin). The running attempt uses the old build, so at its end its export fails and stops it,
 as planned. Rerun on this build, that same step would export every budget candidate, and the round
 robin would then run on stage A's slow evaluation.
+
+**2026-12-03, step 5 deferred, step 6 written ahead of it** (the developer: a well-trained network
+takes hours, so stage B goes on without one). Step 5's readings wait for the attempt's network; its
+nodes/s baseline then comes from a build of the step 4 commit (7a76003), since step 7 changes the
+evaluation path. A scaled attempt was considered and set aside: its weights are too small for the
+drift and the lanes, and it exports only at its end.
+
+Step 6 as written (not yet compiled): `full_threats::row_of(perspective, mirror, attacker, from,
+target, to)`, the one helper from an absolute attack to a perspective's row, now also behind
+`push_rows_from`; `ThreatChange`; `push_move_changes(parent, ops, changes)` over a private
+`Scratch` (the 12 bitboards, a mailbox, the occupancy), every removal applied before any put. The
+slider beyond the square is found without ray tables: its attacks with the square empty, less its
+attacks with the square occupied, intersected with the occupancy, is the first piece beyond it.
+`PieceChanges`, its `of_move` and `entries` made `pub(crate)` for the tests. Tests: every legal
+move at every ply of three random games of 60 plies from each of the five `POSITIONS`, both
+perspectives and both mirrors, as signed multisets, at least 10,000 moves; and the plan's hand
+cases (a discovered rook, en passant opening a rank, promotions with and without capture, a rook
+capturing along its own ray, both castlings), every legal move of each.

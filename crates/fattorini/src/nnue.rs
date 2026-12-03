@@ -2924,7 +2924,7 @@ fn piece_row_for(piece_type: PieceType, is_own: bool, square: Square, perspectiv
 /// on. Captured first, so a quiet move is one row added and one removed and a capture one added and
 /// two removed, the cases `update_i16_avx2` unrolls; the update wraps, so the order never changes
 /// the result. Empty for a null move.
-struct PieceChanges {
+pub(crate) struct PieceChanges {
     entries: [(Piece, Square, bool); 4],
     count: usize,
 }
@@ -2935,7 +2935,7 @@ impl PieceChanges {
     }
 
     /// `mv`'s changes, `parent` the board it is played on.
-    fn of_move(parent: &Board, mv: Move) -> PieceChanges {
+    pub(crate) fn of_move(parent: &Board, mv: Move) -> PieceChanges {
         let mut changes = PieceChanges::empty();
         let moving = parent.piece_at(mv.from()).expect("a move's from square holds the piece it moves");
         let captured_square = match mv.kind() {
@@ -2962,7 +2962,7 @@ impl PieceChanges {
         self.count += 1;
     }
 
-    fn entries(&self) -> &[(Piece, Square, bool)] {
+    pub(crate) fn entries(&self) -> &[(Piece, Square, bool)] {
         &self.entries[..self.count]
     }
 }
