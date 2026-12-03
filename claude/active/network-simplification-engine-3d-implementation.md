@@ -177,6 +177,20 @@ in the test) on random scores with many ties and the extremes, and the node coun
 partial sort (only quiets above `-3560 * depth` sorted) would save more but changes the search: a
 duel's question, not this step's.
 
+## Step 3d.13: a whole board's threats, one loop over the attacked pieces
+
+A halfk-only profile after 3d.12 (run log) put `Bitboard::next` at 4.4% self, the largest entry
+outside the network's arithmetic; 188 of its 619 samples come from `full_threats::push_rows_from`,
+which a refresh calls once a perspective. For every attacking piece it loops over the 12 target
+bitboards (2 colours by 6 types), building and draining a `squares()` iterator for each, most of them
+empty. Fix: one loop over `attacks & occupancy`, the target read from the board's mailbox
+(`Board::piece_at`), so an attacker costs one iterator and one step an attacked piece. The rows are
+the same set, in another order; the accumulator adds them, and `i16` wrapping addition does not
+depend on the order, so the sums are bit for bit the same. **The oracle:** the existing tests, which
+compare the rows sorted (`the_rows_are_every_attack_on_the_board_typed` against `attackers_to`, the
+colour swap, the mirror, the change sums), and the node count. **Measure:** three runs a side on
+halfk, medians.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -338,3 +352,21 @@ the tests pass and the warning is gone.
 the rebuild cost what the shifts did: a stage's moves are few. Insertion sort restored, with a
 note in its doc. The sort's 8.1% is then its comparisons and moves, inherent: only sorting fewer
 moves (Stockfish's partial sort, a search change for a duel) would cut it.
+
+**2026-12-03, Stockfish on the same machine** (`bench 16 1 13 default depth`, one thread, its
+universal build): 2,497,913 nodes, 1,859,950 nodes a second, with a network larger than halfk v1.
+The target here is then about 1.86M: psq 13% short of it, halfk 46%. psq's network costs little, so
+the search alone is short of it too.
+
+**2026-12-03, a halfk-only profile after 3d.12** (`--search 8 halfk`, inverted, self): `sub_epi16`
+10%, `add_epi16` 10%, `copy_nonoverlapping` 6.9% (not a copy: 917 of its 965 samples are
+`loadu_si256`, 579 in the first hidden layer's `dots_i8_8`, 324 in `update_i16_blocks`), `dpbusd`
+4.4%, `Bitboard::next` 4.4%, `update_i16_blocks` 2.7%, `quiescence_from` 2.6%, `slice` `next` 2.6%,
+`SlidingAttackTable::attacks` 2.4%, `ptr::write` 2.3%, `bitor` 1.9%, `range` `next` 1.6%,
+`full_threats::row` 1.5%, `accumulator::update` 1.5%. The network about 30%, its levers waiting for
+a candidate. `Bitboard::next`'s callers: `push_rows_from` 188 of 619, `push_changes` 176, the move
+generators 190 (knight 91). Staged move generation, considered, is already in the picker.
+
+**2026-12-03, 3d.13 measured, kept:** three runs, halfk 1,240,321, 1,254,851, 1,249,387 (median
+1,249,387, against 3d.12's 1,277,190 and 3d.11's 1,268,530: noise), node count unchanged. No gain,
+but kept: shorter than the loop it replaces, and as fast.

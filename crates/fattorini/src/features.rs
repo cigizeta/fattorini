@@ -315,24 +315,20 @@ pub mod full_threats {
 
     /// Pushes onto `rows` `perspective`'s typed row of every attack on `board`, from `first_row`,
     /// both squares mirrored left-right when `mirror` (decided by the perspective's king).
+    ///
+    /// Each attacker's attacked pieces in one loop, the target read from the mailbox: a loop over
+    /// the 12 target bitboards, most of them empty, was 188 of `Bitboard::next`'s 619 samples, 4.4%
+    /// of a halfk search (samply, 2026-12-03). The rows come in another order, which the accumulator's sums,
+    /// wrapping additions, do not depend on.
     pub fn push_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u32>) {
         let occupancy = board.all_occupancy();
-        let colors = [perspective, perspective.opposite()];
-        for attacker_color in colors {
+        for attacker_color in [perspective, perspective.opposite()] {
             for attacker_type in PieceType::ALL {
                 let attacker = Piece::new(attacker_color, attacker_type);
                 for from in board.bitboard(attacker).squares() {
-                    let attacks = attacks_of(attacker_type, from, attacker_color, occupancy);
-                    if attacks & occupancy == Bitboard::EMPTY {
-                        continue;
-                    }
-                    for target_color in colors {
-                        for target_type in PieceType::ALL {
-                            let target = Piece::new(target_color, target_type);
-                            for to in (attacks & board.bitboard(target)).squares() {
-                                rows.push((first_row + row_of(perspective, mirror, attacker, from, target, to)) as u32);
-                            }
-                        }
+                    for to in (attacks_of(attacker_type, from, attacker_color, occupancy) & occupancy).squares() {
+                        let target = board.piece_at(to).expect("an occupied square holds a piece");
+                        rows.push((first_row + row_of(perspective, mirror, attacker, from, target, to)) as u32);
                     }
                 }
             }
