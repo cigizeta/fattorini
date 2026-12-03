@@ -1,6 +1,6 @@
 # Lazy accumulator updates (3d's option B), the design
 
-**Status:** designed and written 2026-12-03 (the developer: "Yes", to B after D, then "Continue":
+**Status:** reverted 2026-12-03, about 8% slower on a real network (the run log). Designed and written 2026-12-03 (the developer: "Yes", to B after D, then "Continue":
 this document is its plan), not yet compiled. As written: `Evaluator::push(ply, child_board,
 changes)` records into a `Recorded` beside each slot (the network and the parent's board no longer
 passed), `Evaluator::compute(network, ply)` applies, `evaluate` and the test-only `matches_scratch`
@@ -84,6 +84,15 @@ a second (-8%), halfk 829,437 against 959,410 (-14%), where 2% to 3% was expecte
 Suspects if it holds: the board copied each push (about 200 bytes), the eager update's overlap with
 the table's prefetch lost, `update` no longer inlined. **Next:** three runs a side, alternated, on an
 idle machine, D's commit against B's; slower there too, B reverted with the reason here.
+
+**2026-12-03, measured on halfk v1's round 40 network and reverted** (`network_bench --search` on
+the exported `.nnue`, the training machine idle, alternated, D first each pair, node counts equal
+on both sides: 623,965 at depth 8, 2,738,598 at depth 10). Depth 8, runs of 0.7 s, noise: D 927,744
+and 905,424, B 894,503 and 917,527. Depth 10: D 1,140,355 and 1,176,944, B 1,042,500 and 1,086,718,
+**B about 8% slower**, both its runs below both of D's, as the warning had it. **Reverted:** what
+the push saves (the never-read 7%) is less than what recording costs, most likely the board copied
+each push and the update no longer overlapping the table's prefetch. Not tried: a lighter record
+(the move instead of the board), since the gain could not exceed the 2% to 3% expected.
 
 ## Order
 

@@ -5,9 +5,8 @@
 //!   file. Shared by every search thread.
 //! - `Evaluator`: a search thread's own state, the per-ply accumulators, the update's scratch, the
 //!   refresh cache and the evaluation's buffers, for the `Network` each call names. Ply 0 is
-//!   refreshed at the root; each searched move records ply + 1 (`push`), and an evaluation applies
-//!   the recorded plies it needs (`compute`), so a push no evaluation reads costs no update;
-//!   nothing happens on unmake.
+//!   refreshed at the root; each searched move writes ply + 1 from ply (`push`); nothing happens on
+//!   unmake.
 
 use crate::board::Board;
 use crate::labels::CEILING_PAWNS;
@@ -86,25 +85,9 @@ fn centipawns(pawns: f32) -> i32 {
 /// thread's, the network shared.
 pub struct Evaluator {
     stack: Vec<Accumulator>,
-    /// What each ply's update needs, recorded by `push`, applied by `compute`: beside `stack`, one
-    /// for each of its slots.
-    recorded: Vec<Recorded>,
     scratch: Scratch,
     cache: RefreshCache,
     buffers: Buffers,
-}
-
-/// A ply as `push` recorded it. The parent's board is the previous ply's.
-#[derive(Clone, Copy)]
-struct Recorded {
-    /// The position at this ply: `update` reads the parent's and the child's (king views, castling
-    /// and en passant rows, the typed threats' changes).
-    board: Board,
-    /// The move's pieces into this ply, `PieceChanges::none()` for a null move.
-    changes: PieceChanges,
-    /// Whether `stack`'s slot holds this ply's sums. Ply 0's always does (refreshed at `new`); a push
-    /// clears its slot's, so a slot left from an abandoned line is never read.
-    computed: bool,
 }
 
 impl Evaluator {
@@ -112,10 +95,8 @@ impl Evaluator {
     pub fn new(network: &Network, plies: usize, root: &Board) -> Evaluator {
         let quantized = network.quantized();
         let stack = (0..plies).map(|_| Accumulator::new(quantized)).collect();
-        let mut recorded = vec![Recorded { board: *root, changes: PieceChanges::none(), computed: false }; plies];
-        recorded[0].computed = true;
         let (cache, buffers) = (RefreshCache::new(quantized), Buffers::new(quantized));
-        let mut evaluator = Evaluator { stack, recorded, scratch: Scratch::default(), cache, buffers };
+        let mut evaluator = Evaluator { stack, scratch: Scratch::default(), cache, buffers };
         evaluator.stack[0].refresh(quantized, root, &mut evaluator.cache);
         evaluator
     }
@@ -125,36 +106,16 @@ impl Evaluator {
         self.stack.len()
     }
 
-    /// Ply + 1 reached from ply: `child_board` the board after the move, `changes` the move's pieces
-    /// (`PieceChanges::none()` for a null move). Recorded only: the update runs when an evaluation
-    /// at that ply or deeper needs it (`compute`). 7.3% of a search's pushes were never read by an
-    /// evaluation (2026-12-03), a child cut off by the table, by a repetition or by a stop.
-    pub fn push(&mut self, ply: usize, child_board: &Board, changes: &PieceChanges) {
-        self.recorded[ply + 1] = Recorded { board: *child_board, changes: *changes, computed: false };
-    }
-
-    /// Makes ply `ply`'s sums current: back to the nearest computed ply (ply 0 always is), then each
-    /// recorded ply's update from its parent, forward. The same `update` from the same sums and
-    /// boards as an eager push would have run, so the same integers, only later.
-    pub fn compute(&mut self, network: &Network, ply: usize) {
-        let Evaluator { stack, recorded, scratch, cache, .. } = self;
-        let mut start = ply;
-        while !recorded[start].computed {
-            start -= 1;
-        }
-        for child in start + 1..=ply {
-            let (parents, children) = stack.split_at_mut(child);
-            let (parent_board, now) = (&recorded[child - 1].board, &recorded[child]);
-            update(network.quantized(), &parents[child - 1], &mut children[0], parent_board, &now.board, &now.changes, scratch, cache);
-            recorded[child].computed = true;
-            #[cfg(feature = "node-stats")]
-            crate::node_stats::updated(child);
-        }
+    /// Ply + 1 from ply: `parent_board` the board at `ply`, `child_board` after the move, `changes`
+    /// the move's pieces (`PieceChanges::none()` for a null move).
+    pub fn push(&mut self, network: &Network, ply: usize, parent_board: &Board, child_board: &Board, changes: &PieceChanges) {
+        let Evaluator { stack, scratch, cache, .. } = self;
+        let (parents, children) = stack.split_at_mut(ply + 1);
+        update(network.quantized(), &parents[ply], &mut children[0], parent_board, child_board, changes, scratch, cache);
     }
 
     /// `board`'s evaluation in centipawns from the side to move's view, `board` the position at `ply`.
     pub fn evaluate(&mut self, network: &Network, ply: usize, board: &Board) -> i32 {
-        self.compute(network, ply);
         let quantized = network.quantized();
         let us = board.side_to_move() as usize;
         let sums = &self.stack[ply].sums;
@@ -168,13 +129,12 @@ impl Evaluator {
         centipawns(pawns)
     }
 
-    /// Whether ply `ply`, computed, equals a refresh of `board` from scratch, no cache: what a test
-    /// compares an update against.
+    /// Whether ply `ply` equals a refresh of `board` from scratch, no cache: what a test compares an
+    /// update against.
     #[cfg(test)]
-    fn matches_scratch(&mut self, network: &Network, ply: usize, board: &Board) -> bool {
+    fn matches_scratch(&self, network: &Network, ply: usize, board: &Board) -> bool {
         use super::accumulator::refresh_from_scratch;
         use crate::board::color::Color;
-        self.compute(network, ply);
         [Color::White, Color::Black].iter().all(|&perspective| {
             let mut sums = vec![0; network.quantized().architecture.embedding_dim];
             refresh_from_scratch(network.quantized(), board, perspective, &mut sums);
@@ -217,78 +177,12 @@ mod tests {
                 }
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let mv = moves[(seed >> 33) as usize % moves.len()];
+                let parent = board;
                 let changes = PieceChanges::of_move(&board, mv);
                 board.make_move(mv);
-                evaluator.push(ply, &board, &changes);
+                evaluator.push(&network, ply, &parent, &board, &changes);
                 assert!(evaluator.matches_scratch(&network, ply + 1, &board), "{fen}, ply {}", ply + 1);
             }
-        }
-    }
-
-    /// The next of a small LCG's values, as the test above draws its moves.
-    fn next(seed: &mut u64) -> u64 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        *seed >> 33
-    }
-
-    #[test]
-    fn evaluations_at_a_random_few_plies_equal_the_network_from_scratch() {
-        // Pushes recorded but evaluated only now and then, several plies in a row skipped (a king
-        // move among them, so a refresh is applied late), and null moves: each evaluated ply equal
-        // to scratch, as if every push had updated at once.
-        let network = network();
-        let mut seed = 0x2545_F491_4F6C_DD1Du64;
-        for fen in ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"] {
-            let mut board = Board::from_fen(fen).unwrap().0;
-            let mut evaluator = Evaluator::new(&network, 64, &board);
-            for ply in 0..60 {
-                if next(&mut seed).is_multiple_of(4) {
-                    assert_eq!(evaluator.evaluate(&network, ply, &board), network.evaluate(&board), "{fen}, ply {ply}");
-                    assert!(evaluator.matches_scratch(&network, ply, &board), "{fen}, ply {ply}");
-                }
-                let moves = legal_moves(&board, board.side_to_move());
-                if moves.is_empty() {
-                    break;
-                }
-                if next(&mut seed).is_multiple_of(10) &&!crate::movegen::attacks::is_in_check(&board, board.side_to_move()) {
-                    let _ = board.make_null_move();
-                    evaluator.push(ply, &board, &PieceChanges::none());
-                } else {
-                    let mv = moves[next(&mut seed) as usize % moves.len()];
-                    let changes = PieceChanges::of_move(&board, mv);
-                    board.make_move(mv);
-                    evaluator.push(ply, &board, &changes);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_slot_left_from_an_abandoned_line_is_never_read() {
-        // Down one line to ply 6, ply 6 evaluated (computed), back to ply 2 as the search returns,
-        // down another line: every ply of the second line equals scratch, never the first line's.
-        let network = network();
-        let root = Board::from_fen("r3k2r/pppq1ppp/2n2n2/3pp3/3PP3/2N2N2/PPPQ1PPP/R3K2R w KQkq - 0 1").unwrap().0;
-        let mut evaluator = Evaluator::new(&network, 64, &root);
-        let walk = |evaluator: &mut Evaluator, from: &Board, from_ply: usize, plies: usize, pick: usize| {
-            let mut board = *from;
-            for ply in from_ply..from_ply + plies {
-                let moves = legal_moves(&board, board.side_to_move());
-                let mv = moves[pick % moves.len()];
-                let changes = PieceChanges::of_move(&board, mv);
-                board.make_move(mv);
-                evaluator.push(ply, &board, &changes);
-            }
-            board
-        };
-        let at_two = walk(&mut evaluator, &root, 0, 2, 3);
-        let first_end = walk(&mut evaluator, &at_two, 2, 4, 5);
-        assert!(evaluator.matches_scratch(&network, 6, &first_end), "the first line's end");
-        let mut board = at_two;
-        for ply in 2..7 {
-            board = walk(&mut evaluator, &board, ply, 1, 11);
-            assert_eq!(evaluator.evaluate(&network, ply + 1, &board), network.evaluate(&board), "the second line, ply {}", ply + 1);
-            assert!(evaluator.matches_scratch(&network, ply + 1, &board), "the second line, ply {}", ply + 1);
         }
     }
 
