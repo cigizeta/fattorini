@@ -60,6 +60,21 @@ writes a layer's outputs into one with `dense`'s own expression, so every value 
 **Oracle:** the vectorized evaluation equals the scalar one bit for bit (the existing test).
 **Measure:** `network_bench` (calls) and `--search 8` (nodes a second), before and after.
 
+## Step 3d.3: the refresh in one vectorized pass
+
+A halfk-only profile after 3d.2 (run log) put `accumulator::update` at 50% of the search, and a
+scalar `zip` fold at 8.9% with `add_row` 3.4%: `RefreshCache::refresh` brings its entry to the board
+with a scalar `add_row` or `subtract_row` for each piece that differs, then adds every typed threat
+row of the board, often 60 to 100, each a scalar loop over 512 lanes. Halfk refreshes 6.7% of its
+perspectives; psq never.
+
+Fix: the refresh collects its rows into lists (the entry's removed and added pieces; then the state
+and threat rows) and applies each list with `update_i16_avx2`, the update's own kernel: the entry
+brought to the board in one call, `sums` from the entry plus the rest in a second. The same
+wrapping integer sums, so **the oracle**, every update equal to a refresh from scratch bit for bit,
+holds as it is; `refresh_from_scratch` keeps the scalar `add_row`, the independent path.
+**Measure:** `network_bench` and `--search 8`, before and after; the node count unchanged.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -114,3 +129,11 @@ options, to rank on a halfk-only profile after 3d.2.
 **2026-12-03, 3d.2 measured:** halfk's evaluation 330 to 251 ns (-24%), its push unchanged (313 ns);
 `--search 8` 907,230 to 980,517 nodes a second (+8%), the node count unchanged (16,250,333), as an
 evaluation equal bit for bit must leave it. psq unchanged (no hidden layer): 1,413,104.
+
+**2026-12-03, a halfk-only profile after 3d.2** (samply, 6,293 samples of halfk's `--search 8`),
+self time: the apply step's loads 6.8%, `sub_epi16` 6.0%, `add_epi16` 5.0% (`update_i16_blocks`
+21% in all); a scalar `zip` fold 4.7% (8.9% in all, with `add_row` 3.4%: the refresh); attacks walked
+(`Bitboard::next` 3.7%, `attacks_of` 1.8%, `full_threats::row` 1.4%, the update's threat closure
+5.6% in all); `dpbusd` 2.6%. `accumulator::update` is 50% of the search. The order: 3d.3, the
+refresh vectorized; then the update's threat changes (about 15%); then the apply step's memory wait
+(21%); then the sparse first layer (about 8%, on a candidate).
