@@ -304,19 +304,11 @@ pub mod full_threats {
     }
 
     impl Scratch {
+        /// The board's own arrays copied whole: a walk over the occupied squares to rebuild the
+        /// mailbox ran on every update, part of `Bitboard::next`'s 3.7% of a halfk search
+        /// (samply, 2026-12-03).
         fn of(board: &Board) -> Scratch {
-            let mut pieces = [Bitboard::EMPTY; 12];
-            for color in [Color::White, Color::Black] {
-                for piece_type in PieceType::ALL {
-                    let piece = Piece::new(color, piece_type);
-                    pieces[piece as usize] = board.bitboard(piece);
-                }
-            }
-            let mut mailbox = [None; 64];
-            for square in board.all_occupancy().squares() {
-                mailbox[square as usize] = board.piece_at(square);
-            }
-            Scratch { pieces, mailbox, occupancy: board.all_occupancy() }
+            Scratch { pieces: board.pieces(), mailbox: board.mailbox(), occupancy: board.all_occupancy() }
         }
 
         fn both(&self, piece_type: PieceType) -> Bitboard {

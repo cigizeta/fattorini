@@ -88,6 +88,18 @@ impl Board {
         self.mailbox[square as usize]
     }
 
+    /// All twelve bitboards, indexed by `piece as usize`: for a caller that copies the whole
+    /// placement at once (the network's threat changes, on every update).
+    pub fn pieces(&self) -> [Bitboard; 12] {
+        self.pieces
+    }
+
+    /// The whole mailbox, indexed by square: as `pieces`, one copy instead of a walk over the
+    /// occupied squares.
+    pub fn mailbox(&self) -> [Option<Piece>; 64] {
+        self.mailbox
+    }
+
     /// Every occupied square, regardless of color -- unlike `occupancy`, which answers
     /// for one color at a time. Needed wherever "is this square empty at all" matters
     /// (e.g. a pawn push, which -- unlike a capture -- is only legal onto a truly empty

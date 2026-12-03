@@ -75,6 +75,16 @@ wrapping integer sums, so **the oracle**, every update equal to a refresh from s
 holds as it is; `refresh_from_scratch` keeps the scalar `add_row`, the independent path.
 **Measure:** `network_bench` and `--search 8`, before and after; the node count unchanged.
 
+## Step 3d.4: the threat changes' board copied whole
+
+`full_threats::for_each_move_change` starts each update by building its own copy of the parent
+board (`Scratch::of`): the 12 bitboards one at a time, and the mailbox rebuilt by walking every
+occupied square, about 32 `Bitboard::next` and `piece_at` calls an update, part of the profile's
+`Bitboard::next` (3.7%). Fix: `Board` gains `pieces()` and `mailbox()`, its arrays by value, and
+`Scratch::of` copies them whole. The same pieces and mailbox, so the same changes in the same order:
+**the oracle** is `full_threats`' own tests (a move's changes against both boards' rows) and every
+update equal to a refresh. **Measure:** as 3d.3; the node count unchanged.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -145,3 +155,7 @@ and parent are distinct slices), then the state and threat rows in a second; `su
 **2026-12-03, 3d.3 measured:** halfk's push 313 to 295 ns (-6%), its evaluation 264 ns (noise
 against 251); `--search 8` 980,517 to 1,021,915 nodes a second (+4%), the node count unchanged
 (16,250,333). psq unchanged (it never refreshes): push 183 ns, 1,452,516 nodes a second.
+
+**2026-12-03, 3d.4 measured:** push psq 183 to 176 ns (-4%), halfk 295 to 290 ns (-2%); `--search
+8` psq 1,452,516 to 1,461,757 (+0.6%), halfk 1,021,915 to 1,034,028 (+1.2%), both node counts
+unchanged. Small, as a copy of about 32 squares should be; at the edge of the noise.
