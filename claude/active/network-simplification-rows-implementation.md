@@ -144,3 +144,20 @@ nothing here runs in the search yet.
 - `STATE_ROWS` and halfk's factor and layout come from `features::halfk`, typed threats' counts
   from `features::full_threats`: the old modules stay the source of these constants until steps 2
   and 3 move what survives.
+
+Tests and clippy clean, committed and pushed (the developer).
+
+**2026-12-03, step 1b written** (not yet compiled): `network/rows.rs`. One change from the plan:
+**psq's planes are the release network's, interleaved** (`2 * type + opponent`: own pawn, opponent
+pawn, own knight, ...), not own then opponent. So psq's rows are not merely remapped from the old
+code but equal to it: `features::psq::active_rows`, castling and en passant included, row for row,
+with typed threats from row 780. Halfk's piece rows go through `halfk::piece_row` itself, the
+champion's. `KingView` (bucket, mirrored) is the one place mirroring is decided.
+
+Tests: on 7 positions and up to 40 random plies after each, both perspectives: psq's rows equal the
+release network's (and those plus typed threats from 780); halfk's equal the champion's pieces and
+state and the typed threats at the new offsets; a census (pieces + rights + en passant file +
+`attackers_to`'s attacks, each row once, all inside the map); colour-swap symmetry for both;
+halfk's rows unchanged by a left-right reflection, psq's changed; the training rows the engine's,
+unchanged and first, then one factor each for halfk's pieces and every typed threat; the piece-count
+set.

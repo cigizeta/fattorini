@@ -2,9 +2,11 @@
 //! trainer and the engine, so the two agree by construction.
 //!
 //! - `spec`: the specification, `Architecture`, and the row map and notation it implies.
+//! - `rows`: a position's rows, for the engine and for training, and the single rows an update reads.
 //!
-//! The rows of a position and the `.nnue` header follow in their own files. Until the trainer and the
-//! engine switch to this module, the older network code (`features`' feature sets, `nnue`'s kinds)
-//! runs beside it, unchanged.
+//! The `.nnue` header follows in its own file. Until the trainer and the engine switch to this
+//! module, the older network code (`features`' feature sets, `nnue`'s kinds) runs beside it,
+//! unchanged.
 
+pub mod rows;
 pub mod spec;
