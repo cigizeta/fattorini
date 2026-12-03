@@ -1812,10 +1812,11 @@ impl<'a> Search<'a> {
         static_eval + self.eval_margins.futility * remaining as i32 <= alpha
     }
 
-    /// Ply + 1's accumulators from ply's, for `child` reached from `parent` at `ply` by `mv`, `None`
-    /// for a null move: the changed rows read from the move. A no-op without a network.
+    /// Ply + 1's accumulators recorded, for `child` reached from `parent` at `ply` by `mv`, `None`
+    /// for a null move: the changed rows read from the move, applied only when an evaluation needs
+    /// them (`Evaluator::compute`). A no-op without a network.
     fn update_accumulators(&mut self, ply: u32, parent: &Board, child: &Board, mv: Option<Move>) {
-        let (Some(engine), Some(network)) = (self.evaluator, &mut self.network) else {
+        let Some(network) = &mut self.network else {
             return;
         };
         let ply = ply as usize;
@@ -1823,9 +1824,7 @@ impl<'a> Search<'a> {
             return;
         }
         let changes = mv.map_or_else(PieceChanges::none, |mv| PieceChanges::of_move(parent, mv));
-        network.push(engine, ply, parent, child, &changes);
-        #[cfg(feature = "node-stats")]
-        crate::node_stats::updated(ply + 1);
+        network.push(ply, child, &changes);
     }
 
     /// The recursive search behind `alpha_beta`. Identical to `negamax_with_buffer` except

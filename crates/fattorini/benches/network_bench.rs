@@ -70,8 +70,11 @@ fn measure(name: &str, network: &Network, lines: &[(Vec<Board>, Vec<PieceChanges
 
         let start = Instant::now();
         for _ in 0..REPEATS {
+            // The push records; `compute` runs the update, which the search runs inside the
+            // evaluation that needs it: timed together, as one eager push was.
             for (ply, change) in changes.iter().enumerate() {
-                evaluator.push(network, ply, &boards[ply], &boards[ply + 1], change);
+                evaluator.push(ply, &boards[ply + 1], change);
+                evaluator.compute(network, ply + 1);
             }
         }
         push += start.elapsed().as_secs_f64();
