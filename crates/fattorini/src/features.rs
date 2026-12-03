@@ -974,6 +974,27 @@ pub mod full_threats {
         }
     }
 
+    /// How many attacks among `changes` are both made and broken, each change in at most one pair:
+    /// the pairs whose two rows an update would fetch and sum for nothing. Quadratic, for counting
+    /// (`node-stats`), not for the search.
+    pub fn cancelled_pairs(changes: &[ThreatChange]) -> usize {
+        let same = |a: &ThreatChange, b: &ThreatChange| a.attacker == b.attacker && a.from == b.from && a.target == b.target && a.to == b.to;
+        let mut paired = vec![false; changes.len()];
+        let mut pairs = 0;
+        for made in 0..changes.len() {
+            if !changes[made].added {
+                continue;
+            }
+            let partner = (0..changes.len()).find(|&broken| !paired[broken] && !changes[broken].added && same(&changes[made], &changes[broken]));
+            if let Some(broken) = partner {
+                paired[made] = true;
+                paired[broken] = true;
+                pairs += 1;
+            }
+        }
+        pairs
+    }
+
     /// Pushes onto `changes` every attack a move makes or breaks, `parent` the board before it and
     /// `ops` its pieces taken off (`false`) and put on (`true`), as `PieceChanges::of_move` gives
     /// them. Every removal is applied before any put, whatever their order in `ops`: a square is
@@ -1194,6 +1215,25 @@ pub mod full_threats {
                 }
             }
             assert!(checked > 10_000, "only {checked} moves checked");
+        }
+
+        #[test]
+        fn a_rook_moving_between_two_rooks_cancels_the_x_rays_it_uncovers_and_blocks_again() {
+            // The rook a3 to a5, between the rooks a1 and a8: leaving a3 uncovers a1 on a8 and a8
+            // on a1, landing on a5 blocks both again. Its own attacks change squares, so they do
+            // not cancel, nor do the rooks' attacks on it (a3, then a5).
+            let parent = board("r6k/8/8/8/8/R7/8/R6K w - - 0 1");
+            let moves = crate::movegen::legal::legal_moves(&parent, parent.side_to_move());
+            let mv = *moves.iter().find(|mv| mv.from() == Square::A3 && mv.to() == Square::A5).expect("a3a5 is legal");
+            let mut changes = Vec::new();
+            push_move_changes(&parent, crate::nnue::PieceChanges::of_move(&parent, mv).entries(), &mut changes);
+            assert_eq!(cancelled_pairs(&changes), 2, "{changes:?}");
+            // A king step with nothing behind it cancels nothing.
+            let quiet = board("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+            let moves = crate::movegen::legal::legal_moves(&quiet, quiet.side_to_move());
+            let mut changes = Vec::new();
+            push_move_changes(&quiet, crate::nnue::PieceChanges::of_move(&quiet, moves[0]).entries(), &mut changes);
+            assert_eq!(cancelled_pairs(&changes), 0, "{changes:?}");
         }
 
         #[test]

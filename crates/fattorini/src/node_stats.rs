@@ -57,13 +57,16 @@ pub struct NodeStats {
     /// is the changes a move, against the design's estimate of 6 to 12 a quiet move.
     pub typed_updates: u64,
     pub typed_changes: u64,
+    /// Of `typed_changes`, the pairs of one attack both made and broken within one move, each pair
+    /// two changes (`full_threats::cancelled_pairs`): what cancelling them would spare.
+    pub typed_cancelled_pairs: u64,
 }
 
 /// Remaining depths `0..DEPTHS` in the per-depth counts; deeper nodes land in the last.
 pub const DEPTHS: usize = 12;
 
 fn depth_index(remaining: u32) -> usize {
-    return (remaining as usize).min(DEPTHS - 1);
+    (remaining as usize).min(DEPTHS - 1)
 }
 
 struct State {
@@ -73,12 +76,12 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], typed_updates: 0, typed_changes: 0 }, needed: Vec::new() }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], typed_updates: 0, typed_changes: 0, typed_cancelled_pairs: 0 }, needed: Vec::new() }) };
 }
 
 /// The wasted nodes recorded so far.
 pub fn wasted_nodes() -> u64 {
-    return STATE.with(|state| state.borrow().stats.wasted_nodes);
+    STATE.with(|state| state.borrow().stats.wasted_nodes)
 }
 
 /// `nodes` more nodes searched in vain before a later cutoff at a node with `remaining` plies left,
@@ -130,12 +133,14 @@ pub fn ordered_node(remaining: u32) {
     });
 }
 
-/// A typed threats update made or broke `changes` attacks.
-pub fn typed_changes(changes: usize) {
+/// A typed threats update made or broke `changes` attacks, `cancelled_pairs` of them pairs of one
+/// attack made and broken.
+pub fn typed_changes(changes: usize, cancelled_pairs: usize) {
     STATE.with(|state| {
         let stats = &mut state.borrow_mut().stats;
         stats.typed_updates += 1;
         stats.typed_changes += changes as u64;
+        stats.typed_cancelled_pairs += cancelled_pairs as u64;
     });
 }
 
@@ -178,11 +183,11 @@ pub fn evaluated(ply: usize, with_tt_entry: bool, from_accumulators: bool) {
 
 /// The calling thread's counts since the last `take`, which it resets.
 pub fn take() -> NodeStats {
-    return STATE.with(|state| {
+    STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.needed.clear();
-        return std::mem::take(&mut state.stats);
-    });
+        std::mem::take(&mut state.stats)
+    })
 }
 
 #[cfg(test)]
@@ -210,8 +215,8 @@ mod tests {
         cutoff(false, 5, true);
         waste(7, 40, true);
         waste(30, 2, false); // deeper than the table: the last entry
-        typed_changes(9);
-        typed_changes(5);
+        typed_changes(9, 2);
+        typed_changes(5, 0);
         assert_eq!(wasted_nodes(), 42);
         let mut ordered_by_depth = [0; DEPTHS];
         ordered_by_depth[2] = 1;
@@ -238,7 +243,8 @@ mod tests {
                 ordered_by_depth,
                 wasted_by_depth,
                 typed_updates: 2,
-                typed_changes: 14
+                typed_changes: 14,
+                typed_cancelled_pairs: 2
             }
         );
     }

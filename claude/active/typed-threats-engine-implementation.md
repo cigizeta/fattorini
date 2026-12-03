@@ -236,4 +236,51 @@ of the cache. **A departure from the plan:** the buffers are reused per-thread `
 every ply of two random games of 60 plies from each `DUAL_COUNT_POSITIONS` position, on a quantized
 sample typed network, through the move and through the boards, equal `refresh_by_color` bit for
 bit; the game goes on incrementally, and its evaluation equals `evaluate`'s. The sample test's
-assertion now says the typed rows are in the accumulators.
+assertion now says the typed rows are in the accumulators. Tests and clippy clean the same day,
+committed and pushed (the developer). Stage B is complete in code; step 8's readings wait for the
+attempt's network, as step 5's.
+
+**2026-12-03, the speed readings brought forward by a graft** (typed-threats-graft.md, the
+developer: nodes/s can be benched without a trained network, the depth at equal time cannot).
+`fattorini graft-typed <source> <output>` (`nnue::graft_typed_threats`) writes the champion as a tag
+45 network evaluating as it does; test
+`a_graft_of_untyped_threats_evaluates_as_its_source_through_the_searchs_path`. Tests and clippy
+clean the same day (the developer).
+
+**2026-12-03, the graft benched** (the developer, `bin/fattorini bench-network`, default depth, two
+runs each, the champion copied beside the graft so both run untuned, pawn percent 35 for both):
+
+| Network | Nodes | nodes/s | ns a node |
+|---|---|---|---|
+| champion | 3,536,927 | 1,673,194 and 1,636,116 (mean 1.65M) | about 604 |
+| typed graft | 3,536,927 | 1,092,110 and 1,095,842 (mean 1.09M) | about 914 |
+
+- **Exact in a real search:** the same node count, so stage B's incremental typed threats agree
+  with the champion's evaluation on every node of the bench.
+- **Cost:** typed threats keep 66% of the champion's speed, about 310 ns more a node. The design
+  predicted 1.1M to 1.2M: met at its lower edge, just under it.
+- Not yet read: stage A's baseline (a build of 7a76003 on the same file), and where the 310 ns go
+  (a profile).
+
+**2026-12-03, the typed changes a move** (the developer, `nnue_bench --features node-stats`, the
+graft, `--search-only`, depth 9, one thread): **11.67 attacks made or broken a move**, over 3,211,525
+updates, every move alike; 82.6% of the nodes are quiescence's, so mostly captures. The design's
+estimate, 6 to 12 a quiet move, was not split by kind here. Each perspective's update therefore adds
+or removes about 12 typed rows beside its 2 to 4 piece rows, each 1 KB (512 `i16` lanes) from the
+100 MB table; the champion's update reads only the piece rows, its threats (about 1.8 rows a
+perspective) added at evaluation. 7.3% of the updates are never read by an evaluation (lazy updates
+would spare them, at most). Speed under the counting: 1.04M nodes/s.
+
+**2026-12-03, depth 16** (the developer, `bin/fattorini bench-network <file> 16`): both 164,511,808
+nodes, exact again; **the champion 1.59M nodes/s, the graft 1.13M (71%)**, about 628 against 884 ns
+a node, 256 ns more. So the cost holds with depth, a little lower than at the default depth (66%).
+
+**The profiles** (samply, `nnue_bench --search-only --depth 16`, both 174,252,127 nodes): the
+graft's at 1.03M nodes/s is usable; the champion's, at 1.06M where `bench-network` gives 1.59M, is
+not (the machine or the run disturbed), to rerun. The graft's self time: summing rows about 25%
+(`_mm256_add_epi16` 8.3%, `_mm256_sub_epi16` 8.2%, their `_mm256_loadu_si256` loads 6.3%,
+`update_i16_blocks` 2.1%), mostly waiting on the table; finding and mapping the typed changes about
+15% (`full_threats::row` 2.4%, `Vec` pushes about 5%, `Scratch::of` 1.1%, `row_of`,
+`oriented_square`, `attacks_of`, piece and bitboard iteration). The champion pays part of the first
+(its piece rows, and its threat rows at evaluation, `add_rows_saturating_i16_avx2` 3.9% in the
+disturbed run), none of the second.

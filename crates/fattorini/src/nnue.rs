@@ -2390,7 +2390,7 @@ impl QuantizedPsqNetwork {
             full_threats::push_move_changes(parent, ops, threat_changes);
             debug_assert!(threat_changes.len() <= MAX_TYPED_CHANGES, "{} typed changes in one move", threat_changes.len());
             #[cfg(feature = "node-stats")]
-            crate::node_stats::typed_changes(threat_changes.len());
+            crate::node_stats::typed_changes(threat_changes.len(), full_threats::cancelled_pairs(threat_changes));
             for perspective in [Color::White, Color::Black] {
                 let index = perspective as usize;
                 if refreshed[index] {
@@ -3289,6 +3289,69 @@ const PAWN_SCALE_MAX_PERCENT: i32 = 200;
 /// percent. One random legal move often leaves a piece hanging, which a network sees and the
 /// PeSTO evaluation does not.
 const PAWN_SCALE_POSITIONS: &str = include_str!("pawn_scale_positions.txt");
+
+/// `fattorini graft-typed`: the halfk network with untyped threats and 8 king buckets at
+/// `source_path` written to `output_path` as a typed threats network (tag 45) that evaluates as it
+/// does, for benching typed threats' cost on the source's own tree without a trained typed network.
+///
+/// The piece rows, head and unit (the source file's version) are the source's, its castling and en
+/// passant rows too if it has them (else zero); the untyped threat rows are zero, as smithy's export
+/// writes them. Every typed row of the perspective's own piece attacking an opponent piece, from
+/// `from` to `to`, whatever the types, is the source's untyped row `(from, to)`: both oriented and
+/// mirrored alike, by the same attack rules. Every other typed row is zero, still read and summed,
+/// so an evaluation and an update cost what a trained network's do. The evaluations differ only
+/// where a lane leaves `i16` (the source saturates its threats at evaluation, the typed network
+/// wraps them in its accumulator): returns how many of the pawn scale's positions differ, and of
+/// how many.
+pub fn graft_typed_threats(source_path: &str, output_path: &str) -> Result<(usize, usize), String> {
+    use crate::movegen::{bishop::bishop_attacks, king::king_attacks, knight::knight_attacks, pawn::pawn_attacks, queen::queen_attacks, rook::rook_attacks};
+
+    let bytes = fs::read(source_path).map_err(|error| format!("{source_path}: {error}"))?;
+    let version_bytes = bytes.get(MAGIC.len()..MAGIC.len() + 4).ok_or_else(|| format!("{source_path}: too short for a network file"))?;
+    let version = u32::from_le_bytes(version_bytes.try_into().unwrap());
+    let Network::Psq(source, source_quantized) = Network::from_bytes(&bytes, source_path)?;
+    let layout = source.king_layout;
+    if !(source.halfk && layout == halfk::Layout::Eight && source.threats == Threats::Untyped) {
+        return Err(format!("{source_path}: not a halfk network with untyped threats and 8 king buckets"));
+    }
+    let dim = source.embedding_dim;
+    let mut transform = vec![0.0f32; layout.rows_with_full_threats() * dim];
+    let pieces = layout.halfk_rows() * dim;
+    transform[..pieces].copy_from_slice(&source.transform[..pieces]);
+    if source.halfk_state() {
+        let state = layout.castling_row() * dim..(layout.castling_row() + halfk::STATE_ROWS) * dim;
+        transform[state.clone()].copy_from_slice(&source.transform[state]);
+    }
+    for attacker_type in PieceType::ALL {
+        for from in 0..64u8 {
+            let square = Square::try_from(from).unwrap();
+            // The perspective's own pieces, oriented: a pawn attacks upward, as White's.
+            let reach = match attacker_type {
+                PieceType::Pawn => pawn_attacks(square, Color::White),
+                PieceType::Knight => knight_attacks(square),
+                PieceType::Bishop => bishop_attacks(square, Bitboard::EMPTY),
+                PieceType::Rook => rook_attacks(square, Bitboard::EMPTY),
+                PieceType::Queen => queen_attacks(square, Bitboard::EMPTY),
+                PieceType::King => king_attacks(square),
+            };
+            for to in reach.squares() {
+                let untyped = (layout.threat_row() + 64 * from as usize + to as usize) * dim;
+                for target_type in PieceType::ALL {
+                    let typed = (layout.full_threat_row() + full_threats::row(0, attacker_type, from as usize, 1, target_type, to as usize)) * dim;
+                    transform[typed..typed + dim].copy_from_slice(&source.transform[untyped..untyped + dim]);
+                }
+            }
+        }
+    }
+    let mut graft = source.clone();
+    graft.transform = transform;
+    graft.threats = Threats::Typed;
+    let quantized = QuantizedPsqNetwork::quantize(&graft)?;
+    let boards = pawn_scale_boards();
+    let differing = boards.iter().filter(|board| quantized.evaluate(board) != source_quantized.evaluate(board)).count();
+    graft.write_version(output_path, version)?;
+    Ok((differing, boards.len()))
+}
 
 /// `PAWN_SCALE_POSITIONS` parsed, once per process: every network load measures on them.
 fn pawn_scale_boards() -> &'static [Board] {
@@ -5833,6 +5896,53 @@ pub(crate) mod tests {
             let accumulators = quantized.refresh_by_color(&board);
             assert_eq!(quantized.evaluate_by_color_cp(&accumulators, &board), quantized.evaluate(&board), "{fen}: the search's path");
         }
+    }
+
+    #[test]
+    fn a_graft_of_untyped_threats_evaluates_as_its_source_through_the_searchs_path() {
+        // A halfk network with untyped threats and 8 buckets, grafted, evaluates as itself: from
+        // scratch on the pawn scale's positions (the command's own count) and incrementally along a
+        // game, through the typed path. Its unit is the source file's.
+        use crate::movegen::legal::legal_moves;
+
+        let source = lively_halfk_two_hidden_network_in(16, [8, 8], false, halfk::Layout::Eight);
+        assert_eq!(source.threats, Threats::Untyped);
+        let (source_path, graft_path) = (temp_path("graft-source"), temp_path("graft-typed"));
+        source.write_version(&source_path, OLD_LOGISTIC_VERSION).unwrap();
+        let (differing, total) = graft_typed_threats(&source_path, &graft_path).expect("a halfk8 untyped network grafts");
+        assert_eq!(differing, 0, "of {total}");
+        let bytes = fs::read(&graft_path).unwrap();
+        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), OLD_LOGISTIC_VERSION);
+        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), FEATURE_SET_HALFK8_FULL_THREATS_SCRELU_HIDDEN);
+        let Network::Psq(_, source) = Network::from_bytes(&fs::read(&source_path).unwrap(), "source").unwrap();
+        let Network::Psq(_, graft) = Network::from_bytes(&bytes, "graft").unwrap();
+        assert!(graft.threats == Threats::Typed && graft.threats_in_accumulator());
+        let (mut board, _) = Board::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10").unwrap();
+        let mut accumulators = graft.refresh_by_color(&board);
+        let mut next = accumulators.clone();
+        let mut seed = 0x6A09E667F3BCC909u64;
+        for ply in 0..80 {
+            let moves = legal_moves(&board, board.side_to_move());
+            if moves.is_empty() {
+                break;
+            }
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let mv = moves[(seed >> 32) as usize % moves.len()];
+            let mut child = board;
+            child.make_move(mv);
+            graft.update_with_move(&accumulators, &mut next, &board, &child, Some(mv));
+            assert_eq!(graft.evaluate_by_color_cp(&next, &child), source.evaluate(&child), "ply {ply}");
+            std::mem::swap(&mut accumulators, &mut next);
+            board = child;
+        }
+        // Anything but a halfk8 network with untyped threats is refused.
+        let squares = lively_halfk_two_hidden_network_in(16, [8, 8], false, halfk::Layout::Squares);
+        squares.write(&source_path).unwrap();
+        assert!(graft_typed_threats(&source_path, &graft_path).is_err());
+        std::fs::remove_file(&source_path).ok();
+        std::fs::remove_file(&graft_path).ok();
     }
 
     #[test]

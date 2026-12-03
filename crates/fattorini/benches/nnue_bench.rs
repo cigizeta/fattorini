@@ -616,7 +616,7 @@ fn search_only(network: Option<&Network>, depth: u32, threads: usize, tablebase:
     #[cfg(feature = "node-stats")]
     if threads == 1 {
         let stats = fattorini::node_stats::take();
-        let share = |part: u64, whole: u64| -> f64 { return 100.0 * part as f64 / whole.max(1) as f64 };
+        let share = |part: u64, whole: u64| -> f64 { 100.0 * part as f64 / whole.max(1) as f64 };
         println!("\n  node-stats (timing above includes the counting):");
         println!(
             "    accumulator updates: {}, read by an evaluation {} ({:.1}%), never read {} ({:.1}%)",
@@ -628,9 +628,11 @@ fn search_only(network: Option<&Network>, depth: u32, threads: usize, tablebase:
         );
         if stats.typed_updates > 0 {
             println!(
-                "    typed threats: {} updates, {:.2} attacks made or broken a move",
+                "    typed threats: {} updates, {:.2} attacks made or broken a move, {:.2} pairs a move cancelling ({:.1}% of the changes)",
                 stats.typed_updates,
-                stats.typed_changes as f64 / stats.typed_updates as f64
+                stats.typed_changes as f64 / stats.typed_updates as f64,
+                stats.typed_cancelled_pairs as f64 / stats.typed_updates as f64,
+                share(2 * stats.typed_cancelled_pairs, stats.typed_changes)
             );
         }
         println!(

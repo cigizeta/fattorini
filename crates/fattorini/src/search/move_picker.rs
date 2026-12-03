@@ -96,7 +96,7 @@ impl MovePicker {
     /// tried right after the TT move, would have to score them.
     #[cfg(feature = "node-stats")]
     pub fn went_past_tt_move(&self) -> bool {
-        return self.stage != Stage::Tt && self.stage != self.after_tt;
+        self.stage != Stage::Tt && self.stage != self.after_tt
     }
 
     /// Whether a quiet stage must pass over `mv`: the TT move or a killer already returned.

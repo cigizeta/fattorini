@@ -11,6 +11,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// last (`bench::bench`); `bench <depth>` searches them to that depth instead of the default.
 /// `bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]...` benches a
 /// network file instead.
+/// `graft-typed <source> <output>` writes a halfk network with untyped threats as a typed threats
+/// network that evaluates as it does, to bench typed threats' cost (`nnue::graft_typed_threats`).
 /// `tm-probe [<depth>]` measures the time management's factors on those positions.
 ///
 /// Any other argument stops the engine, so a typo is never silently ignored.
@@ -35,6 +37,7 @@ fn main() {
             }
         },
         ["bench-network", rest @ ..] => run_bench_network(rest),
+        ["graft-typed", source, output] => graft_typed(source, output),
         ["tm-probe"] => run_tm_probe(fattorini::bench::TM_PROBE_DEPTH),
         ["tm-probe", depth] => match depth.parse::<u32>() {
             Ok(depth) if depth > 0 => run_tm_probe(depth),
@@ -44,7 +47,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]... | fattorini tm-probe [<depth>]");
+            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--scale <factor>] [--set <name>=<value>]... | fattorini graft-typed <source> <output> | fattorini tm-probe [<depth>]");
             std::process::exit(2);
         }
     }
@@ -72,6 +75,23 @@ fn refuse_an_older_cpu() {
             missing.join(", ")
         );
         std::process::exit(1);
+    }
+}
+
+/// `fattorini graft-typed <source> <output>`: the graft written, then how many of the pawn scale's
+/// positions it evaluates otherwise than its source, which should be none.
+fn graft_typed(source: &str, output: &str) {
+    match fattorini::nnue::graft_typed_threats(source, output) {
+        Ok((differing, total)) => {
+            println!("wrote {output}: {differing} of {total} positions evaluated otherwise than {source}");
+            if differing > 0 {
+                std::process::exit(1);
+            }
+        }
+        Err(error) => {
+            eprintln!("fattorini graft-typed: {error}");
+            std::process::exit(1);
+        }
     }
 }
 
