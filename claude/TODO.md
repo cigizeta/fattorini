@@ -32,7 +32,9 @@ a lasting gap means the new trainer. **The test:** test loss, v1 minus the old a
 5 rounds, each within +/-0.0002 (a single round moves up to 0.0003), up to the old attempt's last
 round (past 106). A gap in the first rounds: look at the initialization; a later drift: the
 trainer's batches or optimizer. **Readings:** rounds 9 to 13, -0.00008 (v1 0.621052, old 0.621137;
-the champion 0.621359).
+the champion 0.621359); 14 to 18, +0.00017; 19 to 23, +0.00014; 24 to 28, +0.00009; 27 to 31,
++0.00009 (v1 0.619212, old 0.619124). Inside the band throughout. v1 trains a round in 104 s against
+the old attempt's 112 s.
 
 ## 2026-12-03: next session starts here
 
