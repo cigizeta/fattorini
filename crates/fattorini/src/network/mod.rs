@@ -11,9 +11,8 @@
 //! - `changes`: the pieces a move changes.
 //! - `accumulator`: both perspectives' sums, refreshed (through the refresh cache) and updated.
 //! - `engine`: the network the engine plays with (`Network`) and a search thread's state (`Evaluator`).
-//!
-//! Until the trainer and the engine switch to this module, the older network code (`features`'
-//! feature sets, `nnue`'s kinds) runs beside it, unchanged.
+//! - `pawn_scale`: a network's pawn against PeSTO's, measured at load.
+//! - `tuning`: the tuned search and clock in the files beside a network.
 
 pub mod accumulator;
 pub mod changes;
@@ -21,8 +20,10 @@ pub mod engine;
 pub mod evaluate;
 pub mod file;
 pub mod header;
+pub mod pawn_scale;
 pub mod quantized;
 pub mod reference;
 pub mod rows;
 pub mod spec;
 pub mod testing;
+pub mod tuning;

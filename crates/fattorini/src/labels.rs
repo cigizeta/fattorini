@@ -124,8 +124,8 @@ pub const S_PAWNS: f64 = 4.0 * std::f64::consts::LOG10_E;
 
 /// **The old S, Lc0's slope at equality, `A * B / 2`, about 0.7037 pawns:** the networks' unit until
 /// format version 3. Lc0's curve has slope `1 / (A B)` at `q = 0`, the logistic `1 / (2 S)`, so
-/// `2 S = A B`: near equality those networks' centipawns read as Lc0's. Kept only so that version-2
-/// networks (`nnue::OLD_LOGISTIC_VERSION`) still load and play: never chosen for anything new.
+/// `2 S = A B`: near equality those networks' centipawns read as Lc0's. Never chosen for anything
+/// new.
 pub const OLD_S_PAWNS: f64 = LC0_A_PAWNS * LC0_B / 2.0;
 
 /// A curve from pawns to a score in `[-1, 1]`: the atan of a `Scale`, or the logistic of scale `s`
@@ -171,8 +171,7 @@ impl Curve {
 /// For PeSTO it reads a pawn up as about 64%, near what games show.
 pub const LOGISTIC: Curve = Curve::Logistic { s: S_PAWNS };
 
-/// **The logistic at the old S:** what a version-2 network was trained to mean, its centipawns read
-/// through it alone (`nnue::curve_of_version`).
+/// **The logistic at the old S:** what a version-2 network was trained to mean.
 pub const OLD_LOGISTIC: Curve = Curve::Logistic { s: OLD_S_PAWNS };
 
 /// `NETWORK.score`: a network's evaluation in pawns as a score, for the engine and the diagnostics.

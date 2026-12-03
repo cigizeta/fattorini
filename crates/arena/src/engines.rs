@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use fattorini::nnue::Tuning;
+use fattorini::network::tuning::Tuning;
 use fattorini::search::{SearchParameters, TimeParameters};
 use serde::Deserialize;
 
@@ -85,11 +85,11 @@ impl EngineEntry {
     }
 
     /// The tuning this in-process player plays when its name has no suffix: a network's files beside
-    /// it (`nnue::read_tuning_beside`), pesto's `players::PESTO_TUNING_DIR`. `Untuned` for a UCI
+    /// it (`tuning::read_tuning_beside`), pesto's `players::PESTO_TUNING_DIR`. `Untuned` for a UCI
     /// player, whose search is its own business.
     pub fn own_tuning(&self) -> Result<Tuning, String> {
         match (self.kind, &self.net) {
-            (EngineKind::Network, Some(net)) => fattorini::nnue::read_tuning_beside(net),
+            (EngineKind::Network, Some(net)) => fattorini::network::tuning::read_tuning_beside(net),
             (EngineKind::Builtin, _) => Ok(pesto_parameters()?.map_or(Tuning::Untuned, Tuning::Parameters)),
             _ => Ok(Tuning::Untuned),
         }

@@ -12,7 +12,7 @@
 //!
 //! Only settled positions are grouped: PeSTO's quiescence equal to its static evaluation, so no capture
 //! sequence is pending and the material on the board is the position's (the rule
-//! `nnue::measure_label_scale` counts by). Material is counted 1, 3, 3, 5, 9, from the side to move.
+//! `pawn_scale::measure_label_scale` counts by). Material is counted 1, 3, 3, 5, 9, from the side to move.
 
 use fattorini::board::color::Color;
 use fattorini::board::piece::Piece;

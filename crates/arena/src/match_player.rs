@@ -46,7 +46,7 @@ use fattorini::pipeline::{players, protocol, remote};
 // Read by arena's other modules through this one, where every player's name is read.
 pub use fattorini::pipeline::players::parse_network_name;
 use fattorini::pipeline::players::TuningSuffix;
-use fattorini::nnue::Tuning;
+use fattorini::network::tuning::{self, Tuning};
 use fattorini::search::{SearchParameters, TimeParameters};
 
 /// Stockfish's `Skill Level` option ranges over 0 to 20.
@@ -242,13 +242,13 @@ fn split_suffix(name: &str) -> Result<(&str, Option<TuningSuffix>), String> {
 }
 
 /// The search parameters the Fattorini player `player` has tuned, `None` if it has none: pesto's in
-/// `players::PESTO_TUNING_DIR`, a network's beside its file (`nnue::read_tuning_beside`).
+/// `players::PESTO_TUNING_DIR`, a network's beside its file (`tuning::read_tuning_beside`).
 fn tuned_parameters(player: &str, attempt_dir: &dyn Fn(&str) -> Result<String, String>) -> Result<Option<SearchParameters>, String> {
     if player == "pesto" {
         return players::pesto_parameters();
     }
     let path = players::resolve_network_file_in(player, attempt_dir)?;
-    Ok(match fattorini::nnue::read_tuning_beside(&path)? {
+    Ok(match tuning::read_tuning_beside(&path)? {
         Tuning::Parameters(parameters) => Some(parameters),
         Tuning::Untuned => None,
     })
@@ -271,7 +271,7 @@ fn tuned_time_parameters(player: &str, attempt_dir: &dyn Fn(&str) -> Result<Stri
     if player == "pesto" {
         return players::pesto_time_parameters();
     }
-    fattorini::nnue::read_time_tuning_beside(&players::resolve_network_file_in(player, attempt_dir)?)
+    tuning::read_time_tuning_beside(&players::resolve_network_file_in(player, attempt_dir)?)
 }
 
 /// The player `name` names, or why it names none. `in_process` is `plays_in_process` for the whole
@@ -671,7 +671,7 @@ mod tests {
         // Search-tuned: @search-tuned is its search-parameters.txt and the default clock, in-process and
         // over UCI alike; @search-time-tuned still refused, with no time tune; @untuned the defaults.
         let tuned = SearchParameters { razoring_margin: 120, ..SearchParameters::DEFAULT };
-        tuned.write_file(&fattorini::nnue::search_parameters_file_beside(&candidate)).unwrap();
+        tuned.write_file(&tuning::search_parameters_file_beside(&candidate)).unwrap();
         for in_process in [false, true] {
             let entry = resolve("search-tuned", in_process).unwrap();
             assert_eq!((entry.parameters, entry.time), (Some(tuned), None));
@@ -681,7 +681,7 @@ mod tests {
         }
         // Both tuned: @search-time-tuned plays both files; @search-tuned still the default clock.
         let clock = TimeParameters { pv_min: 0.6, ..TimeParameters::DEFAULT };
-        clock.write_file(&fattorini::nnue::time_parameters_file_beside(&candidate)).unwrap();
+        clock.write_file(&tuning::time_parameters_file_beside(&candidate)).unwrap();
         for in_process in [false, true] {
             let entry = resolve("search-time-tuned", in_process).unwrap();
             assert_eq!((entry.parameters, entry.time), (Some(tuned), Some(clock)));

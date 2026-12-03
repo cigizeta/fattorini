@@ -169,7 +169,7 @@ fn licenses() {
 }
 
 /// `fattorini pawn-scale [<network>]`: the network's pawn against a material pawn (PeSTO's), in
-/// percent, as the engine measures it at load to translate its untuned defaults (`nnue::measure_label_percent`):
+/// percent, as the engine measures it at load to translate its untuned defaults (`pawn_scale::measure_label_percent`):
 /// `network` a `.nnue` file or a player's name (`<config>-g<g>-a<n>`, any `@<tuning>` ignored, the
 /// pawn being the network's), else the embedded one. A material pawn up reads as that many centipawns.
 fn pawn_scale(network: Option<&str>) {

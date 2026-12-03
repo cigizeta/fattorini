@@ -382,7 +382,7 @@ impl SearchParameters {
     /// `pawn_percent` of `piece_value`'s: every value compared with an evaluation scaled by
     /// `pawn_percent / 100`, those compared with SEE's material (`see_prune_margin`, `see_margin`)
     /// and the unitless ones kept. Where a network's untuned search, and a tune of it, start: the
-    /// pawn scale's only use (`nnue::measure_label_percent`). The aspiration window, tuned in the
+    /// pawn scale's only use (`pawn_scale::measure_label_percent`). The aspiration window, tuned in the
     /// evaluator's unit before this existed, is kept too. PeSTO's, at 100, is these parameters.
     pub fn translated(&self, pawn_percent: i32) -> SearchParameters {
         let scaled = |value: i32| -> i32 { value * pawn_percent / 100 };

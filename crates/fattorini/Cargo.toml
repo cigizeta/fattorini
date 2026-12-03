@@ -53,12 +53,6 @@ mimalloc = "0.1.52"
 [build-dependencies]
 embed-resource.workspace = true
 
-# `nnue_bench` reads PGN games, resolving them through the `pgn-replay` source it includes, and reads
-# zstd-compressed segments.
-[dev-dependencies]
-pgn-reader.workspace = true
-zstd.workspace = true
-
 [lints]
 workspace = true
 
@@ -67,7 +61,7 @@ workspace = true
 # `benches/move_stats.rs`. Off in every real build: the search is unchanged without it.
 move-stats = []
 # Counts accumulator updates, the ones an evaluation reads, and evaluations of positions the TT
-# holds, for `nnue_bench --search-only`. Off in every real build: the search is unchanged without it.
+# holds, read through `node_stats::take`. Off in every real build: the search is unchanged without it.
 node-stats = []
 
 [lib]
@@ -81,6 +75,12 @@ bench = false
 [[bench]]
 name = "search_bench"
 harness = false
+
+[[bench]]
+name = "network_bench"
+harness = false
+# In-process, unlike `search_bench` above: an update's and an evaluation's cost, which a process
+# boundary would bury.
 
 [[bench]]
 name = "threat_table_bench"

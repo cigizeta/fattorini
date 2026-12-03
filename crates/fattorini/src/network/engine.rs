@@ -10,14 +10,15 @@
 
 use crate::board::Board;
 use crate::labels::CEILING_PAWNS;
-use crate::nnue::{measure_label_percent, read_tuning_beside, Tuning};
 
 use super::accumulator::{update, Accumulator, RefreshCache, Scratch};
 use super::changes::PieceChanges;
 use super::evaluate::{self, evaluate_sums, vectorizable, Buffers};
 use super::file;
+use super::pawn_scale::measure_label_percent;
 use super::quantized::Quantized;
 use super::rows::piece_count_set;
+use super::tuning::{read_tuning_beside, Tuning};
 
 /// A loaded network.
 pub struct Network {

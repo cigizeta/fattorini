@@ -3,7 +3,7 @@
 //! reached but pruned, searched, or the cause of the cutoff. Measures where a move picker's quiet
 //! thresholds should sit.
 //!
-//! In-process and single-threaded, like `nnue_bench`, and only under the `move-stats` feature, which
+//! In-process and single-threaded, like `network_bench`, and only under the `move-stats` feature, which
 //! compiles the recording into the search:
 //!
 //! `cargo bench --bench move_stats --features move-stats -- --depth 9 --csv history.csv`

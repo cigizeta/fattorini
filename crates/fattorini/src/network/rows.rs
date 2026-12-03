@@ -121,7 +121,6 @@ pub fn piece_count_set(board: &Board) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::{extract_canonical, psq};
     use crate::movegen::legal::legal_moves;
     use crate::movegen::see::attackers_to;
     use crate::network::spec::{Head, TransformOutput};
@@ -186,38 +185,42 @@ mod tests {
     }
 
     #[test]
-    fn psq_s_rows_are_the_release_network_s_then_its_typed_threats() {
-        // The release network's psq rows, castling and en passant included, unchanged; typed threats
-        // after them, from row 780.
-        let (plain, threats) = (architecture(Core::Psq, false), psq_v1());
-        for board in boards() {
-            for perspective in [Color::White, Color::Black] {
-                let old: Vec<u32> = psq::active_rows(&extract_canonical(&board), perspective).into_iter().map(u32::from).collect();
-                assert_eq!(sorted(engine_rows(&plain, &board, perspective)), sorted(old.clone()));
-                let mut expected = old;
-                full_threats::push_rows_from(&board, perspective, psq::ROWS, false, &mut expected);
-                assert_eq!(sorted(engine_rows(&threats, &board, perspective)), sorted(expected));
-            }
-        }
+    fn rows_by_hand_psq_and_halfk_unmirrored_and_mirrored() {
+        // White: king a1, knight c3. Black: king e8. No rights, no en passant, no threats.
+        let board = board("4k3/8/8/8/8/2N5/8/K7 w - - 0 1");
+        // Psq: plane `2 * type + opponent`, the square oriented. White's own knight (plane 2) on c3
+        // (18), its own king (plane 10) on a1 (0), the opponent's king (plane 11) on e8 (60).
+        let psq = architecture(Core::Psq, false);
+        assert_eq!(sorted(engine_rows(&psq, &board, Color::White)), vec![2 * 64 + 18, 10 * 64, 11 * 64 + 60]);
+
+        // Halfk, one bucket a square: White's king a1, bucket 0, unmirrored.
+        let halfk = architecture(Core::halfk(32).unwrap(), false);
+        let white = sorted(engine_rows(&halfk, &board, Color::White));
+        // Own knight (identity 1) on c3 (18); both kings in identity 10: a1 (0) and e8 (60).
+        assert_eq!(white, vec![64 + 18, 10 * 64, 10 * 64 + 60]);
+        // Black's king e8, oriented e1, mirrored d1: bucket 3. The opponent knight (identity 6) on
+        // c3, oriented c6 (42), mirrored f6 (45); White's king a1, oriented a8 (56), mirrored h8 (63);
+        // Black's own king e1 (4), mirrored d1 (3).
+        let black = sorted(engine_rows(&halfk, &board, Color::Black));
+        let bucket = 3 * 11 * 64;
+        assert_eq!(black, sorted(vec![bucket + 6 * 64 + 45, bucket + 10 * 64 + 63, bucket + 10 * 64 + 3]));
     }
 
     #[test]
-    fn halfk_s_rows_are_the_champion_s_pieces_and_state_and_the_typed_threats_at_their_new_offsets() {
+    fn the_state_rows_are_relative_to_the_perspective_and_the_file_mirrors_with_its_king() {
         let network = halfk_v1();
-        let layout = halfk::Layout::Eight;
-        let map = network.rows();
-        for board in boards() {
-            for perspective in [Color::White, Color::Black] {
-                let canonical = extract_canonical(&board);
-                let king = board.bitboard(Piece::new(perspective, PieceType::King)).squares().next().unwrap();
-                let (_, mirrored) = layout.king_bucket(oriented_square(king, perspective));
-                let mut old: Vec<u16> = halfk::piece_rows(layout, &canonical, perspective);
-                halfk::push_state_rows(board.castling_rights(), canonical.en_passant_file, perspective, mirrored, map.state_row(), &mut old);
-                let mut expected: Vec<u32> = old.into_iter().map(u32::from).collect();
-                full_threats::push_rows_from(&board, perspective, map.threat_row(), mirrored, &mut expected);
-                assert_eq!(sorted(engine_rows(&network, &board, perspective)), sorted(expected));
-            }
-        }
+        let base = network.rows().state_row() as u32;
+        let state = |board: &Board, perspective: Color| -> Vec<u32> {
+            sorted(engine_rows(&network, board, perspective).into_iter().filter(|&row| (base..base + 12).contains(&row)).collect())
+        };
+        // White kept only kingside, Black only queenside.
+        let rights = board("r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 1");
+        assert_eq!(state(&rights, Color::White), vec![base, base + 3], "own kingside, opponent queenside");
+        assert_eq!(state(&rights, Color::Black), vec![base + 1, base + 2], "own queenside, opponent kingside");
+        // An f-file target: White's king on g1 mirrors its view (f becomes c); Black's on b8 does not.
+        let en_passant = board("1k6/8/8/4Pp2/8/8/8/6K1 w - f6 0 2");
+        assert_eq!(state(&en_passant, Color::White), vec![base + 4 + 2]);
+        assert_eq!(state(&en_passant, Color::Black), vec![base + 4 + 5]);
     }
 
     #[test]

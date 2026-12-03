@@ -44,7 +44,7 @@ impl Core {
 }
 
 /// Psq's planes, own and opponent interleaved by type: own pawn, opponent pawn, own knight, ...,
-/// opponent king (`2 * type + opponent`), as the release network's psq (`features::psq`).
+/// opponent king (`2 * type + opponent`), as the release network's psq.
 pub const PSQ_PLANES: usize = 12;
 
 /// How each perspective's accumulator becomes the head's input.

@@ -95,4 +95,36 @@ its version. Committed and pushed (the developer).
   measurement, `MAGIC`; `node_stats`' typed counters (only the old update calls them).
 - **`benches/nnue_bench.rs` deleted here, not in 3c.3:** it passed the old network to the search;
   porting 2,779 lines of old-kind modes only to delete them a step later made no sense. Its small
-  replacement still comes in 3c.3. Tests passed; clippy found only the bench.
+  replacement still comes in 3c.3. Tests passed; clippy found only the bench. Committed and pushed
+  (the developer).
+
+**2026-12-03, 3c.3 written** (not yet compiled):
+
+- **Moved:** the pawn scale into `network/pawn_scale.rs` (Elo's curve alone, so the `_through`
+  variants went), `Tuning` and the tuning files into `network/tuning.rs` (its test reads the files
+  directly, no network loaded), `MAGIC` into `header.rs`.
+- **Deleted:** `nnue.rs`, `stack_buckets.rs`; `features::psq` and `psq_threats`; `halfk` down to
+  `Layout`, `piece_row`, `factor_row` and the counts the spec reads; `full_threats::cancelled_pairs`
+  and `push_move_changes` (its tests now collect `for_each_move_change`); `simd.rs` down to the
+  kernels `network::{accumulator, evaluate}` call (the sparse first-layer kernels went with them: in
+  git, should 3d want them); `node_stats`' typed counters; the dev-dependencies only `nnue_bench`
+  read.
+- **Tests replaced:** `rows.rs`' two tests against the old `psq` and `halfk` became hand-computed rows
+  (psq and halfk 32, unmirrored and mirrored) and the state rows' perspective and mirror, ported from
+  `halfk`'s own.
+- **Added:** `benches/network_bench.rs`: `push`, `evaluate` and from scratch, in nanoseconds, on
+  random networks of the two v1 shapes or a given `.nnue`, over each bench position's 40 random
+  plies.
+
+**2026-12-03, 3c.3 first bench** (`network_bench`, two runs agreeing within a few percent; random
+weights, so a trained network's sparsity is not in it):
+
+| | push | evaluate | push + evaluate | from scratch |
+|---|---|---|---|---|
+| psq v1, `(91,164 +> 256) * 2 -> 1` | 183 ns | 28 ns | 211 ns | 1,660 ns |
+| halfk v1, `(96,028 +> 512) * 2 -> 16 -> 32 -> 1` | 311 ns | 330 ns | 642 ns | 3,210 ns |
+
+3d's starting point. Stockfish's 2M nodes a second leaves about 500 ns a node for everything; halfk
+spends more than that on the network alone where a node both updates and evaluates. Its evaluation
+is nearly all the dense `1,024 -> 16` layer, where the sparse kernels deleted here would act on a
+trained network's zeros; the push is the typed threats' rows.

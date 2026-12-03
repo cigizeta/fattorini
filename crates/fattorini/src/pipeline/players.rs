@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use super::{generation, preprocessing_config, remote};
-use crate::nnue::{self, Tuning, SEARCH_PARAMETERS_FILE, TIME_PARAMETERS_FILE};
+use crate::network::tuning::{self, Tuning, SEARCH_PARAMETERS_FILE, TIME_PARAMETERS_FILE};
 use crate::search::{SearchParameters, TimeParameters};
 use super::spsa::TuneKind;
 
@@ -132,8 +132,8 @@ impl FattoriniPlayer {
         // it is the winner, and are then the winner's, so it points at the winner's folders too.
         let generation = format!("{}/{}", attempt_dir(&parsed.attempt())?, generation_dir_name(parsed.generation));
         Ok(FattoriniPlayer {
-            search_parameters_path: nnue::search_parameters_file_beside(&network),
-            time_parameters_path: nnue::time_parameters_file_beside(&network),
+            search_parameters_path: tuning::search_parameters_file_beside(&network),
+            time_parameters_path: tuning::time_parameters_file_beside(&network),
             network: Some(network),
             search_tune_dir: local(&format!("{generation}/{}", tune_dir_name(TuneKind::Search))),
             time_tune_dir: local(&format!("{generation}/{}", tune_dir_name(TuneKind::Time))),
@@ -152,7 +152,7 @@ impl FattoriniPlayer {
     /// `PESTO_TUNING_DIR`.
     pub fn own_time_tuning(&self) -> Result<Option<TimeParameters>, String> {
         match &self.network {
-            Some(network) => nnue::read_time_tuning_beside(network),
+            Some(network) => tuning::read_time_tuning_beside(network),
             None => pesto_time_parameters(),
         }
     }
@@ -161,7 +161,7 @@ impl FattoriniPlayer {
     /// pesto's in `PESTO_TUNING_DIR`.
     pub fn own_tuning(&self) -> Result<Tuning, String> {
         match &self.network {
-            Some(network) => nnue::read_tuning_beside(network),
+            Some(network) => tuning::read_tuning_beside(network),
             None => Ok(pesto_parameters()?.map_or(Tuning::Untuned, Tuning::Parameters)),
         }
     }

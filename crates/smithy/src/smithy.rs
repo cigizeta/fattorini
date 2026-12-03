@@ -58,7 +58,7 @@ use super::archive::{self, Archiver};
 use super::{attempt_config, lease, tree};
 use super::scale;
 use super::cache::CacheRecord;
-use fattorini::nnue::Tuning;
+use fattorini::network::tuning::Tuning;
 use fattorini::labels::{Curve, LOGISTIC};
 use fattorini::bench::loaded_bench;
 use fattorini::pipeline::spsa::TuneKind;

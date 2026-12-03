@@ -671,8 +671,8 @@ pub(crate) mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let specs = kind.specs().to_vec();
         let file = match kind {
-            TuneKind::Search => fattorini::nnue::SEARCH_PARAMETERS_FILE,
-            TuneKind::Time => fattorini::nnue::TIME_PARAMETERS_FILE,
+            TuneKind::Search => fattorini::network::tuning::SEARCH_PARAMETERS_FILE,
+            TuneKind::Time => fattorini::network::tuning::TIME_PARAMETERS_FILE,
         };
         let mut tune = Tune {
             player: "pesto".to_string(),

@@ -19,7 +19,9 @@
 //! version named.
 
 use super::spec::{Architecture, Core, Head, TransformOutput};
-use crate::nnue::MAGIC;
+
+/// Identifies the file at all, before anything is trusted about its contents.
+pub const MAGIC: &[u8; 4] = b"FATT";
 
 /// The format of every file this header begins.
 pub const VERSION: u32 = 4;
