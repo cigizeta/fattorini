@@ -79,7 +79,17 @@ pub fn head(quantized: &Quantized, set: usize, inputs: &[u8]) -> f32 {
 
 /// `layer` applied to `x` in `f32`.
 fn dense(layer: &super::file::Layer, x: &[f32]) -> Vec<f32> {
-    layer.weight.chunks_exact(layer.inputs).zip(&layer.bias).map(|(row, bias)| bias + row.iter().zip(x).map(|(w, v)| w * v).sum::<f32>()).collect()
+    let mut outputs = vec![0.0; layer.outputs];
+    dense_into(layer, x, &mut outputs);
+    outputs
+}
+
+/// `layer` applied to `x` in `f32`, into `outputs`, `layer.outputs` long: no allocation, for the
+/// search's evaluation.
+fn dense_into(layer: &super::file::Layer, x: &[f32], outputs: &mut [f32]) {
+    for (output, (row, bias)) in outputs.iter_mut().zip(layer.weight.chunks_exact(layer.inputs).zip(&layer.bias)) {
+        *output = bias + row.iter().zip(x).map(|(w, v)| w * v).sum::<f32>();
+    }
 }
 
 /// `board`'s evaluation in pawns, from the side to move's view, from scratch.
@@ -99,13 +109,23 @@ pub struct Buffers {
     packed: Vec<u8>,
     dots: Vec<i32>,
     values: Vec<f32>,
+    /// The later layers' values, alternately read and written, each as wide as the widest layer.
+    layers: [Vec<f32>; 2],
 }
 
 impl Buffers {
     pub fn new(quantized: &Quantized) -> Buffers {
         let inputs = quantized.architecture.head_inputs();
-        let outputs = quantized.architecture.head.hidden.first().copied().unwrap_or(0);
-        Buffers { inputs: vec![0; inputs], packed: vec![0; inputs], dots: vec![0; outputs], values: vec![0.0; outputs] }
+        let hidden = &quantized.architecture.head.hidden;
+        let outputs = hidden.first().copied().unwrap_or(0);
+        let widest = hidden.iter().copied().max().unwrap_or(0).max(1);
+        Buffers {
+            inputs: vec![0; inputs],
+            packed: vec![0; inputs],
+            dots: vec![0; outputs],
+            values: vec![0.0; outputs],
+            layers: [vec![0.0; widest], vec![0.0; widest]],
+        }
     }
 }
 
@@ -155,11 +175,20 @@ pub fn evaluate_sums(quantized: &Quantized, ours: &[i16], theirs: &[i16], set: u
             }
             hidden_values_avx2(&buffers.dots, &first.denominators, &first.bias, &mut buffers.values);
             let (output, hidden) = rest.split_last().expect("a head has its output");
-            let mut values = buffers.values.clone();
+            let [first_buffer, second_buffer] = &mut buffers.layers;
+            let (mut current, mut next) = (first_buffer, second_buffer);
+            let mut width = buffers.values.len();
+            current[..width].copy_from_slice(&buffers.values);
             for layer in hidden {
-                values = dense(layer, &values).into_iter().map(|value| value.clamp(0.0, 1.0)).collect();
+                dense_into(layer, &current[..width], &mut next[..layer.outputs]);
+                for value in &mut next[..layer.outputs] {
+                    *value = value.clamp(0.0, 1.0);
+                }
+                std::mem::swap(&mut current, &mut next);
+                width = layer.outputs;
             }
-            dense(output, &values)[0]
+            dense_into(output, &current[..width], &mut next[..1]);
+            next[0]
         }
     }
 }

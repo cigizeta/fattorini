@@ -50,6 +50,16 @@ and 16 would take long on 49 positions; the parent design's depth 16 is for the 
 The ranking in network-simplification-engine-3d.md revised from the ratios and the profile, logged
 below, before any option is planned.
 
+## Step 3d.2: no allocation in the evaluation
+
+The profile (run log, 2026-12-03) found `RtlAllocateHeap` at 3.5% of the run, from `RawVec`, and a
+`zip` fold at 4.2%: `evaluate_sums` computes a head's later `f32` layers through `dense`, which
+returns a new `Vec`, plus a `clone` of the first layer's values, three allocations an evaluation on
+halfk. Fix: `Buffers` gains two `f32` buffers as wide as the widest hidden layer, and `dense_into`
+writes a layer's outputs into one with `dense`'s own expression, so every value is the same `f32`.
+**Oracle:** the vectorized evaluation equals the scalar one bit for bit (the existing test).
+**Measure:** `network_bench` (calls) and `--search 8` (nodes a second), before and after.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -92,3 +102,11 @@ and pairs a perspective depend on the moves, not the weights, so those should ho
 4. **B, lazy updates:** 4.1% of updates never read, about 12 ns a node. Small.
 5. **D, the TT's evaluation:** 2.5% to 5.3% of evaluations. Small; skipped unless the profile or a
    candidate says otherwise.
+
+**2026-12-03, the first profile** (samply, `--search 8`, psq and halfk together, line tables on
+through `CARGO_PROFILE_BENCH_DEBUG=line-tables-only`), self time: the update's apply step about 16%
+(`sub_epi16` 6.0%, `add_epi16` 5.8%, and `loadu` shown as `copy_nonoverlapping`, about 4.1%), 82% of
+it under quiescence; a `zip` fold 4.2%; `RtlAllocateHeap` 3.5%, from `RawVec`; the `i8` first hidden
+layer (`dpbusd`) 3.2%. The allocation is `evaluate_sums`' later layers: step 3d.2. The apply step
+waits on the 98 MB table's rows: a prefetch, or `i8` threat rows as Stockfish keeps them, joins the
+options, to rank on a halfk-only profile after 3d.2.
