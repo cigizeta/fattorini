@@ -47,9 +47,13 @@ the trainer cannot disagree; the only runtime choices are the spec's keys.
 
 - **Transform:** `i16`, every weight and the bias scaled by `one << shift`, `one` 255 (the head reads
   products: screlu squares, pairwise multiplies), the shift the largest at which the worst lane fits:
-  the bias plus its largest active rows, pieces, state and typed threats counted together (the old
-  bound left threats out, and summed them wrapping). A network that fits at no shift is refused at
-  load, by name, never wrapped.
+  the bias plus its 37 largest piece and state rows (halfk's bucket by bucket), as the champion's.
+  **Typed threats are not in the bound,** as the old engine: summed wrapping, which is exact
+  whenever the true sum fits `i16`, whatever the order. Counting up to 128 threat rows at their
+  largest refused a network no real position came near (2026-10-16), while no lane of a threats
+  network left `i16` over 94,565 positions of a duel (2026-11-30). So the fit is measured, not
+  bounded: a test over many positions per v1 network, the largest true lane against `i16`. A network
+  whose piece bound fits at no shift, or a weight beyond `i16`, is refused at load, by name.
 - **Transform output:** a lane `(clamp(sum, 0, one << shift) + round) >> shift`, then the product
   `(a * b + 256) >> 9`, 0 to 127: screlu `a * a`, pairwise each first-half lane times its second-half
   lane.
