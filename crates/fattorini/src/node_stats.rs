@@ -53,6 +53,10 @@ pub struct NodeStats {
     /// the last entry holding every deeper one: where a move hint costs, and where it could save.
     pub ordered_by_depth: [u64; DEPTHS],
     pub wasted_by_depth: [u64; DEPTHS],
+    /// A typed threats network's updates, and the attacks they made or broke in all: their mean
+    /// is the changes a move, against the design's estimate of 6 to 12 a quiet move.
+    pub typed_updates: u64,
+    pub typed_changes: u64,
 }
 
 /// Remaining depths `0..DEPTHS` in the per-depth counts; deeper nodes land in the last.
@@ -69,7 +73,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS] }, needed: Vec::new() }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], typed_updates: 0, typed_changes: 0 }, needed: Vec::new() }) };
 }
 
 /// The wasted nodes recorded so far.
@@ -123,6 +127,15 @@ pub fn ordered_node(remaining: u32) {
         let stats = &mut state.borrow_mut().stats;
         stats.ordered_nodes += 1;
         stats.ordered_by_depth[depth_index(remaining)] += 1;
+    });
+}
+
+/// A typed threats update made or broke `changes` attacks.
+pub fn typed_changes(changes: usize) {
+    STATE.with(|state| {
+        let stats = &mut state.borrow_mut().stats;
+        stats.typed_updates += 1;
+        stats.typed_changes += changes as u64;
     });
 }
 
@@ -197,6 +210,8 @@ mod tests {
         cutoff(false, 5, true);
         waste(7, 40, true);
         waste(30, 2, false); // deeper than the table: the last entry
+        typed_changes(9);
+        typed_changes(5);
         assert_eq!(wasted_nodes(), 42);
         let mut ordered_by_depth = [0; DEPTHS];
         ordered_by_depth[2] = 1;
@@ -221,7 +236,9 @@ mod tests {
                 wasted_nodes: 42,
                 wasted_before_quiet: 40,
                 ordered_by_depth,
-                wasted_by_depth
+                wasted_by_depth,
+                typed_updates: 2,
+                typed_changes: 14
             }
         );
     }

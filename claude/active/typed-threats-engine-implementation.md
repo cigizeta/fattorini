@@ -216,4 +216,24 @@ attacks with the square occupied, intersected with the occupancy, is the first p
 move at every ply of three random games of 60 plies from each of the five `POSITIONS`, both
 perspectives and both mirrors, as signed multisets, at least 10,000 moves; and the plan's hand
 cases (a discovered rook, en passant opening a rank, promotions with and without capture, a rook
-capturing along its own ray, both castlings), every legal move of each.
+capturing along its own ray, both castlings), every legal move of each. Tests and clippy clean
+the same day, committed and pushed (the developer).
+
+**2026-12-03, step 7 written** (not yet compiled). `threats_in_accumulator` is now true for
+`Typed`: `refresh_by_color` sums the typed rows, `evaluate_by_color_cp` reads the accumulators
+alone, `narrow_lane` wraps. A new `diffs_threat_rows` (defence alone) now decides what
+`threats_in_accumulator` used to decide for the search's per-ply `threat_rows` and
+`threat_rows_by_color`, so these stay empty for `Typed`. `update_from`'s const parameter went from
+a bool to a shape (`PIECES_ONLY`, `THREAT_ROWS`, `TYPED_THREATS`), the champion's copy unchanged in
+code. The typed path, `update_typed`: the move's operations (`PieceChanges`, or for `update`
+without a move the boards' twelve bitboards differenced, `push_board_ops`), their `ThreatChange`s
+once, then each perspective's rows through `row_of` appended to its piece rows, one
+`update_i16_avx2` pass; a perspective refreshed by its king adds its typed rows from scratch on top
+of the cache. **A departure from the plan:** the buffers are reused per-thread `Vec`s
+(`TYPED_SCRATCH`), as defence's `THREAT_DELTAS`, not stack arrays of 256; `MAX_TYPED_CHANGES`
+(256) is a `debug_assert` on the changes a move. `node-stats` gains `typed_updates` and
+`typed_changes`, printed by `nnue_bench --search-only` when nonzero. Tests: every legal move at
+every ply of two random games of 60 plies from each `DUAL_COUNT_POSITIONS` position, on a quantized
+sample typed network, through the move and through the boards, equal `refresh_by_color` bit for
+bit; the game goes on incrementally, and its evaluation equals `evaluate`'s. The sample test's
+assertion now says the typed rows are in the accumulators.

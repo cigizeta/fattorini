@@ -626,6 +626,13 @@ fn search_only(network: Option<&Network>, depth: u32, threads: usize, tablebase:
             stats.updates - stats.needed_updates,
             share(stats.updates - stats.needed_updates, stats.updates)
         );
+        if stats.typed_updates > 0 {
+            println!(
+                "    typed threats: {} updates, {:.2} attacks made or broken a move",
+                stats.typed_updates,
+                stats.typed_changes as f64 / stats.typed_updates as f64
+            );
+        }
         println!(
             "    static evaluations: {} ({:.2} per node), of positions with a TT entry {} ({:.1}%)",
             stats.evaluations,

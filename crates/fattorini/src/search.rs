@@ -1483,7 +1483,8 @@ struct Search<'a> {
     accumulators: Vec<[Vec<i16>; 2]>,
     /// The threat rows each `accumulators` entry sums, per ply and color, sorted: a child's update
     /// subtracts and adds only those that differ from its parent's. Empty unless the evaluator's
-    /// accumulators sum its threats (`threats_in_accumulator`, a defence network).
+    /// update diffs its threat rows (`diffs_threat_rows`, a defence network); a typed threats
+    /// network's accumulators sum its threats too, but its updates read them from the move.
     threat_rows: Vec<[Vec<u32>; 2]>,
     /// What this search prunes, orders and windows by, in the evaluator's unit:
     /// `SearchParameters::DEFAULT` unless the caller gave others (`set_parameters`).
@@ -1805,7 +1806,7 @@ impl<'a> Search<'a> {
             _ => Vec::new(),
         };
         self.threat_rows = match evaluator {
-            Some(Network::Psq(_, network)) if network.threats_in_accumulator() => {
+            Some(Network::Psq(_, network)) if network.diffs_threat_rows() => {
                 vec![network.threat_rows_by_color(root); MAX_PLY as usize + 2]
             }
             _ => Vec::new(),
