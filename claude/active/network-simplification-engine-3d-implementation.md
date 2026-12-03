@@ -145,6 +145,17 @@ on a 64-byte boundary and derefs to `[i16]`, so no caller changes; a row is 512 
 table alone moves the push. No value changes: **the oracle** as 3d.8, with a test that the table's
 start is 64-byte aligned. **Measure:** as 3d.8.
 
+## Step 3d.10: the threat rows' tables at compile time
+
+A psq-only profile at `--search 12` (run log) showed `Once::is_completed` 1.1% and `atomic_load`
+1.8% self: `full_threats::row`, on every typed row of every update, reads its tables through
+`tables()`' `OnceLock`. Fix: the two tables `row` reads, each piece's empty-board reach and its
+first pair, become `static`s computed at compile time by a `const fn` that walks steps and rays
+itself; `tables()` stays for the training's `factor_row` and the tests. **Oracle:** a test that
+the compile-time tables equal `tables()`' (built through the move generator), the rows' existing
+tests, the node count. **Measure:** three runs a side, medians, both networks. The move
+generator's rook and bishop tables are `LazyLock`s too: a later step if this one pays.
+
 ## Run log
 
 **2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
@@ -266,3 +277,23 @@ noise: mimalloc most likely aligns so large an allocation already. Removed.
 (3d.6), cancelled pairs (3d.7), alignment (3d.9). What is left waits for a candidate: `i8` threat
 rows (half the apply step's arithmetic, not exact) and the sparse first layer (option A, its gain
 set by a real network's zeros).
+
+**2026-12-03, the search outside the network, begun:** `network_bench` takes a bare `psq` or
+`halfk` to measure one random network alone. A psq-only profile at `--search 12` (psq's network
+is cheapest, so the profile is mostly the search) comes first; any change it suggests gets its own
+step here, with the node count as its oracle where the search's order of work is unchanged.
+
+**2026-12-03, the psq-only profile** (`--search 12 psq`, inverted, self): `MovePicker::next` 7.4%
+plus 2.0% (move generation, scoring and sorting inlined into it); the apply step `add_epi16` 6.3%,
+`sub_epi16` 6.1%, `update_i16_blocks` 1.6%; the threat changes about 13% (the update's threat
+closure 3.8%, `row_of` 2.0%, `row` 1.8%, `attacks_of` 1.6%, `Scratch::push` 1.6%,
+`push_changes` 1.0%, `Option::expect` 1.0%, much of `Bitboard::next` 2.6% and `bitor` 1.9%);
+`alpha_beta_with_buffer` 2.8%; `atomic_load` 1.8% and `Once::is_completed` 1.1% (lazy statics);
+`SlidingAttackTable::attacks` 1.4%; `TranspositionTable::prefetch` 1.4%. Even on psq the network
+is about a third of the search, its threat changes the largest single item: step 3d.10 first.
+
+**2026-12-03, 3d.10 measured, kept:** three runs, medians: psq 1,515,416 to 1,607,711 (+6%; runs
+1,564,462, 1,607,711, 1,611,742), halfk 1,183,319 to 1,207,664 (+2%; runs 1,195,195, 1,207,664,
+1,210,580), every run above the last step's median, node counts unchanged. psq gains more: its
+threat changes are a larger share of its search. `Tables` keeps only `squares`, built from the
+compile-time tables; the test builds the move generator's version itself.

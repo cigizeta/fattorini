@@ -176,11 +176,6 @@ pub mod full_threats {
     pub const FACTOR_ROWS: usize = 4 * 64 * 64;
 
     struct Tables {
-        /// Empty-board attacks on oriented squares, `[attacker colour][type][from]`: a pawn's
-        /// upward for the perspective's own, downward for the opponent's.
-        attacks: [[[Bitboard; 64]; 6]; 2],
-        /// The first pair of `[attacker colour][type][from]` within its colour's `PAIRS`.
-        offsets: [[[u16; 64]; 6]; 2],
         /// Each pair's (from, to), both colours' in order: `factor_row`'s inverse lookup.
         squares: Vec<(u8, u8)>,
     }
@@ -199,37 +194,97 @@ pub mod full_threats {
     fn tables() -> &'static Tables {
         static TABLES: OnceLock<Tables> = OnceLock::new();
         TABLES.get_or_init(|| {
-            let mut attacks = [[[Bitboard::EMPTY; 64]; 6]; 2];
-            let mut offsets = [[[0u16; 64]; 6]; 2];
             let mut squares = Vec::with_capacity(2 * PAIRS);
-            for (attacker, color) in [Color::White, Color::Black].into_iter().enumerate() {
-                let mut next = 0usize;
-                for piece_type in PieceType::ALL {
-                    for from in 0..64u8 {
-                        let reach = attacks_of(piece_type, Square::try_from(from).unwrap(), color, Bitboard::EMPTY);
-                        attacks[attacker][piece_type as usize][from as usize] = reach;
-                        offsets[attacker][piece_type as usize][from as usize] = next as u16;
-                        squares.extend(reach.squares().map(|to| (from, to as u8)));
-                        next += reach.count() as usize;
+            for attacker in REACH {
+                for piece_type in attacker {
+                    for (from, reach) in piece_type.into_iter().enumerate() {
+                        squares.extend(Bitboard::from_bits(reach).squares().map(|to| (from as u8, to as u8)));
                     }
                 }
-                assert_eq!(next, PAIRS, "attacker colour {attacker}: {next} empty-board pairs, not {PAIRS}");
             }
-            Tables { attacks, offsets, squares }
+            Tables { squares }
         })
+    }
+
+    /// `Tables`' `attacks` and `offsets` again, computed at compile time, for `row`: read on every
+    /// typed row of every update, where `tables()`' `OnceLock` check (`Once::is_completed`, an
+    /// atomic load) was about 2% of a psq search (samply, 2026-12-03). Built without the move
+    /// generator, by walking each step and ray, and checked against `tables()`, which is.
+    static REACH: [[[u64; 64]; 6]; 2] = empty_board().0;
+    static OFFSETS: [[[u16; 64]; 6]; 2] = empty_board().1;
+
+    /// One square's bit at (`file`, `rank`), or none off the board.
+    const fn bit(file: i8, rank: i8) -> u64 {
+        if file >= 0 && file < 8 && rank >= 0 && rank < 8 { 1u64 << (rank * 8 + file) } else { 0 }
+    }
+
+    /// Every square one of `steps` reaches from (`file`, `rank`): once each, or along the whole ray
+    /// when `slide`, on an empty board.
+    const fn walk(file: i8, rank: i8, steps: &[(i8, i8)], slide: bool) -> u64 {
+        let mut bits = 0;
+        let mut index = 0;
+        while index < steps.len() {
+            let (df, dr) = steps[index];
+            let (mut f, mut r) = (file + df, rank + dr);
+            while bit(f, r) != 0 {
+                bits |= bit(f, r);
+                if !slide {
+                    break;
+                }
+                f += df;
+                r += dr;
+            }
+            index += 1;
+        }
+        bits
+    }
+
+    /// `REACH` and `OFFSETS`: `attacker` 0 is White (pawns attack upward), 1 Black; the types in
+    /// `PieceType`'s order.
+    const fn empty_board() -> ([[[u64; 64]; 6]; 2], [[[u16; 64]; 6]; 2]) {
+        const KNIGHT: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
+        const DIAGONAL: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+        const STRAIGHT: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        const AROUND: [(i8, i8); 8] = [(1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        let mut reach = [[[0u64; 64]; 6]; 2];
+        let mut offsets = [[[0u16; 64]; 6]; 2];
+        let mut attacker = 0;
+        while attacker < 2 {
+            let up: i8 = if attacker == 0 { 1 } else { -1 };
+            let mut next = 0usize;
+            let mut piece_type = 0;
+            while piece_type < 6 {
+                let mut from = 0;
+                while from < 64 {
+                    let (file, rank) = ((from % 8) as i8, (from / 8) as i8);
+                    let bits = match piece_type {
+                        0 => walk(file, rank, &[(-1, up), (1, up)], false),
+                        1 => walk(file, rank, &KNIGHT, false),
+                        2 => walk(file, rank, &DIAGONAL, true),
+                        3 => walk(file, rank, &STRAIGHT, true),
+                        4 => walk(file, rank, &DIAGONAL, true) | walk(file, rank, &STRAIGHT, true),
+                        _ => walk(file, rank, &AROUND, false),
+                    };
+                    reach[attacker][piece_type][from] = bits;
+                    offsets[attacker][piece_type][from] = next as u16;
+                    next += bits.count_ones() as usize;
+                    from += 1;
+                }
+                piece_type += 1;
+            }
+            assert!(next == PAIRS, "an attacker colour's empty-board pairs are not PAIRS");
+            attacker += 1;
+        }
+        (reach, offsets)
     }
 
     /// The typed row of one attack, from 0: `attacker` and `target` the colours relative to the
     /// perspective (0 own, 1 opponent), `from` and `to` already oriented and mirrored.
     pub fn row(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> usize {
-        let tables = tables();
-        let reach = tables.attacks[attacker][attacker_type as usize][from];
-        debug_assert!(
-            reach & Bitboard::from_square(Square::try_from(to as u8).unwrap()) != Bitboard::EMPTY,
-            "{attacker_type:?} on {from} cannot reach {to} on an empty board"
-        );
-        let below = Bitboard::from_bits((1u64 << to) - 1);
-        let pair = attacker * PAIRS + tables.offsets[attacker][attacker_type as usize][from] as usize + (reach & below).count() as usize;
+        let reach = REACH[attacker][attacker_type as usize][from];
+        debug_assert!(reach & (1u64 << to) != 0, "{attacker_type:?} on {from} cannot reach {to} on an empty board");
+        let below = (1u64 << to) - 1;
+        let pair = attacker * PAIRS + OFFSETS[attacker][attacker_type as usize][from] as usize + (reach & below).count_ones() as usize;
         12 * pair + 6 * target + target_type as usize
     }
 
@@ -420,12 +475,29 @@ pub mod full_threats {
         ];
 
         #[test]
+        fn the_compile_time_tables_equal_the_move_generators() {
+            for (attacker, color) in [Color::White, Color::Black].into_iter().enumerate() {
+                let mut next = 0u16;
+                for piece_type in PieceType::ALL {
+                    for from in 0..64u8 {
+                        let reach = attacks_of(piece_type, Square::try_from(from).unwrap(), color, Bitboard::EMPTY);
+                        let (t, f) = (piece_type as usize, from as usize);
+                        assert_eq!(Bitboard::from_bits(REACH[attacker][t][f]), reach, "{attacker} {piece_type:?} {from}");
+                        assert_eq!(OFFSETS[attacker][t][f], next, "{attacker} {piece_type:?} {from}");
+                        next += reach.count() as u16;
+                    }
+                }
+                assert_eq!(next as usize, PAIRS);
+            }
+        }
+
+        #[test]
         fn every_empty_board_pair_has_one_dense_index_and_its_factor() {
             let mut seen = vec![false; ROWS];
             for attacker in 0..2 {
                 for attacker_type in PieceType::ALL {
                     for from in 0..64 {
-                        for to in tables().attacks[attacker][attacker_type as usize][from].squares() {
+                        for to in Bitboard::from_bits(REACH[attacker][attacker_type as usize][from]).squares() {
                             for target in 0..2 {
                                 for target_type in PieceType::ALL {
                                     let index = row(attacker, attacker_type, from, target, target_type, to as usize);
@@ -526,8 +598,8 @@ pub mod full_threats {
                     let piece_type = PieceType::ALL
                         .into_iter()
                         .find(|&t| {
-                            let start = tables().offsets[attacker][t as usize][from as usize] as usize + attacker * PAIRS;
-                            let count = tables().attacks[attacker][t as usize][from as usize].count() as usize;
+                            let start = OFFSETS[attacker][t as usize][from as usize] as usize + attacker * PAIRS;
+                            let count = REACH[attacker][t as usize][from as usize].count_ones() as usize;
                             (start..start + count).contains(&pair)
                         })
                         .unwrap();

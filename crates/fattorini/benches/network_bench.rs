@@ -9,6 +9,7 @@
 //!
 //! `-- --search <depth>` instead searches the bench positions to `depth`, as `fattorini bench` does:
 //! nodes a second, and with `--features node-stats` the updates, evaluations and rows a node costs.
+//! A bare `psq` or `halfk` measures that random network alone.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -142,12 +143,21 @@ fn main() {
     let depth = arguments.iter().position(|argument| argument == "--search").map(|at| {
         arguments.get(at + 1).and_then(|depth| depth.parse::<u32>().ok()).unwrap_or_else(|| panic!("--search takes a depth"))
     });
+    // A bare `psq` or `halfk` keeps that random network alone: a profile of one.
+    let only = arguments.iter().find(|argument| matches!(argument.as_str(), "psq" | "halfk"));
     let networks: Vec<(String, Network)> = match arguments.iter().find(|argument| argument.ends_with(".nnue")) {
         Some(path) => vec![(path.clone(), Network::load(path).unwrap_or_else(|problem| panic!("{problem}")))],
-        None => vec![
-            ("psq v1, random".to_string(), random_network(Core::Psq, 256, Vec::new())),
-            ("halfk v1, random".to_string(), random_network(Core::halfk(8).unwrap(), 512, vec![16, 32])),
-        ],
+        None => [("psq", "psq v1, random"), ("halfk", "halfk v1, random")]
+            .into_iter()
+            .filter(|(key, _)| only.is_none_or(|only| only.as_str() == *key))
+            .map(|(key, name)| {
+                let network = match key {
+                    "psq" => random_network(Core::Psq, 256, Vec::new()),
+                    _ => random_network(Core::halfk(8).unwrap(), 512, vec![16, 32]),
+                };
+                (name.to_string(), network)
+            })
+            .collect(),
     };
     if let Some(depth) = depth {
         for (index, (name, network)) in networks.iter().enumerate() {
