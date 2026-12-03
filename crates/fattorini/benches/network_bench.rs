@@ -135,6 +135,10 @@ fn search(name: &str, network: &Network, depth: u32) {
             stats.update_rows as f64 / stats.updated_perspectives.max(1) as f64,
             stats.cancelled_pairs as f64 / stats.updated_perspectives.max(1) as f64,
             share(stats.refreshes, stats.refreshes + stats.updated_perspectives));
+        if stats.first_layer_inputs > 0 {
+            println!("  first layer inputs: {:.1}% zero, {:.1}% all-zero blocks of 4",
+                share(stats.zero_inputs, stats.first_layer_inputs), share(4 * stats.zero_blocks, stats.first_layer_inputs));
+        }
     }
 }
 

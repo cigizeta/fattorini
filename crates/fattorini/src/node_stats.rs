@@ -62,6 +62,11 @@ pub struct NodeStats {
     pub cancelled_pairs: u64,
     /// Perspectives an update refreshed instead, its king's view changed.
     pub refreshes: u64,
+    /// The first hidden layer's `u8` inputs an evaluation read, those zero, and its blocks of four
+    /// all zero, in file order: the unit a sparse first layer would skip.
+    pub first_layer_inputs: u64,
+    pub zero_inputs: u64,
+    pub zero_blocks: u64,
 }
 
 /// Remaining depths `0..DEPTHS` in the per-depth counts; deeper nodes land in the last.
@@ -78,7 +83,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], updated_perspectives: 0, update_rows: 0, cancelled_pairs: 0, refreshes: 0 }, needed: Vec::new() }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], updated_perspectives: 0, update_rows: 0, cancelled_pairs: 0, refreshes: 0, first_layer_inputs: 0, zero_inputs: 0, zero_blocks: 0 }, needed: Vec::new() }) };
 }
 
 /// The wasted nodes recorded so far.
@@ -159,6 +164,24 @@ pub fn refreshed() {
     STATE.with(|state| state.borrow_mut().stats.refreshes += 1);
 }
 
+/// The zero bytes of `inputs`, and its blocks of four all zero (a short last block never counts).
+fn zeros(inputs: &[u8]) -> (u64, u64) {
+    let bytes = inputs.iter().filter(|&&input| input == 0).count();
+    let blocks = inputs.as_chunks::<4>().0.iter().filter(|block| block.iter().all(|&input| input == 0)).count();
+    (bytes as u64, blocks as u64)
+}
+
+/// An evaluation read `inputs`, the first hidden layer's.
+pub fn first_layer_inputs(inputs: &[u8]) {
+    let (bytes, blocks) = zeros(inputs);
+    STATE.with(|state| {
+        let stats = &mut state.borrow_mut().stats;
+        stats.first_layer_inputs += inputs.len() as u64;
+        stats.zero_inputs += bytes;
+        stats.zero_blocks += blocks;
+    });
+}
+
 /// An update wrote the accumulator slot `slot`.
 pub fn updated(slot: usize) {
     STATE.with(|state| {
@@ -208,6 +231,16 @@ pub fn take() -> NodeStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zeros_counts_zero_bytes_and_all_zero_blocks_of_four() {
+        let inputs = [0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0];
+        assert_eq!(zeros(&inputs), (14, 2));
+        let _ = take();
+        first_layer_inputs(&inputs);
+        let stats = take();
+        assert_eq!((stats.first_layer_inputs, stats.zero_inputs, stats.zero_blocks), (16, 14, 2));
+    }
 
     #[test]
     fn an_update_is_needed_when_its_ply_or_a_later_one_on_its_path_is_evaluated() {
@@ -261,7 +294,10 @@ mod tests {
                 updated_perspectives: 2,
                 update_rows: 8,
                 cancelled_pairs: 2,
-                refreshes: 1
+                refreshes: 1,
+                first_layer_inputs: 0,
+                zero_inputs: 0,
+                zero_blocks: 0
             }
         );
     }

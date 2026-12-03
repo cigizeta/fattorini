@@ -163,6 +163,8 @@ pub fn evaluate_sums(quantized: &Quantized, ours: &[i16], theirs: &[i16], set: u
         Head::Output { weights, denominator, bias } => bias + dot_i16_avx2(weights, &buffers.inputs) as f32 / denominator,
         Head::Hidden { first, rest, transposed } => {
             pack_u8_avx2(&buffers.inputs, &mut buffers.packed);
+            #[cfg(feature = "node-stats")]
+            crate::node_stats::first_layer_inputs(&buffers.packed);
             let row_length = first.inputs;
             for block in 0..first.outputs / 8 {
                 let rows = &first.weights[block * 8 * row_length..(block + 1) * 8 * row_length];
