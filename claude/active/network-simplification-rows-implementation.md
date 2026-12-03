@@ -160,4 +160,15 @@ state and the typed threats at the new offsets; a census (pieces + rights + en p
 `attackers_to`'s attacks, each row once, all inside the map); colour-swap symmetry for both;
 halfk's rows unchanged by a left-right reflection, psq's changed; the training rows the engine's,
 unchanged and first, then one factor each for halfk's pieces and every typed threat; the piece-count
-set.
+set. Tests and clippy clean, committed and pushed (the developer).
+
+**2026-12-03, step 1c written** (not yet compiled): `network/header.rs`. Every field a little-endian
+`u32` after the magic, as the old format writes its numbers (the plan's `u8` fields dropped: one
+width for every field is simpler, and 28 bytes or so is nothing beside the weights). `write` returns
+the bytes; `read` returns the validated architecture and the header's length, where the weights
+begin. A guard of 8 hidden layers at most, so garbage is never read as a vast count. Versions other
+than 4 refused naming the version and whether it is older or newer.
+
+Tests: five architectures round-trip, the weights' offset right; a header cut at every length is an
+error naming the field it lacks; versions 1, 2, 3 and 5 refused by name, a bad magic refused; each
+field out of its values refused, psq with king buckets refused.
