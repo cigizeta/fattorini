@@ -125,6 +125,8 @@ pub fn update(
         if view != king_view(architecture, parent_board, perspective) {
             cache.refresh(quantized, child_board, perspective, &mut child.sums[index]);
             refreshed[index] = true;
+            #[cfg(feature = "node-stats")]
+            crate::node_stats::refreshed();
             continue;
         }
         for &(piece, square, added) in changes.entries() {
@@ -168,6 +170,8 @@ pub fn update(
         }
         let [added, removed] = scratch.counts[index];
         scratch.most = scratch.most.max(added + removed);
+        #[cfg(feature = "node-stats")]
+        crate::node_stats::update_rows(&scratch.added[index][..added], &scratch.removed[index][..removed]);
         update_i16_avx2(
             &mut child.sums[index],
             &parent.sums[index],
@@ -276,6 +280,44 @@ mod tests {
             })
             .collect();
         Quantized::from(&Network { architecture, bias, table, head }).unwrap()
+    }
+
+    /// A rook moving between two rooks (a3 to a5, rooks a1 and a8): leaving a3 uncovers a1 on a8
+    /// and a8 on a1, landing on a5 blocks both again, two pairs a perspective; a lone king step
+    /// cancels nothing.
+    #[cfg(feature = "node-stats")]
+    #[test]
+    fn the_update_counts_the_rows_it_adds_and_removes_alike() {
+        use crate::board::square::Square;
+        use crate::node_stats::take;
+
+        let quantized = network(Architecture {
+            core: Core::Psq,
+            threats: true,
+            embedding_dim: 16,
+            transform_output: TransformOutput::Screlu,
+            head: Head { hidden: Vec::new(), piece_counts: false },
+        });
+        let mut cache = RefreshCache::new(&quantized);
+        let mut scratch = Scratch::default();
+        let mut pairs = |fen: &str, from: Square, to: Square| -> (u64, u64) {
+            let parent_board = Board::from_fen(fen).unwrap().0;
+            let mv = *legal_moves(&parent_board, parent_board.side_to_move())
+                .iter()
+                .find(|mv| mv.from() == from && mv.to() == to)
+                .expect("a legal move");
+            let mut child_board = parent_board;
+            child_board.make_move(mv);
+            let mut parent = Accumulator::new(&quantized);
+            parent.refresh(&quantized, &parent_board, &mut cache);
+            let mut child = Accumulator::new(&quantized);
+            let _ = take();
+            update(&quantized, &parent, &mut child, &parent_board, &child_board, &PieceChanges::of_move(&parent_board, mv), &mut scratch, &mut cache);
+            let stats = take();
+            (stats.updated_perspectives, stats.cancelled_pairs)
+        };
+        assert_eq!(pairs("r6k/8/8/8/8/R7/8/R6K w - - 0 1", Square::A3, Square::A5), (2, 4));
+        assert_eq!(pairs("4k3/8/8/8/8/8/8/4K3 w - - 0 1", Square::E1, Square::D1), (2, 0));
     }
 
     fn variants() -> Vec<Architecture> {

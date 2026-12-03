@@ -6,6 +6,9 @@
 //! `cargo bench --bench network_bench` measures random networks of the v1 shapes; a `.nnue` path
 //! measures that network instead. The line each call is measured on: every bench position, then 40
 //! random legal plies from it, the same for every run.
+//!
+//! `-- --search <depth>` instead searches the bench positions to `depth`, as `fattorini bench` does:
+//! nodes a second, and with `--features node-stats` the updates, evaluations and rows a node costs.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -110,16 +113,58 @@ fn random_network(core: Core, embedding_dim: usize, hidden: Vec<usize>) -> Netwo
     Network::from_bytes(&file::write(&random(architecture, 1)), "random").unwrap_or_else(|problem| panic!("{problem}"))
 }
 
+/// `fattorini bench`'s searches to `depth` with `network`: nodes a second, and under the
+/// `node-stats` feature what a node spends on the network.
+fn search(name: &str, network: &Network, depth: u32) {
+    #[cfg(feature = "node-stats")]
+    let _ = fattorini::node_stats::take();
+    let (nodes, seconds) = fattorini::bench::bench_at_depth(Some(network), depth);
+    println!("{name}");
+    println!("  {}", network.description());
+    println!("  depth {depth}: {nodes} nodes in {seconds:.2} s, {:.0} nodes a second", nodes as f64 / seconds);
+    #[cfg(feature = "node-stats")]
+    {
+        let stats = fattorini::node_stats::take();
+        let per_node = |count: u64| count as f64 / nodes as f64;
+        let share = |part: u64, whole: u64| 100.0 * part as f64 / whole.max(1) as f64;
+        println!("  per node: {:.3} updates, {:.3} evaluations ({:.1}% with a TT entry), {:.3} quiescence nodes",
+            per_node(stats.updates), per_node(stats.evaluations), share(stats.evaluations_with_tt_entry, stats.evaluations), per_node(stats.quiescence_nodes));
+        println!("  updates never read: {:.1}%", 100.0 - share(stats.needed_updates, stats.updates));
+        println!("  per updated perspective: {:.2} rows, {:.2} cancelled pairs; refreshes {:.1}% of perspectives",
+            stats.update_rows as f64 / stats.updated_perspectives.max(1) as f64,
+            stats.cancelled_pairs as f64 / stats.updated_perspectives.max(1) as f64,
+            share(stats.refreshes, stats.refreshes + stats.updated_perspectives));
+    }
+}
+
 fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let depth = arguments.iter().position(|argument| argument == "--search").map(|at| {
+        arguments.get(at + 1).and_then(|depth| depth.parse::<u32>().ok()).unwrap_or_else(|| panic!("--search takes a depth"))
+    });
+    let networks: Vec<(String, Network)> = match arguments.iter().find(|argument| argument.ends_with(".nnue")) {
+        Some(path) => vec![(path.clone(), Network::load(path).unwrap_or_else(|problem| panic!("{problem}")))],
+        None => vec![
+            ("psq v1, random".to_string(), random_network(Core::Psq, 256, Vec::new())),
+            ("halfk v1, random".to_string(), random_network(Core::halfk(8).unwrap(), 512, vec![16, 32])),
+        ],
+    };
+    if let Some(depth) = depth {
+        for (index, (name, network)) in networks.iter().enumerate() {
+            if index > 0 {
+                println!();
+            }
+            search(name, network, depth);
+        }
+        return;
+    }
     let lines = lines();
     let plies: usize = lines.iter().map(|(_, changes)| changes.len()).sum();
     println!("{} positions, {plies} plies, each line {REPEATS} times\n", lines.len());
-    match std::env::args().skip(1).find(|argument| argument.ends_with(".nnue")) {
-        Some(path) => measure(&path, &Network::load(&path).unwrap_or_else(|problem| panic!("{problem}")), &lines),
-        None => {
-            measure("psq v1, random", &random_network(Core::Psq, 256, Vec::new()), &lines);
+    for (index, (name, network)) in networks.iter().enumerate() {
+        if index > 0 {
             println!();
-            measure("halfk v1, random", &random_network(Core::halfk(8).unwrap(), 512, vec![16, 32]), &lines);
         }
+        measure(name, network, &lines);
     }
 }

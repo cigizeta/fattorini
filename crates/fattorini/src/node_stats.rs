@@ -53,6 +53,15 @@ pub struct NodeStats {
     /// the last entry holding every deeper one: where a move hint costs, and where it could save.
     pub ordered_by_depth: [u64; DEPTHS],
     pub wasted_by_depth: [u64; DEPTHS],
+    /// Perspectives an update applied rows to, and the rows it applied (added plus removed): their
+    /// mean is what a push reads a perspective.
+    pub updated_perspectives: u64,
+    pub update_rows: u64,
+    /// Of `update_rows`, the pairs of one row both added and removed in one update: what cancelling
+    /// them would spare, two rows a pair.
+    pub cancelled_pairs: u64,
+    /// Perspectives an update refreshed instead, its king's view changed.
+    pub refreshes: u64,
 }
 
 /// Remaining depths `0..DEPTHS` in the per-depth counts; deeper nodes land in the last.
@@ -69,7 +78,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS] }, needed: Vec::new() }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], updated_perspectives: 0, update_rows: 0, cancelled_pairs: 0, refreshes: 0 }, needed: Vec::new() }) };
 }
 
 /// The wasted nodes recorded so far.
@@ -124,6 +133,30 @@ pub fn ordered_node(remaining: u32) {
         stats.ordered_nodes += 1;
         stats.ordered_by_depth[depth_index(remaining)] += 1;
     });
+}
+
+/// An update applied `added` and `removed` rows to one perspective: the counts, and the pairs of a
+/// row in both (each row matched once). Quadratic, for counting, never in a real build.
+pub fn update_rows(added: &[usize], removed: &[usize]) {
+    let mut matched = vec![false; removed.len()];
+    let mut pairs = 0;
+    for row in added {
+        if let Some(index) = (0..removed.len()).find(|&index| !matched[index] && removed[index] == *row) {
+            matched[index] = true;
+            pairs += 1;
+        }
+    }
+    STATE.with(|state| {
+        let stats = &mut state.borrow_mut().stats;
+        stats.updated_perspectives += 1;
+        stats.update_rows += (added.len() + removed.len()) as u64;
+        stats.cancelled_pairs += pairs;
+    });
+}
+
+/// An update refreshed one perspective instead.
+pub fn refreshed() {
+    STATE.with(|state| state.borrow_mut().stats.refreshes += 1);
 }
 
 /// An update wrote the accumulator slot `slot`.
@@ -197,6 +230,9 @@ mod tests {
         cutoff(false, 5, true);
         waste(7, 40, true);
         waste(30, 2, false); // deeper than the table: the last entry
+        update_rows(&[5, 7, 9], &[7, 3]); // 7 both ways: one pair
+        update_rows(&[4, 4], &[4]); // one 4 matched, the other not
+        refreshed();
         assert_eq!(wasted_nodes(), 42);
         let mut ordered_by_depth = [0; DEPTHS];
         ordered_by_depth[2] = 1;
@@ -221,7 +257,11 @@ mod tests {
                 wasted_nodes: 42,
                 wasted_before_quiet: 40,
                 ordered_by_depth,
-                wasted_by_depth
+                wasted_by_depth,
+                updated_perspectives: 2,
+                update_rows: 8,
+                cancelled_pairs: 2,
+                refreshes: 1
             }
         );
     }

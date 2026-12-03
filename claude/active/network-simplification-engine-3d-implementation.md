@@ -1,0 +1,94 @@
+# Network simplification, step 3d: the implementation plan
+
+The design: network-simplification-engine-3d.md. This plan covers 3d.1, the measurements; each
+option after it gets its own section here once 3d.1 has ranked them.
+
+## Step 3d.1: measure
+
+### `network_bench --search <depth>`
+
+The bench positions (`bench_positions::POSITIONS`) searched to `depth`, one thread, a fresh TT per
+position, through `bench::bench_at_depth` as `fattorini bench` does, with the network the bench
+measures (random v1, or a `.nnue`). Prints nodes, seconds and nodes a second per network. Without
+`--search`, the bench is unchanged.
+
+Under `--features node-stats`, after each network's search, the calling thread's `node_stats::take`:
+
+- **Per node:** updates, evaluations, evaluations of a position the TT held, quiescence nodes.
+- **Updates:** the share never read by any evaluation (`needed_updates` against `updates`).
+- **Per update, new counters:** rows applied (added plus removed, one perspective's mean), the
+  perspectives refreshed instead (a king crossing a bucket or the mirror), and the pairs of one row
+  both added and removed in one update (option C's saving).
+
+### The new counters
+
+`node_stats` gains `update_rows`, `cancelled_rows` and `refreshes`, counted in
+`accumulator::update` under `#[cfg(feature = "node-stats")]`, from the scratch it already fills:
+for each perspective not refreshed, its added and removed counts, and the rows in both lists (a
+quadratic match over at most `MAX_ROWS`, for counting, never in a real build). A refreshed
+perspective counts one refresh.
+
+**Test:** `node_stats`' own test extended with the new fields; and in `accumulator`'s tests, under
+the feature, a rook moving between two rooks (a3 to a5, rooks a1 and a8) counts its two cancelled
+x-ray pairs per perspective, a lone king step none, as the deleted `cancelled_pairs` test did.
+
+### The runs (the developer, any idle machine)
+
+```
+cargo bench --bench network_bench -- --search 12
+```
+
+```
+cargo bench --bench network_bench --features node-stats -- --search 12
+```
+
+Then a samply profile of the first, on halfk v1. Depth 12, not 16: random weights grow broad trees,
+and 16 would take long on 49 positions; the parent design's depth 16 is for the candidate.
+
+### Then
+
+The ranking in network-simplification-engine-3d.md revised from the ratios and the profile, logged
+below, before any option is planned.
+
+## Run log
+
+**2026-12-03, 3d.1 written** (not yet compiled): the counters `updated_perspectives`, `update_rows`,
+`cancelled_pairs`, `refreshes`; `network_bench --search`. The cancelled-pairs test runs only under
+`--features node-stats`.
+
+**2026-12-03, 3d.1 measured** (random weights). Depth 12 never finished on halfk: its random head
+(weights within ±0.5 on 1,024 inputs) makes the evaluation jump between neighbouring positions, the
+move ordering fails and the tree explodes (depth 6: 1.93M nodes against psq's 0.22M). A node's cost
+is the code's, so depth 8, which both finish:
+
+| | nodes | nodes a second | ns a node |
+|---|---|---|---|
+| psq v1, depth 8 | 1,335,607 | 1,444,379 | 692 |
+| halfk v1, depth 8 | 16,250,333 | 907,230 | 1,102 |
+| psq v1, depth 12 | 22,011,501 | 1,749,678 | 572 |
+
+Under `node-stats` (slower, its counting included):
+
+| | updates a node | evaluations a node | TT held | never read | rows a perspective | cancelled pairs | refreshes |
+|---|---|---|---|---|---|---|---|
+| psq v1 | 0.964 | 0.872 | 5.3% | 3.4% | 14.65 | 0.69 | 0.0% |
+| halfk v1 | 0.967 | 0.834 | 2.5% | 4.1% | 15.03 | 0.67 | 6.7% |
+
+**Read:** a node pushes and evaluates almost every time. With the call costs of `network_bench`,
+halfk's network is about `0.967 x 311 + 0.834 x 330 = 576 ns` of its 1,102, and psq's
+`0.964 x 183 + 0.872 x 28 = 200 ns` of its 692: the rest, about 500 ns in both, is the search
+outside the network, the whole 2M budget by itself. The ratios come from random trees; the rows
+and pairs a perspective depend on the moves, not the weights, so those should hold.
+
+**The ranking revised** (network-simplification-engine-3d.md):
+
+1. **A, the sparse first hidden layer:** halfk's evaluation is about 275 ns a node, the largest
+   network item. Its saving is measured on a candidate (the zero share).
+2. **The search outside the network, about 500 ns a node:** new to the design. The profile places
+   it: move generation, the picker, the TT, the refresh cache's refreshes (6.7% of halfk's
+   perspectives).
+3. **C, cancelled pairs:** 0.67 pairs of about 15 rows, about 9% of the push's rows, about 25 ns a
+   node. Small.
+4. **B, lazy updates:** 4.1% of updates never read, about 12 ns a node. Small.
+5. **D, the TT's evaluation:** 2.5% to 5.3% of evaluations. Small; skipped unless the profile or a
+   candidate says otherwise.
