@@ -7,6 +7,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// `config.yml` (`engine_options`), pins each game's engine to its own physical cores
 /// (`core_pinning.rs`). `about` says what the build embeds; `licenses` prints Fattorini's license
 /// and the third-party notices a release embeds. `pawn-scale` measures a network's pawn.
+/// `threat-fit <network.nnue> [<plies>]` measures whether its accumulator sums fit `i16`.
 /// `translate-tune` converts a player's old, classical tune files into its network's unit. `bench` searches a fixed set of positions and prints `<n> nodes <n> nps`
 /// last (`bench::bench`); `bench <depth>` searches them to that depth instead of the default.
 /// `bench-network <network> [<depth>] [--set <name>=<value>]...` benches a network file instead.
@@ -22,6 +23,14 @@ fn main() {
         ["--lichess"] => fattorini::uci::run(true),
         ["about"] => about(),
         ["licenses"] => licenses(),
+        ["threat-fit", path] => threat_fit(path, THREAT_FIT_PLIES),
+        ["threat-fit", path, plies] => match plies.parse::<usize>() {
+            Ok(plies) => threat_fit(path, plies),
+            Err(_) => {
+                eprintln!("fattorini threat-fit: the plies must be a number, not {plies}");
+                std::process::exit(2);
+            }
+        },
         ["pawn-scale"] => pawn_scale(None),
         ["pawn-scale", path] => pawn_scale(Some(path)),
         ["translate-tune", player] => translate_tune(player),
@@ -43,7 +52,7 @@ fn main() {
             }
         },
         _ => {
-            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--set <name>=<value>]... | fattorini tm-probe [<depth>]");
+            eprintln!("usage: fattorini [--lichess] | fattorini about | fattorini licenses | fattorini pawn-scale [<network>] | fattorini threat-fit <network.nnue> [<plies>] | fattorini translate-tune <player> | fattorini bench [<depth>] | fattorini bench-network <network> [<depth>] [--set <name>=<value>]... | fattorini tm-probe [<depth>]");
             std::process::exit(2);
         }
     }
@@ -172,6 +181,33 @@ fn licenses() {
 /// percent, as the engine measures it at load to translate its untuned defaults (`pawn_scale::measure_label_percent`):
 /// `network` a `.nnue` file or a player's name (`<config>-g<g>-a<n>`, any `@<tuning>` ignored, the
 /// pawn being the network's), else the embedded one. A material pawn up reads as that many centipawns.
+/// Random plies `threat-fit` walks from each of the pawn scale's positions: with its 10,000
+/// positions, about 300,000 in all.
+const THREAT_FIT_PLIES: usize = 30;
+
+/// `fattorini threat-fit`: the largest true accumulator lane of the network at `path` over the pawn
+/// scale's positions and `plies` random plies from each, against `i16::MAX`. Typed threats wrap in
+/// the accumulator, exact only while every true sum fits, and the quantization does not bound them.
+fn threat_fit(path: &str, plies: usize) {
+    use fattorini::network::{file, fit, pawn_scale, quantized::Quantized};
+
+    let quantized = std::fs::read(path)
+        .map_err(|error| format!("{path}: {error}"))
+        .and_then(|bytes| file::read(&bytes).map_err(|error| format!("{path}: {error}")))
+        .and_then(|network| Quantized::from(&network).map_err(|error| format!("{path}: {error}")))
+        .unwrap_or_else(|error| {
+            eprintln!("{error}");
+            std::process::exit(1);
+        });
+    let boards = fit::walk(pawn_scale::boards(), plies);
+    let fit = fit::measure(&quantized, &boards);
+    let limit = i16::MAX as i32;
+    println!("{path}: {}, shift {}", quantized.architecture.notation(), quantized.shift);
+    println!("{} positions, both perspectives", fit.positions);
+    println!("largest lane {} of {limit}: {:.1}%", fit.largest, 100.0 * fit.largest as f64 / limit as f64);
+    println!("lanes past i16: {}", fit.overflowing);
+}
+
 fn pawn_scale(network: Option<&str>) {
     let path = network.map(|network| {
         if network.ends_with(".nnue") {

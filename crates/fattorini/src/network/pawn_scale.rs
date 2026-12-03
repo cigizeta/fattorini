@@ -28,8 +28,9 @@ const POSITIONS: &str = include_str!("../pawn_scale_positions.txt");
 const LABEL_SCALE_MIN: f64 = 0.25;
 const LABEL_SCALE_MAX: f64 = 10.0;
 
-/// `POSITIONS` parsed, once per process: every network load measures on them.
-fn boards() -> &'static [Board] {
+/// `POSITIONS` parsed, once per process: every network load measures on them, and `threat-fit`
+/// walks from them.
+pub fn boards() -> &'static [Board] {
     static BOARDS: std::sync::OnceLock<Vec<Board>> = std::sync::OnceLock::new();
     BOARDS.get_or_init(|| {
         POSITIONS

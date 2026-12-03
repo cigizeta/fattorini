@@ -128,3 +128,12 @@ weights, so a trained network's sparsity is not in it):
 spends more than that on the network alone where a node both updates and evaluates. Its evaluation
 is nearly all the dense `1,024 -> 16` layer, where the sparse kernels deleted here would act on a
 trained network's zeros; the push is the typed threats' rows.
+
+**2026-12-03, 3c.4's measured fit written** (not yet compiled): a subcommand rather than an ignored
+test, `bin/fattorini threat-fit <network.nnue> [<plies>]` (`network/fit.rs`): each of the pawn
+scale's 10,000 positions and 30 random legal plies from each, about 300,000 positions, both
+perspectives, every lane summed in `i32` from scratch; the largest against `i16::MAX`, and the lanes
+past it. The positions are compiled in, so it runs wherever a candidate is. Its test: on a random
+network that fits, the accumulator's refresh is the true sum wrapped. Decision rule, set before
+measuring: below 70% of `i16::MAX`, the attempts resume their round robins; above, the shift is
+revisited first.
