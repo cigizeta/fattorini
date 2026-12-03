@@ -38,6 +38,7 @@ mod freeze;
 mod history;
 mod lease;
 mod net_config;
+mod network_batch;
 mod nnue_network;
 mod opening_book;
 mod pesto;
