@@ -67,12 +67,6 @@ fn add_row(quantized: &Quantized, sums: &mut [i16], row: usize) {
     }
 }
 
-fn subtract_row(quantized: &Quantized, sums: &mut [i16], row: usize) {
-    for (sum, weight) in sums.iter_mut().zip(quantized.row(row)) {
-        *sum = sum.wrapping_sub(*weight);
-    }
-}
-
 /// The rows one update adds and removes, a perspective: fixed arrays, reused, owned by the search
 /// thread.
 pub struct Scratch {
@@ -197,6 +191,9 @@ pub struct RefreshCache {
     entries: Vec<Entry>,
     /// The rows a refresh adds after the pieces: the state and the typed threats.
     rows: Vec<u32>,
+    /// The rows a refresh's pass adds and removes, reused.
+    added: Vec<usize>,
+    removed: Vec<usize>,
 }
 
 impl RefreshCache {
@@ -206,7 +203,7 @@ impl RefreshCache {
             Core::Halfk(layout) => layout.buckets(),
         };
         let entry = Entry { sums: quantized.bias.clone(), pieces: [Bitboard::EMPTY; 12] };
-        RefreshCache { entries: vec![entry; 2 * buckets * 2], rows: Vec::new() }
+        RefreshCache { entries: vec![entry; 2 * buckets * 2], rows: Vec::new(), added: Vec::new(), removed: Vec::new() }
     }
 
     /// `perspective`'s sums of `board`, into `sums`: the cached entry of its view brought to the
@@ -216,31 +213,38 @@ impl RefreshCache {
         let view = king_view(architecture, board, perspective);
         let buckets = self.entries.len() / 4;
         let entry = &mut self.entries[((perspective as usize) * buckets + view.bucket) * 2 + usize::from(view.mirrored)];
+        // Every row goes through the update's own vectorized kernel, in two passes: the entry
+        // brought to the board's pieces (into `sums`, then copied back to the entry, since the
+        // kernel's child and parent are distinct), then the state and threat rows on top. A
+        // scalar loop a row here was about 9% of a halfk search (samply, 2026-12-03).
+        self.added.clear();
+        self.removed.clear();
         let mut index = 0;
         for color in [Color::White, Color::Black] {
             for piece_type in PieceType::ALL {
                 let piece = Piece::new(color, piece_type);
                 let (before, now) = (entry.pieces[index], board.bitboard(piece));
                 for square in (before & !now).squares() {
-                    subtract_row(quantized, &mut entry.sums, piece_row(architecture, view, perspective, piece, square));
+                    self.removed.push(piece_row(architecture, view, perspective, piece, square));
                 }
                 for square in (now & !before).squares() {
-                    add_row(quantized, &mut entry.sums, piece_row(architecture, view, perspective, piece, square));
+                    self.added.push(piece_row(architecture, view, perspective, piece, square));
                 }
                 entry.pieces[index] = now;
                 index += 1;
             }
         }
-        sums.copy_from_slice(&entry.sums);
+        update_i16_avx2(sums, &entry.sums, &quantized.table, &self.added, &self.removed);
+        entry.sums.copy_from_slice(sums);
         self.rows.clear();
         let en_passant = board.en_passant_square().map(|square| square.file() as u8);
         push_state_rows(architecture, board.castling_rights(), en_passant, perspective, view, &mut self.rows);
         if architecture.threats {
             full_threats::push_rows_from(board, perspective, architecture.rows().threat_row(), view.mirrored, &mut self.rows);
         }
-        for &row in &self.rows {
-            add_row(quantized, sums, row as usize);
-        }
+        self.added.clear();
+        self.added.extend(self.rows.iter().map(|&row| row as usize));
+        update_i16_avx2(sums, &entry.sums, &quantized.table, &self.added, &[]);
     }
 }
 

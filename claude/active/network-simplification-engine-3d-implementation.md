@@ -137,3 +137,11 @@ self time: the apply step's loads 6.8%, `sub_epi16` 6.0%, `add_epi16` 5.0% (`upd
 5.6% in all); `dpbusd` 2.6%. `accumulator::update` is 50% of the search. The order: 3d.3, the
 refresh vectorized; then the update's threat changes (about 15%); then the apply step's memory wait
 (21%); then the sparse first layer (about 8%, on a candidate).
+
+**2026-12-03, 3d.3 written** (not yet compiled): `RefreshCache::refresh` applies the entry's piece
+diffs in one `update_i16_avx2` call (into `sums`, copied back to the entry, since the kernel's child
+and parent are distinct slices), then the state and threat rows in a second; `subtract_row` gone.
+
+**2026-12-03, 3d.3 measured:** halfk's push 313 to 295 ns (-6%), its evaluation 264 ns (noise
+against 251); `--search 8` 980,517 to 1,021,915 nodes a second (+4%), the node count unchanged
+(16,250,333). psq unchanged (it never refreshes): push 183 ns, 1,452,516 nodes a second.
