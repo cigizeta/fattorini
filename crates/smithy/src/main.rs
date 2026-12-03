@@ -39,6 +39,7 @@ mod history;
 mod lease;
 mod net_config;
 mod network_batch;
+mod network_model;
 mod nnue_network;
 mod opening_book;
 mod pesto;

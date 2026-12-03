@@ -174,3 +174,23 @@ and halfk 10 without threats' rows, side to move first; labels and sets; the den
 32,768 positions on halfk 32 with threats, past where flat indices overflow. Corrected from the
 plan: halfk 32 with threats (130,012 training rows) at a test batch of 16,384 is 2.13 billion, just
 under `i32::MAX`, so the old packing fit today, but only up to about 16,500 positions.
+Tests and clippy clean, committed and pushed (the developer).
+
+**2026-12-03, step 2c written** (not yet compiled): `crates/smithy/src/network_model.rs`, beside
+`nnue_network.rs`. Three changes from the plan:
+
+- **One head representation:** every layer one tensor `[sets, out, in]`, `sets = 1` without piece
+  counts, so one code path, not `nn::Linear`s for one case and gathers for the other. Names
+  `head.layer{i}.weight/bias` and `head.output.weight/bias`, no set number in them; the export
+  slices each set.
+- **One start rule for both cores:** the transform drawn for a fan-in of 4,876 (the old psq_threats
+  width, the champion's start's), not at its own training rows, then halfk's piece rows and every
+  typed threat row zeroed, their factors carrying them. Psq's piece rows have no factor and stay
+  drawn.
+- **Weight bounds: the transform's alone.** The head's quantization is step 3's to decide; the
+  champion's halfk head was not bounded either.
+
+Tests: every variant's output shape and parameter names; the sparse transform equal to the dense
+matmul, values and gradients, for psq_v1's, halfk_v1's and the pairwise 10-bucket shapes; piece
+counts reading and training only each position's set; one set without them; a fresh network's
+factorised start, block by block.
