@@ -71,4 +71,9 @@ step 1 1,123,799, step 2 1,157,070. With the runs before: **step 1 1.124M and 1.
 1.142M, 1.157M and 1.162M**, the ranges apart; means 1.128M against 1.154M, **+2.3%**, about 20 ns a
 node (887 to 867). Kept.
 
-**2026-12-03, step 3a written** (not yet compiled).
+**2026-12-03, step 3a written**, tests and clippy clean, committed with this plan, its design and
+typed-threats-graft.md, until then untracked (the developer). **Its A/B, interleaved by `git
+stash`** (step 2 then 3a, two cycles): step 2 1,139,434 and 1,092,491, step 3a 1,162,784 and
+1,161,396. 3a ahead in both pairs and steady at 1.162M; step 2's five runs since its commit range
+1.092M to 1.162M, so the gain is at most about 2% and may be under 1%. Kept: no slower, and simpler.
+The graft now about 1.16M nodes/s, 73% of the champion's 1.59M.
