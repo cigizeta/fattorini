@@ -74,3 +74,22 @@ refreshes in search (its view never changes) but the same function serves the ro
 The search and every consumer, loading, the deletions (3c); speed (3d).
 
 ## Run log
+
+**2026-12-03, 3b.1 to 3b.3 written** (not yet compiled): `network/changes.rs` and
+`network/accumulator.rs`. Changes from the plan:
+
+- **No `PieceChanges::between`:** a null move changes no piece (`PieceChanges::none()`), only the
+  side to move and the en passant file, which the state rows' difference already covers; and the
+  tests' oracle is a refresh from scratch, not a board difference.
+- The update's apply is already the SIMD kernel (`simd::update_i16_avx2`, wrapping), so oracle 1
+  checks it against the scalar refresh directly. The refresh cache's piece rows are applied scalar
+  for now (3d's to speed up if the profile asks).
+- Not yet: 3b.4's SIMD evaluation (the activations, the head's `i8` dots), next.
+
+Test: every variant (psq and halfk 8 with threats, psq and halfk 10 without, halfk 32 with), 6
+positions (castling both ways, en passant, promotions, kings far apart) times 4 random games of 60
+plies, a null move every ninth ply when not in check: every update equal to a refresh from scratch,
+every root through the cache equal too; the most rows one perspective changed printed.
+
+First run: 1,416 plies a variant, every update equal to its refresh. At most 31 rows a perspective
+in one update with typed threats, 6 without, far under `MAX_ROWS` (272).

@@ -8,10 +8,14 @@
 //! - `reference`: the evaluation in plain `f32`, the oracle the trainer and the engine are tested against.
 //! - `quantized`: a file's network as the engine computes with it, quantized at load.
 //! - `evaluate`: the quantized evaluation, step by step in integers.
+//! - `changes`: the pieces a move changes.
+//! - `accumulator`: both perspectives' sums, refreshed (through the refresh cache) and updated.
 //!
 //! Until the trainer and the engine switch to this module, the older network code (`features`'
 //! feature sets, `nnue`'s kinds) runs beside it, unchanged.
 
+pub mod accumulator;
+pub mod changes;
 pub mod evaluate;
 pub mod file;
 pub mod header;
