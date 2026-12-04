@@ -83,5 +83,25 @@ not: its profile overstates the apply step. Step 3 done.
 ## Step 4: the attempts
 
 - halfk v1 and psq v1 restarted from scratch on the new set (the old attempts purged 2026-12-04).
+- The old set's bounded attempt, read before its purge (2026-12-04): test loss 0.621608 at round 9,
+  112 s a round; the nearest reference for the new attempt's round 9.
 - The loss against the notes' readings of the unbounded halfk run (rounds 9 to 13: 0.621052; 27 to
   31: 0.619212; round 40: 0.618593); then speed on an exported round, then the arena.
+
+**Under way (2026-12-04):** `lc0-halfk-v1-a1` started on the new set, 592 rounds, about 14 hours.
+Readings: 85.4 s a round (against 112 s, -24%: 82,540 training rows against 113,116); test loss
+0.622293 at round 9 (0.0007 above the old set's 0.621608), 0.621356 at round 15, still falling.
+psq v1 not started: it follows halfk on the training machine.
+
+**Next, when a1 finishes:**
+
+- Read the final round's test loss against the notes' readings above.
+- Speed: export the final round, `network_bench --search 12` on our 49 positions against
+  Stockfish's 1,591,155 nodes a second (this machine, one thread, depth 12).
+- **Elo: a1 against release 2026.11.0** (the developer, 2026-12-04), the decision on the new set.
+  Not in the arena: no backward compatibility, today's engine cannot load 2026.11.0's network.
+  Two binaries over UCI instead: the released `.exe` (its network built in) against today's build
+  with a1 exported, through cutechess-cli as in release-checks.md, under ccrl-conditions.md's time
+  control and openings. Before it: a match plan in `claude/active/`, time control and game count
+  (SPRT or fixed with an error margin) agreed with the developer.
+- Then psq v1 from scratch.
