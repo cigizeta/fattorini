@@ -62,6 +62,24 @@ refused by its transform's size (`file.rs`).
   exact: different networks).
 - The profile again (samply), for the enumeration's and the apply step's new shares.
 
+**Measured 2026-12-04**, `network_bench --search 12 halfk`, random networks, one idle machine:
+
+| | before (a0cd851) | after |
+|---|---|---|
+| nodes a second | 1,320,393 (one run) | 1,406,796, 1,409,060, 1,368,275 (mean 1,394,710) |
+| rows a updated perspective | 14.85 | 11.50 (-22.6%) |
+| cancelled pairs | 0.63 | 0.50 |
+| refreshes | 7.2% | 6.0% |
+| updates never read | 4.0% | 4.5% |
+| nodes to depth 12 | 365,066,327 | 101,093,684 |
+
+About +5.6% nodes a second. Not exact: the random networks differ, so the trees differ (3.6 times
+the nodes before, and 0.89 against 0.68 quiescence nodes a node). The profile (samply, the same bench, self time): copies (`copy_nonoverlapping`) 10%, `dpbusd`
+8.1%, `sll` 6.6%, sub 4.4%, add 4.3%; the threat enumeration about 7% (`row` 2.6%,
+`Bitboard::next` 2.6%, slider attacks 2.2%), against about 10% before. The `sll` share means the
+random network sits above shift 0, so it takes the shifted path a trained network (shift 0) does
+not: its profile overstates the apply step. Step 3 done.
+
 ## Step 4: the attempts
 
 - halfk v1 and psq v1 restarted from scratch on the new set (the old attempts purged 2026-12-04).

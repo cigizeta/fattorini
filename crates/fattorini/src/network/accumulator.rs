@@ -116,11 +116,12 @@ pub fn update(
         let index = perspective as usize;
         let view = king_view(architecture, child_board, perspective);
         views[index] = view;
-        if view != king_view(architecture, parent_board, perspective) {
-            cache.refresh(quantized, child_board, perspective, &mut child.sums[index]);
+        let parent_view = king_view(architecture, parent_board, perspective);
+        if view != parent_view {
+            let _rows = cache.refresh(quantized, child_board, perspective, &mut child.sums[index]);
             refreshed[index] = true;
             #[cfg(feature = "node-stats")]
-            crate::node_stats::refreshed();
+            crate::node_stats::refreshed(view.mirrored != parent_view.mirrored, _rows.0, _rows.1);
             continue;
         }
         for &(piece, square, added) in changes.entries() {
@@ -213,7 +214,9 @@ impl RefreshCache {
 
     /// `perspective`'s sums of `board`, into `sums`: the cached entry of its view brought to the
     /// board's pieces, then the state and typed threat rows, which depend on more than the bucket.
-    pub fn refresh(&mut self, quantized: &Quantized, board: &Board, perspective: Color, sums: &mut [i16]) {
+    /// Returns the piece rows the cache applied (added plus removed) and the threat rows added, for
+    /// node-stats.
+    pub fn refresh(&mut self, quantized: &Quantized, board: &Board, perspective: Color, sums: &mut [i16]) -> (usize, usize) {
         let architecture = &quantized.architecture;
         let view = king_view(architecture, board, perspective);
         let buckets = self.entries.len() / 4;
@@ -241,6 +244,7 @@ impl RefreshCache {
         }
         let tables = quantized.tables();
         update_avx2(sums, &entry.sums, tables, RowChanges { added: &self.added, removed: &self.removed }, RowChanges::NONE);
+        let piece_rows = self.added.len() + self.removed.len();
         entry.sums.copy_from_slice(sums);
         self.rows.clear();
         let en_passant = board.en_passant_square().map(|square| square.file() as u8);
@@ -254,6 +258,7 @@ impl RefreshCache {
         self.added.extend(self.rows.iter().map(|&row| row as usize));
         let (wide, narrow) = self.added.split_at(state);
         update_avx2(sums, &entry.sums, tables, RowChanges { added: wide, removed: &[] }, RowChanges { added: narrow, removed: &[] });
+        (piece_rows, narrow.len())
     }
 }
 

@@ -62,6 +62,12 @@ pub struct NodeStats {
     pub cancelled_pairs: u64,
     /// Perspectives an update refreshed instead, its king's view changed.
     pub refreshes: u64,
+    /// Of `refreshes`, those whose king view flipped its mirror (the rest changed the bucket
+    /// alone, where the threat rows could be carried over); and the rows all refreshes applied:
+    /// the cache's piece rows (added plus removed), and the threat rows added from scratch.
+    pub mirror_refreshes: u64,
+    pub refresh_piece_rows: u64,
+    pub refresh_threat_rows: u64,
     /// The first hidden layer's `u8` inputs an evaluation read, those zero, and its blocks of four
     /// all zero, in file order: the unit a sparse first layer would skip.
     pub first_layer_inputs: u64,
@@ -83,7 +89,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], updated_perspectives: 0, update_rows: 0, cancelled_pairs: 0, refreshes: 0, first_layer_inputs: 0, zero_inputs: 0, zero_blocks: 0 }, needed: Vec::new() }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { stats: NodeStats { updates: 0, needed_updates: 0, evaluations: 0, evaluations_with_tt_entry: 0, quiescence_nodes: 0, ordered_nodes: 0, tt_cutoffs: 0, first_cutoffs: 0, later_cutoffs: 0, later_places: 0, first_quiet_cutoffs: 0, later_quiet_cutoffs: 0, wasted_nodes: 0, wasted_before_quiet: 0, ordered_by_depth: [0; DEPTHS], wasted_by_depth: [0; DEPTHS], updated_perspectives: 0, update_rows: 0, cancelled_pairs: 0, refreshes: 0, mirror_refreshes: 0, refresh_piece_rows: 0, refresh_threat_rows: 0, first_layer_inputs: 0, zero_inputs: 0, zero_blocks: 0 }, needed: Vec::new() }) };
 }
 
 /// The wasted nodes recorded so far.
@@ -159,9 +165,16 @@ pub fn update_rows(added: &[usize], removed: &[usize]) {
     });
 }
 
-/// An update refreshed one perspective instead.
-pub fn refreshed() {
-    STATE.with(|state| state.borrow_mut().stats.refreshes += 1);
+/// An update refreshed one perspective instead: its mirror flipped when `mirror_flipped`, the cache
+/// applied `piece_rows`, and `threat_rows` were added from scratch.
+pub fn refreshed(mirror_flipped: bool, piece_rows: usize, threat_rows: usize) {
+    STATE.with(|state| {
+        let stats = &mut state.borrow_mut().stats;
+        stats.refreshes += 1;
+        stats.mirror_refreshes += u64::from(mirror_flipped);
+        stats.refresh_piece_rows += piece_rows as u64;
+        stats.refresh_threat_rows += threat_rows as u64;
+    });
 }
 
 /// The zero bytes of `inputs`, and its blocks of four all zero (a short last block never counts).
@@ -265,7 +278,8 @@ mod tests {
         waste(30, 2, false); // deeper than the table: the last entry
         update_rows(&[5, 7, 9], &[7, 3]); // 7 both ways: one pair
         update_rows(&[4, 4], &[4]); // one 4 matched, the other not
-        refreshed();
+        refreshed(true, 3, 40);
+        refreshed(false, 2, 50);
         assert_eq!(wasted_nodes(), 42);
         let mut ordered_by_depth = [0; DEPTHS];
         ordered_by_depth[2] = 1;
@@ -294,7 +308,10 @@ mod tests {
                 updated_perspectives: 2,
                 update_rows: 8,
                 cancelled_pairs: 2,
-                refreshes: 1,
+                refreshes: 2,
+                mirror_refreshes: 1,
+                refresh_piece_rows: 5,
+                refresh_threat_rows: 90,
                 first_layer_inputs: 0,
                 zero_inputs: 0,
                 zero_blocks: 0

@@ -111,7 +111,15 @@ fn random_network(core: Core, embedding_dim: usize, hidden: Vec<usize>) -> Netwo
         transform_output: TransformOutput::Screlu,
         head: Head { hidden, piece_counts: false },
     };
-    Network::from_bytes(&file::write(&random(architecture, 1)), "random").unwrap_or_else(|problem| panic!("{problem}"))
+    let mut network = random(architecture, 1);
+    // A trained network quantizes at shift 0, and its threat rows are added unshifted; the random
+    // one's small weights would allow a larger shift, and its profile would carry a shift a trained
+    // network never pays (6.6% of a halfk search, samply, 2026-12-04). One weight of 100, too large
+    // for `i16` above shift 0 (`255 << 1` times 100), pins it, on row 0: a pawn on the first rank,
+    // never active, so the network is the same function, only quantized more coarsely (node counts
+    // differ from the benches before 2026-12-04).
+    network.table[0] = 100.0;
+    Network::from_bytes(&file::write(&network), "random").unwrap_or_else(|problem| panic!("{problem}"))
 }
 
 /// `fattorini bench`'s searches to `depth` with `network`: nodes a second, and under the
@@ -135,6 +143,12 @@ fn search(name: &str, network: &Network, depth: u32) {
             stats.update_rows as f64 / stats.updated_perspectives.max(1) as f64,
             stats.cancelled_pairs as f64 / stats.updated_perspectives.max(1) as f64,
             share(stats.refreshes, stats.refreshes + stats.updated_perspectives));
+        if stats.refreshes > 0 {
+            let per_refresh = |count: u64| count as f64 / stats.refreshes as f64;
+            println!("  per refresh: {:.2} piece rows, {:.2} threat rows; {:.1}% flipped the mirror; threat rows {:.1}% of all rows",
+                per_refresh(stats.refresh_piece_rows), per_refresh(stats.refresh_threat_rows), share(stats.mirror_refreshes, stats.refreshes),
+                share(stats.refresh_threat_rows, stats.refresh_threat_rows + stats.refresh_piece_rows + stats.update_rows));
+        }
         if stats.first_layer_inputs > 0 {
             println!("  first layer inputs: {:.1}% zero, {:.1}% all-zero blocks of 4",
                 share(stats.zero_inputs, stats.first_layer_inputs), share(4 * stats.zero_blocks, stats.first_layer_inputs));
