@@ -14,6 +14,28 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
 
 ## 2026-12-04: next session starts here
 
+**Nodes a second, after Stockfish's threat set (the developer: "do not forget the other candidate
+optimizations").** Profile at shift 0 (samply, `network_bench --search 12 halfk`, random network,
+2026-12-04, totals): the accumulator update 50% of the search (the kernel `update_avx2` 27%, of which
+`i8` threat row loads 8.7%, add 6.1%, sub 5.8%; the threat walk `for_each_move_change` 14%;
+`RefreshCache::refresh` 7.2%), the evaluation 23% (`dots_i8_8` 10%), the move picker 5.1%. Baseline
+1,514,512 nodes a second. Done today: the set (+5.6%), threat refresh closed (threat-refresh.md),
+lazy updates closed (-4.4%, lazy-updates-stockfish.md). Prefetching each threat row as the walk
+finds it (`_mm_prefetch`, its 8 lines): exact, but slower, reverted: 1,455,580, 1,471,486,
+1,465,223 against a fresh baseline of 1,453,865, 1,507,437, 1,507,355 (the first run after a build
+is slow on both sides: compare the later runs), about -2.6%; the hardware prefetcher and the
+out-of-order loads already hide what they can, and 8 prefetches a row cost more. Candidates, in
+order:
+
+1. **The threat walk (14%):** each change found once, but `row_of` run once a perspective; the
+   sink's two lookups could share the colour and type work, or Stockfish's way (the changes
+   collected in `do_move`, beside the attack bookkeeping) be read.
+2. **Refreshes (7.2% for 6.4% of perspectives):** every threat row of the board enumerated and
+   added again; option B's carry-over was judged not to pay (threat-refresh.md), but the
+   enumeration's own cost (`push_rows_from`) was not measured apart.
+3. **The evaluation (23%):** `dpbusd` near its floor; the first layer's 27.4% zero inputs, 0.5%
+   zero blocks of 4, leave sparsity little.
+
 **Decided (the developer, 2026-12-04): the threat inputs follow Stockfish's 59,808 rows** (no king
 as attacker or target, a pawn only on knights and rooks, one direction of same-type pairs; Gaia's set
 is the same, Reckless's 66,864 close), in place of our 90,384, every attack. A network change: a
