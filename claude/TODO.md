@@ -14,6 +14,19 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
 
 ## 2026-12-04: next session starts here
 
+**Purge on every other machine, before its next arena run:** psq v1's and halfk v1's attempts were
+purged here and on Drive (2026-12-04, for the restart with the `i8` bound). The arena reads a
+machine's own `data/networks/...` before Drive's (`arena/src/match_player.rs`), so a leftover copy
+would shadow the restarted `lc0-halfk-v1-a1`. On each, from the repository root, list:
+
+    ls -d data/networks/lc0-halfk-v1 data/networks/lc0-psq-v1 data/halfk-v1-r40.nnue 2>/dev/null
+
+and remove what it lists:
+
+    rm -rf data/networks/lc0-halfk-v1 data/networks/lc0-psq-v1 data/halfk-v1-r40.nnue
+
+Smithy writes attempts only on the training machine, so a copy elsewhere would be a manual one.
+
 **Decided (the developer, 2026-12-03): the trainer bounds the threat weights to `i8`, and halfk v1
 restarts from scratch with the bound** (i8-threat-rows.md, its status and measurements). So
 **do not resume halfk v1's round 40 run.** In order:

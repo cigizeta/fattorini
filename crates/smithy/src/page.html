@@ -201,7 +201,8 @@ function bar(done, total, reached = done) {
 // Every bar moves at every redraw, not only when a result arrives (the developer, 2026-11-26): it
 // shows what is done plus an estimate of the part under way, which never reaches the next real step,
 // so it never overshoots nor steps back when the result comes. The count in the text stays whole, a
-// fact; the percent and the ETA follow the bar. A training bar takes the round under way's live share
+// fact; the percent and the ETA follow the bar, but the training's percent counts finished rounds alone,
+// as its count (the developer, 2026-12-04). A training bar takes the round under way's live share
 // (`budgetProgress`); a bar of games, which say nothing until they end, estimates by time:
 // `underWay` below, capped at the work in play (`inPlay`).
 
@@ -212,8 +213,9 @@ function bar(done, total, reached = done) {
 //   {label}: {done} of {total} {unit} ({percent}), {pace}, elapsed {elapsed}, ETA about {eta}
 //
 // Each part only when known. `unit` a plural noun, or `bytes`. `position` (default `done`) is where
-// the bar and its percent stand, an estimate under way included; the percent rounded down, so only a
-// finished bar reads 100.0%. With no `total`, a `fraction` gives the percent alone and no bar. The
+// the bar and its percent stand, an estimate under way included; `percentAt`, where given, moves the
+// percent alone (the training's: whole rounds). The percent rounded down, so only a finished bar
+// reads 100.0%. With no `total`, a `fraction` gives the percent alone and no bar. The
 // ETA, unless given, is what is left at `perSecond`. `of` is `of max` for a cap, `about` for a
 // projected total.
 // Every unit a progress line counts, by its key (its plural, as the server sends it), as
@@ -245,7 +247,9 @@ function progressLine(p) {
   const count = (n) => unit === "bytes" ? bytes(Math.round(n)) : whole(Math.round(n));
   const known = p.total !== null && p.total !== undefined;
   const position = known ? Math.min(p.total, p.position ?? p.done) : null;
-  const fraction = known ? (p.total > 0 ? position / p.total : 1) : (p.fraction ?? null);
+  // The percent stands at `percentAt` when given (the training's: its whole rounds), else with the bar.
+  const at = known ? Math.min(p.total, p.percentAt ?? position) : null;
+  const fraction = known ? (p.total > 0 ? at / p.total : 1) : (p.fraction ?? null);
   const shown = fraction === null ? "" : percent(Math.floor(1000 * Math.min(1, fraction)) / 1000);
   // The noun follows the total: `0 of 1 game`, `3 of 8 games`.
   const counts = known && p.done !== null && p.done !== undefined
@@ -503,7 +507,9 @@ function budgetProgress(r, round = null) {
   // The rounds left counted from the round under way's progress, not its start, so the ETA falls at
   // every poll.
   return progressLine({
-    unit: "rounds", done: r.round, total, position: r.round + partial, perSecond, elapsed,
+    // The percent counts finished rounds alone, as the count does (the developer, 2026-12-04: the round
+    // under way in it confused the reader, "0 of 592 rounds (0.1%)"); the bar and the ETA still move.
+    unit: "rounds", done: r.round, total, position: r.round + partial, percentAt: r.round, perSecond, elapsed,
     ...(running ? {} : { eta: null }),
   });
 }
