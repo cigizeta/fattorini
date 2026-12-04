@@ -40,30 +40,48 @@ impl RowChanges<'_> {
 /// quiet move (one row added, one removed) and a capture (one added, two removed), get the row
 /// counts as constants, so their row loops unroll. The threat rows are `i8` for the same reason:
 /// half the bytes loaded (samply, 2026-12-03: the apply step a third of a halfk search).
+///
+/// A threat weight is shifted only when the shift is not 0, a version of the body each: a shift by
+/// a register's count is two micro-operations on every threat row's dependent chain, 8.2% of a halfk
+/// search's self time at shift 0, where it changes nothing (samply, 2026-12-04).
 pub(crate) fn update_avx2(child: &mut [i16], parent: &[i16], tables: Tables, wide: RowChanges, narrow: RowChanges) {
-    match (wide.added, wide.removed) {
-        (&[add], &[remove]) => update_blocks(child, parent, tables, &[add], &[remove], narrow),
-        (&[add], &[first, second]) => update_blocks(child, parent, tables, &[add], &[first, second], narrow),
-        _ => update_blocks(child, parent, tables, wide.added, wide.removed, narrow),
+    if tables.shift == 0 {
+        update_cases::<false>(child, parent, tables, wide, narrow);
+    } else {
+        update_cases::<true>(child, parent, tables, wide, narrow);
     }
 }
 
-/// Sixteen threat weights at `weights`, widened to `i16` and shifted left by `count`'s shift.
+/// `update_avx2`'s cases of constant row counts, for one choice of `SHIFTED`.
+#[inline(always)]
+fn update_cases<const SHIFTED: bool>(child: &mut [i16], parent: &[i16], tables: Tables, wide: RowChanges, narrow: RowChanges) {
+    match (wide.added, wide.removed) {
+        (&[add], &[remove]) => update_blocks::<SHIFTED>(child, parent, tables, &[add], &[remove], narrow),
+        (&[add], &[first, second]) => update_blocks::<SHIFTED>(child, parent, tables, &[add], &[first, second], narrow),
+        _ => update_blocks::<SHIFTED>(child, parent, tables, wide.added, wide.removed, narrow),
+    }
+}
+
+/// Sixteen threat weights at `weights`, widened to `i16`, and when `SHIFTED` shifted left by
+/// `count`'s shift.
 ///
 /// # Safety
 /// `weights` must point at 16 readable `i8`s.
 #[inline(always)]
-unsafe fn widened_16(weights: *const i8, count: std::arch::x86_64::__m128i) -> std::arch::x86_64::__m256i {
+unsafe fn widened_16<const SHIFTED: bool>(weights: *const i8, count: std::arch::x86_64::__m128i) -> std::arch::x86_64::__m256i {
     use std::arch::x86_64::{__m128i, _mm256_cvtepi8_epi16, _mm256_sll_epi16, _mm_loadu_si128};
 
-    unsafe { _mm256_sll_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128(weights as *const __m128i)), count) }
+    unsafe {
+        let widened = _mm256_cvtepi8_epi16(_mm_loadu_si128(weights as *const __m128i));
+        if SHIFTED { _mm256_sll_epi16(widened, count) } else { widened }
+    }
 }
 
 /// `update_avx2`'s body, inlined into each of its cases so that a constant row count unrolls. Its
 /// loops index the lanes by `k`, which also offsets each pointer: an iterator would hide that.
 #[inline(always)]
 #[allow(clippy::needless_range_loop)]
-fn update_blocks(
+fn update_blocks<const SHIFTED: bool>(
     child: &mut [i16], parent: &[i16], tables: Tables, wide_added: &[usize], wide_removed: &[usize], narrow: RowChanges,
 ) {
     use std::arch::x86_64::{__m256i, _mm256_add_epi16, _mm256_loadu_si256, _mm256_storeu_si256, _mm256_sub_epi16, _mm_cvtsi32_si128};
@@ -102,13 +120,13 @@ fn update_blocks(
             for &row in narrow.removed {
                 let weights = narrow_at(row, offset);
                 for k in 0..BLOCK {
-                    lanes[k] = _mm256_sub_epi16(lanes[k], widened_16(weights.add(16 * k), count));
+                    lanes[k] = _mm256_sub_epi16(lanes[k], widened_16::<SHIFTED>(weights.add(16 * k), count));
                 }
             }
             for &row in narrow.added {
                 let weights = narrow_at(row, offset);
                 for k in 0..BLOCK {
-                    lanes[k] = _mm256_add_epi16(lanes[k], widened_16(weights.add(16 * k), count));
+                    lanes[k] = _mm256_add_epi16(lanes[k], widened_16::<SHIFTED>(weights.add(16 * k), count));
                 }
             }
             for k in 0..BLOCK {
@@ -128,10 +146,10 @@ fn update_blocks(
                 lanes = _mm256_add_epi16(lanes, _mm256_loadu_si256(wide_at(row, offset) as *const __m256i));
             }
             for &row in narrow.removed {
-                lanes = _mm256_sub_epi16(lanes, widened_16(narrow_at(row, offset), count));
+                lanes = _mm256_sub_epi16(lanes, widened_16::<SHIFTED>(narrow_at(row, offset), count));
             }
             for &row in narrow.added {
-                lanes = _mm256_add_epi16(lanes, widened_16(narrow_at(row, offset), count));
+                lanes = _mm256_add_epi16(lanes, widened_16::<SHIFTED>(narrow_at(row, offset), count));
             }
             _mm256_storeu_si256(child.as_mut_ptr().add(offset) as *mut __m256i, lanes);
         }

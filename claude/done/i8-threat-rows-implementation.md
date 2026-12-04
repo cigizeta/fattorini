@@ -10,6 +10,10 @@ into `i8`, added as `q << shift`; anything past 127 refused at export and at loa
 mean 1,160,610; `i8` 1,171,297, 1,186,155, 1,186,036, mean 1,181,163: **+1.8%**, far below the
 expected "up to about 15%". Likely: a threat row still spans 8 scattered cache lines, so the misses
 counted per row barely changed, and the widening adds work; a profile of the `i8` engine would say.
+**It did (samply, 2026-12-04):** `_mm256_sll_epi16` 8.2% of self time, the threat rows' shift by a
+register's count, a no-op at shift 0. The kernel now has a version without it, chosen once an update
+(`const SHIFTED: bool`). Same 10,382,920 nodes; 1,350,804, 1,314,367, 1,324,220 nodes a second, mean
+1,329,797: **+12.6% on the shifted `i8`, +14.6% on the `i16` engine**, the design's expected 15%.
 
 Planned 2026-12-04. After step 3 (2026-12-04): the restarted run's rounds took 109 s against
 104 s; the whole-table ±1.5 bound clamped the threat blocks before their own, twice a step. Bullet

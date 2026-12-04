@@ -33,14 +33,16 @@ restarts from scratch with the bound** (i8-threat-rows.md, its status and measur
 
 1. The trainer's bound designed 2026-12-04 (i8-threat-rows.md, "The trainer's bound": Bullet's
    per-tensor clip, factor and row each within ±127/510, fixed scale 255, refused at export and
-   load, `i8` only). **Done 2026-12-04, kept: exact, +1.8% nodes a second** (on the restarted
-   run's round 8; expected up to 15%), training time unchanged (104 s a round, the bounds as
+   load, `i8` only). **Done 2026-12-04, kept: exact, +14.6% nodes a second against `i16`** (on the
+   restarted run's round 8; +1.8% until the threat rows' shift, a no-op at shift 0, was dropped
+   from the kernel at shift 0: 1,329,797 nodes a second), training time unchanged (104 s a round, the bounds as
    disjoint row blocks). Both documents in `done/`.
    **Against Stockfish, same machine, same 49 positions, depth 12, one thread, 16 MB** (2026-12-04;
    `data/bench-positions.fen`, Stockfish's `bench 16 1 12 <file> depth`, its table kept across
    positions where ours is fresh each): Stockfish 1,459,082 nodes in 0.914-0.919 s, mean 1,591,155
    nodes a second over three runs; Fattorini `i8` on `halfk-v1-bounded-r8.nnue` 10,382,920 nodes in
-   8.75 s, mean 1,181,163. **Stockfish 1.35x the nodes a second, on a wider network, and 7.1x fewer
+   8.75 s, mean 1,181,163 (1,329,797 once the shift was dropped: Stockfish then 1.20x). **Stockfish
+   1.35x the nodes a second, on a wider network, and 7.1x fewer
    nodes to depth 12:** the distance is mostly the search, not the network (whose speed work has a
    ceiling of tens of percent). Depths are not equal lookahead across engines: the measure that
    decides is strength at equal time, a duel, not this bench.
