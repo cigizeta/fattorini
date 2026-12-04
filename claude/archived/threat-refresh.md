@@ -1,6 +1,8 @@
 # Threats across a refresh, the design
 
-**Status: designing, 2026-12-04** (the developer: "try both Reckless two accumulators and
+**Status: closed 2026-12-04, neither option tried** (the developer: "archive"): the refreshes'
+threat rows are 6.4% of all rows, and option B's own cost eats most of what it saves; A taxes every
+update. Measurement below. Was: designing, 2026-12-04 (the developer: "try both Reckless two accumulators and
 Stockfish's trick, then pick one solution"; then "Swap": this item before the lazy updates).
 Follows stockfish-threats.md's step 3.
 
