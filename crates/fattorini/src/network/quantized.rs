@@ -1,16 +1,23 @@
 //! A network's weights as the engine computes with them, quantized at load from the file's `f32`
-//! (`file::Network`): the transform in `i16`, the head's first hidden layer in `i8`, the rest in
-//! `f32`. The champion's scheme, carried over.
+//! (`file::Network`): the transform's piece and state rows and its bias in `i16`, its typed threat
+//! rows in `i8`, the head's first hidden layer in `i8`, the rest in `f32`.
 //!
-//! **The transform.** Every weight and the bias scaled by the transform's 1.0, `HALF_ONE << shift`:
-//! a lane's activation is `0..=255`, one bit more than a head input, since lanes are only ever
-//! multiplied (`evaluate::product`). The shift is the largest at which every lane's worst case and
-//! every weight still fit `i16`. A lane's worst case is its bias plus its `MAX_PIECE_ROWS` largest
-//! piece and state rows (halfk's bucket by bucket: a perspective's pieces all lie in its own king's
-//! bucket). Typed threats are left out of it: summed wrapping, which is exact whenever the true sum
-//! fits `i16`, whatever the order. Counting up to 128 threat rows at their largest refused a network
-//! no real position came near (2026-10-16), while no lane of a threats network left `i16` over
-//! 94,565 positions of a duel (2026-11-30): the fit is measured, not bounded.
+//! **The transform.** Every piece and state weight and the bias scaled by the transform's 1.0,
+//! `HALF_ONE << shift`: a lane's activation is `0..=255`, one bit more than a head input, since lanes
+//! are only ever multiplied (`evaluate::product`). The shift is the largest at which every lane's
+//! worst case and every such weight still fit `i16`. A lane's worst case is its bias plus its
+//! `MAX_PIECE_ROWS` largest piece and state rows (halfk's bucket by bucket: a perspective's pieces
+//! all lie in its own king's bucket). Typed threats are left out of it: summed wrapping, which is
+//! exact whenever the true sum fits `i16`, whatever the order. Counting up to 128 threat rows at their
+//! largest refused a network no real position came near (2026-10-16), while no lane of a threats
+//! network left `i16` over 94,565 positions of a duel (2026-11-30): the fit is measured, not bounded.
+//!
+//! **The threat rows** are `i8` at a fixed `HALF_ONE`, whatever the shift, and added as
+//! `i16::from(q) << shift`: half the bytes of an update's most numerous rows, which no cache holds
+//! (samply, 2026-12-03: the apply step a third of a halfk search). The trainer keeps each exported
+//! threat weight within 127/255 by construction (each row and its factor row within 127/510, as
+//! Bullet bounds its parts), as Stockfish and Bullet quantize their transforms at one fixed scale; a
+//! weight past `i8` is refused, never clipped.
 //!
 //! **The head.** With hidden layers, each set's first layer `i8`, a scale a row, its largest weight
 //! at 127: on halfk at width 512 the first layer was 44% of an evaluation, and `i8` made it about
@@ -19,6 +26,7 @@
 
 use super::file::{self, Network};
 use super::spec::{Architecture, Core};
+use crate::simd::Tables;
 
 /// A transform lane's 1.0 before the shift, its activation's top: 255, as Stockfish's, so that the
 /// `f32` network's clamp to `[0, 1]` is exactly the integer one.
@@ -71,15 +79,19 @@ pub struct Quantized {
     pub shift: u32,
     /// `[embedding_dim]`.
     pub bias: Vec<i16>,
-    /// `[engine rows][embedding_dim]`, row-major.
+    /// The piece and state rows, `[threat_row()][embedding_dim]`, row-major.
     pub table: Vec<i16>,
+    /// The typed threat rows at `HALF_ONE`, `[threats][embedding_dim]`, row-major; engine row
+    /// `threat_row() + t` is row `t` here.
+    pub threat_table: Vec<i8>,
     /// One a head set.
     pub head: Vec<Head>,
 }
 
 impl Quantized {
     /// `network` quantized, or why it cannot be: a lane whose piece rows reach past `i16` at every
-    /// shift, a weight past it, a first hidden layer wider than `MAX_HIDDEN_OUTPUTS`.
+    /// shift, a weight past it, a threat weight past `i8` at `HALF_ONE`, a first hidden layer wider
+    /// than `MAX_HIDDEN_OUTPUTS`.
     pub fn from(network: &Network) -> Result<Quantized, String> {
         let architecture = &network.architecture;
         let width = architecture.embedding_dim;
@@ -99,7 +111,8 @@ impl Quantized {
                 worst = worst.max(network.bias[lane].abs() + column.iter().take(MAX_PIECE_ROWS).sum::<f32>());
             }
         }
-        let largest = network.table.iter().chain(&network.bias).fold(0.0f32, |most, weight| most.max(weight.abs()));
+        let (wide, threats) = network.table.split_at(rows.threat_row() * width);
+        let largest = wide.iter().chain(&network.bias).fold(0.0f32, |most, weight| most.max(weight.abs()));
         let rounding = 0.5 * (MAX_PIECE_ROWS + 1) as f32;
         let one = |shift: u32| (HALF_ONE << shift) as f32;
         let lanes_fit = |shift: u32| one(shift) * worst + rounding <= i16::MAX as f32;
@@ -114,15 +127,39 @@ impl Quantized {
         while shift < MAX_SHIFT && lanes_fit(shift + 1) && weights_fit(shift + 1) {
             shift += 1;
         }
+        let mut threat_table = Vec::with_capacity(threats.len());
+        for (index, weight) in threats.iter().enumerate() {
+            let q = (weight * HALF_ONE as f32).round();
+            if q.abs() > i8::MAX as f32 || q.is_nan() {
+                let row = rows.threat_row() + index / width;
+                return Err(format!(
+                    "threat row {row}, lane {}: a weight of {weight} is {q} at scale {HALF_ONE}, beyond i8 (the trainer bounds it within 127/255)",
+                    index % width
+                ));
+            }
+            threat_table.push(q as i8);
+        }
         let to_i16 = |values: &[f32]| values.iter().map(|value| (value * one(shift)).round() as i16).collect::<Vec<i16>>();
         let head = network.head.iter().map(|layers| quantize_head(layers)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Quantized { architecture: architecture.clone(), shift, bias: to_i16(&network.bias), table: to_i16(&network.table), head })
+        Ok(Quantized { architecture: architecture.clone(), shift, bias: to_i16(&network.bias), table: to_i16(wide), threat_table, head })
     }
 
-    /// The `embedding_dim` weights of engine row `row`.
-    pub fn row(&self, row: usize) -> &[i16] {
+    /// The `embedding_dim` weights of engine row `row`, at the transform's scale: a threat row's
+    /// widened and shifted, as the update adds it.
+    pub fn row(&self, row: usize) -> impl Iterator<Item = i16> + '_ {
         let width = self.architecture.embedding_dim;
-        &self.table[row * width..(row + 1) * width]
+        let first = self.architecture.rows().threat_row();
+        let (wide, narrow): (&[i16], &[i8]) = if row < first {
+            (&self.table[row * width..(row + 1) * width], &[])
+        } else {
+            (&[], &self.threat_table[(row - first) * width..(row - first + 1) * width])
+        };
+        wide.iter().copied().chain(narrow.iter().map(move |&q| i16::from(q) << self.shift))
+    }
+
+    /// Both tables, as the update reads them.
+    pub(crate) fn tables(&self) -> Tables<'_> {
+        Tables { wide: &self.table, narrow: &self.threat_table, narrow_first: self.architecture.rows().threat_row(), shift: self.shift }
     }
 }
 

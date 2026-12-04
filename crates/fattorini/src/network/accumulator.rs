@@ -17,7 +17,7 @@ use crate::board::piece::Piece;
 use crate::board::piece_type::PieceType;
 use crate::board::Board;
 use crate::features::full_threats;
-use crate::simd::update_i16_avx2;
+use crate::simd::{update_avx2, RowChanges};
 
 use super::changes::PieceChanges;
 use super::quantized::Quantized;
@@ -63,7 +63,7 @@ pub fn refresh_from_scratch(quantized: &Quantized, board: &Board, perspective: C
 
 fn add_row(quantized: &Quantized, sums: &mut [i16], row: usize) {
     for (sum, weight) in sums.iter_mut().zip(quantized.row(row)) {
-        *sum = sum.wrapping_add(*weight);
+        *sum = sum.wrapping_add(weight);
     }
 }
 
@@ -145,6 +145,8 @@ pub fn update(
             scratch.push(index, true, row as usize);
         }
     }
+    // Every piece and state row is pushed before any threat row: each list's threat rows, `i8`, start here.
+    let wide_counts = scratch.counts;
     if architecture.threats && refreshed != [true, true] {
         let first = rows.threat_row();
         full_threats::for_each_move_change(parent_board, changes.entries(), |change| {
@@ -166,12 +168,14 @@ pub fn update(
         scratch.most = scratch.most.max(added + removed);
         #[cfg(feature = "node-stats")]
         crate::node_stats::update_rows(&scratch.added[index][..added], &scratch.removed[index][..removed]);
-        update_i16_avx2(
+        let [wide_added, wide_removed] = wide_counts[index];
+        let (added, removed) = (&scratch.added[index][..added], &scratch.removed[index][..removed]);
+        update_avx2(
             &mut child.sums[index],
             &parent.sums[index],
-            &quantized.table,
-            &scratch.added[index][..added],
-            &scratch.removed[index][..removed],
+            quantized.tables(),
+            RowChanges { added: &added[..wide_added], removed: &removed[..wide_removed] },
+            RowChanges { added: &added[wide_added..], removed: &removed[wide_removed..] },
         );
     }
 }
@@ -234,17 +238,21 @@ impl RefreshCache {
                 index += 1;
             }
         }
-        update_i16_avx2(sums, &entry.sums, &quantized.table, &self.added, &self.removed);
+        let tables = quantized.tables();
+        update_avx2(sums, &entry.sums, tables, RowChanges { added: &self.added, removed: &self.removed }, RowChanges::NONE);
         entry.sums.copy_from_slice(sums);
         self.rows.clear();
         let en_passant = board.en_passant_square().map(|square| square.file() as u8);
         push_state_rows(architecture, board.castling_rights(), en_passant, perspective, view, &mut self.rows);
+        // The state rows, `i16`, then the threat rows, `i8`.
+        let state = self.rows.len();
         if architecture.threats {
             full_threats::push_rows_from(board, perspective, architecture.rows().threat_row(), view.mirrored, &mut self.rows);
         }
         self.added.clear();
         self.added.extend(self.rows.iter().map(|&row| row as usize));
-        update_i16_avx2(sums, &entry.sums, &quantized.table, &self.added, &[]);
+        let (wide, narrow) = self.added.split_at(state);
+        update_avx2(sums, &entry.sums, tables, RowChanges { added: wide, removed: &[] }, RowChanges { added: narrow, removed: &[] });
     }
 }
 

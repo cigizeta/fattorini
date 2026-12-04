@@ -1,10 +1,40 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use tch::nn;
 use tch::Tensor;
 
 use super::budget::Budget;
 use super::fused_adamw::{FusedStep, Hyperparameters};
+
+/// A parameter, or a block of its rows, kept within `±limit` in training (`AdamW::bound`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bound {
+    pub name: &'static str,
+    /// The rows (first dimension) bounded; `None` for the whole parameter.
+    pub rows: Option<Range<usize>>,
+    pub limit: f64,
+}
+
+impl Bound {
+    /// The whole of parameter `name` within `±limit`.
+    pub fn whole(name: &'static str, limit: f64) -> Bound {
+        Bound { name, rows: None, limit }
+    }
+
+    /// Rows `rows` of parameter `name` within `±limit`.
+    pub fn rows(name: &'static str, rows: Range<usize>, limit: f64) -> Bound {
+        Bound { name, rows: Some(rows), limit }
+    }
+
+    /// Clamps `param`'s bounded part in place.
+    fn clamp(&self, param: &mut Tensor) {
+        let _ = match &self.rows {
+            None => param.clamp_(-self.limit, self.limit),
+            Some(rows) => param.narrow(0, rows.start as i64, rows.len() as i64).clamp_(-self.limit, self.limit),
+        };
+    }
+}
 
 /// A hand-rolled AdamW (Loshchilov & Hutter, "Decoupled Weight Decay Regularization"), reimplementing
 /// `tch`'s own built-in `nn::AdamW`/`nn::Optimizer` rather than using it directly. The reason: that
@@ -42,9 +72,10 @@ pub struct AdamW {
     budget: Option<Budget>,
     parameters: HashMap<String, Tensor>,
     moments: HashMap<String, (Tensor, Tensor)>,
-    /// Parameters kept within `±bound` after every step (`bound`). Not persisted: the caller sets
-    /// them again on every start, from the network's shape.
-    bounds: HashMap<String, f64>,
+    /// Parameters, or blocks of their rows, kept within their limit after every step (`bound`), in
+    /// the order set, so a tighter block bound set after its parameter's wider one wins. Not
+    /// persisted: the caller sets them again on every start, from the network's shape.
+    bounds: Vec<Bound>,
     /// The parameters and moments handed to Python for libtorch's fused step, made at the first
     /// step (after any `load`, which writes the moments in place) and kept. Never persisted.
     fused: Option<FusedStep>,
@@ -70,22 +101,37 @@ impl AdamW {
             budget: None,
             parameters,
             moments,
-            bounds: HashMap::new(),
+            bounds: Vec::new(),
             fused: None,
         }
     }
 
-    /// Keeps parameter `name` within `±bound` from now on: clamped at once, so weights loaded from
-    /// elsewhere start inside, and again after every step. Call after the weights are loaded. The
-    /// moments are left as they are, so a weight held at the bound stays there while its gradient
-    /// pushes outward, as nnue-pytorch's clipping does.
-    pub fn bound(&mut self, name: &str, bound: f64) {
-        assert!(bound.is_finite() && bound > 0.0, "a bound of {bound} is meaningless");
+    /// Keeps `bound`'s parameter, or its block of rows, within its limit from now on: clamped at once,
+    /// so weights loaded from elsewhere start inside, and again after every step, after the bounds
+    /// set before it. Call after the weights are loaded. The moments are left as they are, so a
+    /// weight held at the bound stays there while its gradient pushes outward, as nnue-pytorch's and
+    /// Bullet's clipping do.
+    pub fn bound(&mut self, bound: Bound) {
+        let limit = bound.limit;
+        assert!(limit.is_finite() && limit > 0.0, "a bound of {limit} is meaningless");
+        let name = bound.name;
         let param = self.parameters.get_mut(name).unwrap_or_else(|| panic!("no parameter named {name} to bound"));
+        if let Some(rows) = &bound.rows {
+            let size = param.size().first().copied().unwrap_or(0) as usize;
+            assert!(!rows.is_empty() && rows.end <= size, "rows {rows:?} of {name}, which has {size}");
+        }
+        tch::no_grad(|| bound.clamp(param));
+        self.bounds.push(bound);
+    }
+
+    /// Every bound clamped, in the order set.
+    fn clamp_bounds(&mut self) {
         tch::no_grad(|| {
-            let _ = param.clamp_(-bound, bound);
+            for bound in &self.bounds {
+                let param = self.parameters.get_mut(bound.name).expect("a bound names a tracked parameter");
+                bound.clamp(param);
+            }
         });
-        self.bounds.insert(name.to_string(), bound);
     }
 
     /// Ramps the rate up linearly over the first `steps` steps of this optimizer's life.
@@ -198,13 +244,7 @@ impl AdamW {
             .collect();
         let hyperparameters = Hyperparameters { lr, beta1: self.beta1, beta2: self.beta2, weight_decay: self.wd, eps: self.eps };
         fused.step(&grads, self.t, &hyperparameters);
-
-        tch::no_grad(|| {
-            for (name, &bound) in &self.bounds {
-                let param = self.parameters.get_mut(name).expect("a bound names a tracked parameter");
-                let _ = param.clamp_(-bound, bound);
-            }
-        });
+        self.clamp_bounds();
     }
 
     /// The update as first written, a temporary per operation: the reference the in-place `step`
@@ -232,11 +272,9 @@ impl AdamW {
                 let update = &m_hat / (&v_hat.sqrt() + self.eps) + &*param * self.wd;
                 let new_param = &*param - &update * lr;
                 param.copy_(&new_param);
-                if let Some(&bound) = self.bounds.get(name.as_str()) {
-                    let _ = param.clamp_(-bound, bound);
-                }
             }
         });
+        self.clamp_bounds();
     }
 
     /// Persists this optimizer's own state (every parameter's `m`/`v` moment buffers, plus the step
@@ -494,7 +532,7 @@ mod tests {
         let free = vs.root().var_copy("free", &Tensor::from_slice(&[3.0f32, -0.5, -4.0]));
         let mut optimizer = AdamW::new(&vs, 10.0);
 
-        optimizer.bound("bounded", 1.0);
+        optimizer.bound(Bound::whole("bounded", 1.0));
         assert_eq!(Vec::<f32>::try_from(&bounded).unwrap(), vec![1.0, -0.5, -1.0], "clamped when the bound is set");
 
         // A rate of 10 moves every weight by about 10, far past the bound.
@@ -522,7 +560,9 @@ mod tests {
             let vs = nn::VarStore::new(Device::Cpu);
             let weights: Vec<Tensor> = initial.iter().enumerate().map(|(i, value)| vs.root().var_copy(&format!("w{i}"), value)).collect();
             let mut optimizer = AdamW::new(&vs, 0.05);
-            optimizer.bound("w2", 0.5);
+            optimizer.bound(Bound::whole("w2", 0.5));
+            // A tighter block within it, so the fused step and the reference also agree on the order.
+            optimizer.bound(Bound::rows("w2", 1..2, 0.2));
             (vs, weights, optimizer)
         };
         let (_in_place_vs, in_place_weights, mut in_place) = build();
@@ -595,6 +635,35 @@ mod tests {
     fn a_bound_on_an_unknown_parameter_panics() {
         let vs = nn::VarStore::new(Device::Cpu);
         let _ = vs.root().var_copy("w", &Tensor::from_slice(&[1.0f32]));
-        AdamW::new(&vs, 0.1).bound("missing", 1.0);
+        AdamW::new(&vs, 0.1).bound(Bound::whole("missing", 1.0));
+    }
+
+    #[test]
+    fn a_row_bound_clamps_its_rows_alone_and_a_tighter_one_set_later_wins() {
+        let vs = nn::VarStore::new(Device::Cpu);
+        let start = Tensor::from_slice(&[3.0f32, -3.0, 3.0, -3.0, 3.0, -3.0]).view([3, 2]);
+        let w = vs.root().var_copy("w", &start);
+        let mut optimizer = AdamW::new(&vs, 10.0);
+
+        optimizer.bound(Bound::whole("w", 1.0));
+        optimizer.bound(Bound::rows("w", 1..3, 0.25));
+        let expected = vec![1.0f32, -1.0, 0.25, -0.25, 0.25, -0.25];
+        assert_eq!(Vec::<f32>::try_from(&w.flatten(0, -1)).unwrap(), expected, "clamped when the bounds are set");
+
+        // A rate of 10 pushes every weight far outward, row 0 on the whole bound, the others on theirs.
+        for _ in 0..3 {
+            optimizer.zero_grad();
+            (&w * &Tensor::from_slice(&[-1.0f32, 1.0, -1.0, 1.0, -1.0, 1.0]).view([3, 2])).sum(Kind::Float).backward();
+            optimizer.step();
+            assert_eq!(Vec::<f32>::try_from(&w.flatten(0, -1)).unwrap(), expected, "held on the bounds");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "rows 2..4 of w")]
+    fn a_row_bound_past_the_parameter_panics() {
+        let vs = nn::VarStore::new(Device::Cpu);
+        let _ = vs.root().var_copy("w", &Tensor::zeros([3, 2], (Kind::Float, Device::Cpu)));
+        AdamW::new(&vs, 0.1).bound(Bound::rows("w", 2..4, 1.0));
     }
 }

@@ -18,7 +18,7 @@ pub fn sums(quantized: &Quantized, board: &Board, perspective: Color) -> Vec<i16
     let mut sums = quantized.bias.clone();
     for row in rows {
         for (sum, weight) in sums.iter_mut().zip(quantized.row(row as usize)) {
-            *sum = sum.wrapping_add(*weight);
+            *sum = sum.wrapping_add(weight);
         }
     }
     sums
@@ -248,9 +248,10 @@ mod tests {
     }
 
     /// The tolerance, in pawns, between the quantized evaluation and the reference, on these random
-    /// networks: the largest measured over every variant was 0.019 (2026-12-03), so 0.03 keeps a
-    /// margin of about half.
-    const TOLERANCE: f32 = 0.03;
+    /// networks: the largest measured over every variant was 0.019 (2026-12-03), then 0.035 once
+    /// the threat rows became `i8` at a fixed 255 (2026-12-04: psq at shift 5, its threats 32 times
+    /// coarser than at `255 << 5`, by design), so 0.06 keeps a margin of over half.
+    const TOLERANCE: f32 = 0.06;
 
     #[test]
     fn the_quantized_evaluation_follows_the_reference() {
@@ -287,14 +288,45 @@ mod tests {
     }
 
     #[test]
-    fn a_lane_beyond_i16_at_every_shift_and_a_weight_beyond_it_are_refused() {
+    fn a_lane_beyond_i16_at_every_shift_and_a_threat_weight_beyond_i8_are_refused() {
         let mut network = random(variants()[0].clone(), 9);
         network.bias[3] = 200.0;
         assert!(Quantized::from(&network).unwrap_err().contains("lane's pieces can reach"));
-        let mut network = random(variants()[0].clone(), 9);
-        let threat = network.architecture.rows().threat_row() * network.architecture.embedding_dim;
-        network.table[threat] = 200.0;
-        assert!(Quantized::from(&network).unwrap_err().contains("weight of 200.0"));
+        let width = variants()[0].embedding_dim;
+        let threat = variants()[0].rows().threat_row() * width;
+        // 127.6 / 255 rounds to 128, one past i8; 127.4 / 255 rounds to 127 and loads.
+        for (weight, refused) in [(127.4 / 255.0, false), (-127.4 / 255.0, false), (127.6 / 255.0, true), (-200.0, true)] {
+            let mut network = random(variants()[0].clone(), 9);
+            network.table[threat + width + 2] = weight;
+            match Quantized::from(&network) {
+                Ok(quantized) => {
+                    assert!(!refused, "{weight} loaded");
+                    assert_eq!(quantized.threat_table[width + 2], if weight > 0.0 { 127 } else { -127 });
+                }
+                Err(message) => {
+                    assert!(refused, "{weight}: {message}");
+                    assert!(message.contains(&format!("threat row {}, lane 2", variants()[0].rows().threat_row() + 1)), "{message}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn threat_rows_are_i8_at_half_one_and_read_shifted_at_every_shift() {
+        // Pieces near 1/37 each: shift 6 (`the_shift_is_the_largest_that_fits`), so a threat weight
+        // of 100/255 is 100 in the table and reads 100 << 6, its value at the transform's scale.
+        let mut network = random(variants()[0].clone(), 5);
+        let width = network.architecture.embedding_dim;
+        let first = network.architecture.rows().threat_row();
+        network.bias.iter_mut().for_each(|bias| *bias = 0.0);
+        network.table.iter_mut().enumerate().for_each(|(index, weight)| *weight = if index % width == 0 { 0.027 } else { 0.0 });
+        network.table[first * width + 1] = 100.0 / 255.0;
+        let quantized = Quantized::from(&network).unwrap();
+        assert!(quantized.shift > 0, "a shift to read through");
+        assert_eq!(quantized.table.len(), first * width);
+        assert_eq!(quantized.threat_table[1], 100);
+        assert_eq!(quantized.row(first).nth(1), Some(100 << quantized.shift));
+        assert_eq!(quantized.row(0).next(), Some((0.027 * (HALF_ONE << quantized.shift) as f32).round() as i16));
     }
 
     #[test]

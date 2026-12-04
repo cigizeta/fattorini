@@ -4,7 +4,21 @@ The design: i8-threat-rows.md ("The trainer's bound", decided 2026-12-04). Threa
 within ±127/510 and threat rows within ±127/510 in training; threat rows quantized at a fixed 255
 into `i8`, added as `q << shift`; anything past 127 refused at export and at load, never clipped.
 
-Status: planned 2026-12-04, not started.
+Status: planned 2026-12-04. Step 1 done 2026-12-04 (`adamw::Bound`, whole or a block of rows;
+`THREAT_BOUND`), tests passed. Step 3 done 2026-12-04, tests passed (and a flaky premise fixed in
+`with_piece_counts_each_position_reads_its_own_set_and_trains_only_it`: its hidden units set to
+0.5, so no set's units can all clamp to 0 by the draws): the check in
+`candidates::write_engine_network`, every `.nnue`'s one writer. Correction to step 3's plan: a run
+writes its candidates only when it finishes, so that check alone would catch a bug after the run;
+what catches it before any run is `a_network_trained_to_its_bounds_loads_in_the_engine` (every
+weight pushed onto its bound, exported, quantized: loads with the bounds, refused without them),
+and `bin/smithy export` mid-run goes through the same check. Step 2 done 2026-12-04, tests passed
+(the evaluation's tolerance against the reference raised to 0.06: psq's random network at shift 5,
+its threats coarser by design): one kernel,
+`simd::update_avx2`, applies both tables in one pass (`Tables`, `RowChanges`); threat rows keep their
+engine row numbers everywhere, the kernel subtracts the first; `Quantized::row` an iterator of `i16`,
+threat weights widened and shifted. Note for step 4: node counts equal the `i16` engine's only at
+shift 0; at a higher shift the threats are coarser than they were (fixed 255, by design).
 
 ## Step 1: the trainer's bound
 

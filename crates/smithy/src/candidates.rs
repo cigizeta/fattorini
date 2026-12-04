@@ -6,6 +6,7 @@
 use std::process;
 
 use fattorini::network::file;
+use fattorini::network::quantized::Quantized;
 use fattorini::pipeline::{generation, preprocessing_config};
 
 use crate::budget::{self, Budget};
@@ -74,7 +75,12 @@ pub(crate) fn write_record(path: &str, fields: &[(&str, String)]) {
 }
 
 /// Exports an NNUE checkpoint as a `.nnue` file at `output_path` (`fattorini::network::file`): the
-/// header naming its architecture, then its weights, the factors folded in.
+/// header naming its architecture, then its weights, the factors folded in. Every `.nnue` smithy
+/// writes comes through here.
+///
+/// Quantized first as the engine will at load, and nothing written if the engine would refuse it
+/// (a threat weight past `i8`, which the training bounds make impossible but for a bug), as Bullet
+/// refuses to save a network that does not quantize: the error names the weight.
 ///
 /// On the CPU whatever the machine has: this reads weights and writes a file, with no forward or
 /// backward pass to accelerate, and a CUDA context would be pure startup cost.
@@ -85,7 +91,12 @@ pub(crate) fn write_engine_network(config: &NetConfig, checkpoint_path: &str, ou
     let mut vs = tch::nn::VarStore::new(tch::Device::Cpu);
     let network = network_model::Network::new(&vs.root(), architecture);
     load_store(&mut vs, checkpoint_path).unwrap_or_else(|message| panic!("{message}"));
-    std::fs::write(output_path, file::write(&network.export())).unwrap_or_else(|error| {
+    let exported = network.export();
+    if let Err(problem) = Quantized::from(&exported) {
+        log::error!("{checkpoint_path} would not load in the engine, so {output_path} is not written: {problem}");
+        process::exit(1);
+    }
+    std::fs::write(output_path, file::write(&exported)).unwrap_or_else(|error| {
         log::error!("failed to write {output_path}: {error}");
         process::exit(1);
     });

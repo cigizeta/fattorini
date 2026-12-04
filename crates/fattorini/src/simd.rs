@@ -6,52 +6,109 @@
 //! `.cargo/config.toml`), which includes both, and `main` refuses a CPU without them before anything
 //! here runs; nothing in this module checks again.
 
-/// `child = parent - removed rows + added rows` on a quantized accumulator's `i16` lanes, in one
-/// pass: each block of lanes is loaded from `parent` once, every changed row's matching lanes applied
-/// in registers, and the result stored to `child` once. Row `r` is
-/// `rows[r * child.len()..(r + 1) * child.len()]`. Wrapping: a typed threats network's lanes may
+/// A quantized transform's two tables, as the update reads them: the piece and state rows in `i16`
+/// (`wide`, rows `0..narrow_first`), and the typed threat rows in `i8` (`narrow`, rows from
+/// `narrow_first` on), each added as `i16::from(q) << shift`. Rows are numbered as the engine numbers
+/// them, both tables alike; a row's lanes are a slice of `child.len()`.
+#[derive(Clone, Copy)]
+pub(crate) struct Tables<'a> {
+    pub wide: &'a [i16],
+    pub narrow: &'a [i8],
+    pub narrow_first: usize,
+    pub shift: u32,
+}
+
+/// The rows an update adds and removes from one table.
+#[derive(Clone, Copy)]
+pub(crate) struct RowChanges<'a> {
+    pub added: &'a [usize],
+    pub removed: &'a [usize],
+}
+
+impl RowChanges<'_> {
+    pub const NONE: RowChanges<'static> = RowChanges { added: &[], removed: &[] };
+}
+
+/// `child = parent - removed rows + added rows` on a quantized accumulator's `i16` lanes, from both
+/// tables in one pass: each block of lanes is loaded from `parent` once, every changed row's
+/// matching lanes applied in registers, and the result stored to `child` once. Wrapping: a lane may
 /// pass `i16` on the way and come back, exact when the true sum fits.
 ///
 /// Under the replay's sixteen threads this was about 10% of a search, nearly all of it waiting on
 /// the weight rows' loads (samply, 2026-10-12): so the lanes go four chunks (64 lanes) at a time,
-/// four independent loads per row in flight instead of one, and the two commonest moves, a quiet
-/// move (one row added, one removed) and a capture (one added, two removed), get the row counts as
-/// constants, so their row loops unroll.
-pub(crate) fn update_i16_avx2(child: &mut [i16], parent: &[i16], rows: &[i16], added: &[usize], removed: &[usize]) {
-    match (added, removed) {
-        (&[add], &[remove]) => update_i16_blocks(child, parent, rows, &[add], &[remove]),
-        (&[add], &[first, second]) => update_i16_blocks(child, parent, rows, &[add], &[first, second]),
-        _ => update_i16_blocks(child, parent, rows, added, removed),
+/// four independent loads per row in flight instead of one, and the two commonest piece changes, a
+/// quiet move (one row added, one removed) and a capture (one added, two removed), get the row
+/// counts as constants, so their row loops unroll. The threat rows are `i8` for the same reason:
+/// half the bytes loaded (samply, 2026-12-03: the apply step a third of a halfk search).
+pub(crate) fn update_avx2(child: &mut [i16], parent: &[i16], tables: Tables, wide: RowChanges, narrow: RowChanges) {
+    match (wide.added, wide.removed) {
+        (&[add], &[remove]) => update_blocks(child, parent, tables, &[add], &[remove], narrow),
+        (&[add], &[first, second]) => update_blocks(child, parent, tables, &[add], &[first, second], narrow),
+        _ => update_blocks(child, parent, tables, wide.added, wide.removed, narrow),
     }
 }
 
-/// `update_i16_avx2`'s body, inlined into each of its cases so that a constant row count unrolls.
-/// Its loops index the lanes by `k`, which also offsets each pointer: an iterator would hide that.
+/// Sixteen threat weights at `weights`, widened to `i16` and shifted left by `count`'s shift.
+///
+/// # Safety
+/// `weights` must point at 16 readable `i8`s.
+#[inline(always)]
+unsafe fn widened_16(weights: *const i8, count: std::arch::x86_64::__m128i) -> std::arch::x86_64::__m256i {
+    use std::arch::x86_64::{__m128i, _mm256_cvtepi8_epi16, _mm256_sll_epi16, _mm_loadu_si128};
+
+    unsafe { _mm256_sll_epi16(_mm256_cvtepi8_epi16(_mm_loadu_si128(weights as *const __m128i)), count) }
+}
+
+/// `update_avx2`'s body, inlined into each of its cases so that a constant row count unrolls. Its
+/// loops index the lanes by `k`, which also offsets each pointer: an iterator would hide that.
 #[inline(always)]
 #[allow(clippy::needless_range_loop)]
-fn update_i16_blocks(child: &mut [i16], parent: &[i16], rows: &[i16], added: &[usize], removed: &[usize]) {
-    use std::arch::x86_64::{__m256i, _mm256_add_epi16, _mm256_loadu_si256, _mm256_storeu_si256, _mm256_sub_epi16};
+fn update_blocks(
+    child: &mut [i16], parent: &[i16], tables: Tables, wide_added: &[usize], wide_removed: &[usize], narrow: RowChanges,
+) {
+    use std::arch::x86_64::{__m256i, _mm256_add_epi16, _mm256_loadu_si256, _mm256_storeu_si256, _mm256_sub_epi16, _mm_cvtsi32_si128};
 
     const BLOCK: usize = 4;
     let length = child.len();
+    let Tables { wide, narrow: narrow_rows, narrow_first, shift } = tables;
     debug_assert_eq!(length, parent.len());
-    debug_assert!(added.iter().chain(removed).all(|&row| (row + 1) * length <= rows.len()));
+    debug_assert!(wide_added.iter().chain(wide_removed).all(|&row| (row + 1) * length <= wide.len()));
+    debug_assert!(narrow
+        .added
+        .iter()
+        .chain(narrow.removed)
+        .all(|&row| row >= narrow_first && (row - narrow_first + 1) * length <= narrow_rows.len()));
+    let count = unsafe { _mm_cvtsi32_si128(shift as i32) };
+    let wide_at = |row: usize, offset: usize| unsafe { wide.as_ptr().add(row * length + offset) };
+    let narrow_at = |row: usize, offset: usize| unsafe { narrow_rows.as_ptr().add((row - narrow_first) * length + offset) };
     let blocks = length / (16 * BLOCK);
     for block in 0..blocks {
         let offset = block * 16 * BLOCK;
         unsafe {
             let mut lanes: [__m256i; BLOCK] =
                 std::array::from_fn(|k| _mm256_loadu_si256(parent.as_ptr().add(offset + 16 * k) as *const __m256i));
-            for &row in removed {
-                let weights = rows.as_ptr().add(row * length + offset);
+            for &row in wide_removed {
+                let weights = wide_at(row, offset);
                 for k in 0..BLOCK {
                     lanes[k] = _mm256_sub_epi16(lanes[k], _mm256_loadu_si256(weights.add(16 * k) as *const __m256i));
                 }
             }
-            for &row in added {
-                let weights = rows.as_ptr().add(row * length + offset);
+            for &row in wide_added {
+                let weights = wide_at(row, offset);
                 for k in 0..BLOCK {
                     lanes[k] = _mm256_add_epi16(lanes[k], _mm256_loadu_si256(weights.add(16 * k) as *const __m256i));
+                }
+            }
+            for &row in narrow.removed {
+                let weights = narrow_at(row, offset);
+                for k in 0..BLOCK {
+                    lanes[k] = _mm256_sub_epi16(lanes[k], widened_16(weights.add(16 * k), count));
+                }
+            }
+            for &row in narrow.added {
+                let weights = narrow_at(row, offset);
+                for k in 0..BLOCK {
+                    lanes[k] = _mm256_add_epi16(lanes[k], widened_16(weights.add(16 * k), count));
                 }
             }
             for k in 0..BLOCK {
@@ -64,24 +121,35 @@ fn update_i16_blocks(child: &mut [i16], parent: &[i16], rows: &[i16], added: &[u
         let offset = chunk * 16;
         unsafe {
             let mut lanes = _mm256_loadu_si256(parent.as_ptr().add(offset) as *const __m256i);
-            for &row in removed {
-                let weights = _mm256_loadu_si256(rows.as_ptr().add(row * length + offset) as *const __m256i);
-                lanes = _mm256_sub_epi16(lanes, weights);
+            for &row in wide_removed {
+                lanes = _mm256_sub_epi16(lanes, _mm256_loadu_si256(wide_at(row, offset) as *const __m256i));
             }
-            for &row in added {
-                let weights = _mm256_loadu_si256(rows.as_ptr().add(row * length + offset) as *const __m256i);
-                lanes = _mm256_add_epi16(lanes, weights);
+            for &row in wide_added {
+                lanes = _mm256_add_epi16(lanes, _mm256_loadu_si256(wide_at(row, offset) as *const __m256i));
+            }
+            for &row in narrow.removed {
+                lanes = _mm256_sub_epi16(lanes, widened_16(narrow_at(row, offset), count));
+            }
+            for &row in narrow.added {
+                lanes = _mm256_add_epi16(lanes, widened_16(narrow_at(row, offset), count));
             }
             _mm256_storeu_si256(child.as_mut_ptr().add(offset) as *mut __m256i, lanes);
         }
     }
+    let narrow_weight = |row: usize, i: usize| i16::from(narrow_rows[(row - narrow_first) * length + i]) << shift;
     for i in (chunks * 16)..length {
         let mut lane = parent[i];
-        for &row in removed {
-            lane = lane.wrapping_sub(rows[row * length + i]);
+        for &row in wide_removed {
+            lane = lane.wrapping_sub(wide[row * length + i]);
         }
-        for &row in added {
-            lane = lane.wrapping_add(rows[row * length + i]);
+        for &row in wide_added {
+            lane = lane.wrapping_add(wide[row * length + i]);
+        }
+        for &row in narrow.removed {
+            lane = lane.wrapping_sub(narrow_weight(row, i));
+        }
+        for &row in narrow.added {
+            lane = lane.wrapping_add(narrow_weight(row, i));
         }
         child[i] = lane;
     }
@@ -370,27 +438,40 @@ mod tests {
     }
 
     #[test]
-    fn i16_update_matches_scalar_sums_at_every_length() {
+    fn the_update_matches_scalar_sums_at_every_length_and_shift() {
         // Lengths below, at and past a chunk and a block of four chunks (64 lanes), up to 256 and
         // past it, with no row, the quiet move's and the capture's special cases, and a general
-        // count, so the blocks, the single chunks and the scalar tail all meet every case.
+        // count, each with and without threat rows, so the blocks, the single chunks and the scalar
+        // tail all meet every case. Threat weights over the whole i8 range, at every shift.
+        const NARROW_FIRST: usize = 5;
         for length in (0..80).chain([127, 128, 255, 256, 257, 300]) {
             let parent: Vec<i16> = (0..length).map(|i| (i % 300) as i16 * 7 - 1000).collect();
-            let rows: Vec<i16> = (0..5 * length).map(|i| ((i * 31) % 200) as i16 - 100).collect();
-            let cases: [(&[usize], &[usize]); 5] =
+            let wide: Vec<i16> = (0..NARROW_FIRST * length).map(|i| ((i * 31) % 200) as i16 - 100).collect();
+            let narrow: Vec<i8> = (0..4 * length).map(|i| (((i * 37) % 255) as i32 - 127) as i8).collect();
+            let wide_cases: [(&[usize], &[usize]); 5] =
                 [(&[], &[]), (&[1], &[0]), (&[2], &[0, 3]), (&[4, 2], &[0, 3, 1]), (&[3], &[])];
-            for (added, removed) in cases {
-                let mut child = vec![9i16; length];
-                update_i16_avx2(&mut child, &parent, &rows, added, removed);
-                for i in 0..length {
-                    let mut expected = parent[i];
-                    for &row in removed {
-                        expected -= rows[row * length + i];
+            let narrow_cases: [(&[usize], &[usize]); 3] = [(&[], &[]), (&[5], &[8]), (&[6, 8, 7], &[5, 6])];
+            for shift in [0, 1, 7] {
+                let tables = Tables { wide: &wide, narrow: &narrow, narrow_first: NARROW_FIRST, shift };
+                for (wide_added, wide_removed) in wide_cases {
+                    for (narrow_added, narrow_removed) in narrow_cases {
+                        let mut child = vec![9i16; length];
+                        let wide_changes = RowChanges { added: wide_added, removed: wide_removed };
+                        let narrow_changes = RowChanges { added: narrow_added, removed: narrow_removed };
+                        update_avx2(&mut child, &parent, tables, wide_changes, narrow_changes);
+                        let narrow_weight = |row: usize, i: usize| (narrow[(row - NARROW_FIRST) * length + i] as i32) << shift;
+                        for i in 0..length {
+                            let mut expected = parent[i] as i32;
+                            expected -= wide_removed.iter().map(|&row| wide[row * length + i] as i32).sum::<i32>();
+                            expected += wide_added.iter().map(|&row| wide[row * length + i] as i32).sum::<i32>();
+                            expected -= narrow_removed.iter().map(|&row| narrow_weight(row, i)).sum::<i32>();
+                            expected += narrow_added.iter().map(|&row| narrow_weight(row, i)).sum::<i32>();
+                            assert_eq!(
+                                child[i], expected as i16,
+                                "length {length}, shift {shift}, index {i}, wide {wide_added:?} {wide_removed:?}, narrow {narrow_added:?} {narrow_removed:?}"
+                            );
+                        }
                     }
-                    for &row in added {
-                        expected += rows[row * length + i];
-                    }
-                    assert_eq!(child[i], expected, "length {length}, index {i}, added {added:?}, removed {removed:?}");
                 }
             }
         }

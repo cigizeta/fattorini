@@ -27,7 +27,7 @@ pub fn true_sums(quantized: &Quantized, board: &Board, perspective: Color) -> Ve
     let mut rows = Vec::new();
     push_engine_rows(&quantized.architecture, board, perspective, &mut rows);
     for row in rows {
-        for (sum, &weight) in sums.iter_mut().zip(quantized.row(row as usize)) {
+        for (sum, weight) in sums.iter_mut().zip(quantized.row(row as usize)) {
             *sum += weight as i32;
         }
     }

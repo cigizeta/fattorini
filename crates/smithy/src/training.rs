@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use fattorini::pipeline::preprocessing_config;
 use tch::{nn, Tensor};
 
-use crate::adamw::AdamW;
+use crate::adamw::{AdamW, Bound};
 use crate::budget::{Budget, BudgetStanding};
 use crate::cache::CacheRecord;
 use crate::game_labels::RoundProgress;
@@ -260,7 +260,7 @@ impl<M: Model> round::Trainee<M::Batch> for OneArm<M> {
 /// `starting_weights`, which fills `vs` (the teacher's, or the fresh initialisation left as it is);
 /// then its budget and `bounds` set.
 pub(crate) fn open_one_arm<M: Model>(
-    config: &NetConfig, budget: Budget, arm: &Arm, network: M, mut vs: nn::VarStore, bounds: Vec<(&'static str, f64)>,
+    config: &NetConfig, budget: Budget, arm: &Arm, network: M, mut vs: nn::VarStore, bounds: Vec<Bound>,
     starting_weights: impl FnOnce(&mut nn::VarStore),
 ) -> OneArm<M> {
     let steps_per_round = config.training.steps_per_round;
@@ -286,8 +286,8 @@ pub(crate) fn open_one_arm<M: Model>(
     // Set on a resumed run too: the warmup and the fall are derived from its restored step count.
     optimizer.set_budget(budget);
     // After the weights load, so a start from a network trained without the bounds begins inside them.
-    for (name, bound) in bounds {
-        optimizer.bound(name, bound);
+    for bound in bounds {
+        optimizer.bound(bound);
     }
     let split = StepSplit::new(vs.device());
     OneArm {

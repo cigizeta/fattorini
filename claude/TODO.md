@@ -20,7 +20,8 @@ restarts from scratch with the bound** (i8-threat-rows.md, its status and measur
 
 1. The trainer's bound designed 2026-12-04 (i8-threat-rows.md, "The trainer's bound": Bullet's
    per-tensor clip, factor and row each within ±127/510, fixed scale 255, refused at export and
-   load, `i8` only). Next: the code, i8-threat-rows-implementation.md, steps 1 to 4.
+   load, `i8` only). Steps 1 to 3 done 2026-12-04, tests passed (i8-threat-rows-implementation.md).
+   Next: step 4, which needs halfk v1 restarted (item 3), then a speed check on an early round.
 2. Dropped 2026-12-04: the `k = 2` speed check (a scheme not taken).
 3. Restart halfk v1 with the bound; psq v1 after its gate, as before. The forecast against the old
    typed attempt no longer holds for the restarted run (a different trainer constraint).
