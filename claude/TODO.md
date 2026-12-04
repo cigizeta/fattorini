@@ -38,7 +38,11 @@ order:
    (`--search 10 --repeat 9 halfk`, medians 1,494,885 against 1,473,034, every run above every
    baseline run, nodes equal).
    `full_threats::row` alone 3.1% self, two table lookups: `LUT2` (48 KB of `u16`) is about L1's
-   size; a smaller table, or bounds checks, to look at.
+   size; a smaller table, or bounds checks, to look at. Bounds
+   checks: the indices masked (`& 1`, `& 63`), no gain (median 1,492,058 against 1,496,002, -0.3%,
+   noise), reverted 2026-12-04. The smaller table (`STARTS`, 768 bytes, plus
+   a popcount over `REACH`, in place of `LUT2`'s 48 KB): **kept, +1.2%** (median 1,513,517 against
+   the same sitting's baseline 1,496,002, every run above every baseline run, nodes equal).
 3. **The evaluation (23%):** `dpbusd` near its floor; the first layer's 27.4% zero inputs, 0.5%
    zero blocks of 4, leave sparsity little.
 

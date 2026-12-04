@@ -254,7 +254,30 @@ pub mod full_threats {
 
     /// Stockfish's `lut1` and `lut2` (`init_threat_luts`), computed at compile time.
     static LUT1: [[[u32; 2]; 12]; 12] = lut1();
-    static LUT2: [[[u16; 64]; 64]; 6] = lut2().0;
+    /// `lut2`'s value without its 48 KB table: each (type, `from`)'s first slot, the rank of `to`
+    /// counted at run time over `REACH`. About 7 KB with `REACH`, which stays in L1 beside
+    /// everything else, where the 48 KB table, about L1's size, did not: `row` was 3.1% of a halfk
+    /// search's own time, its bounds checks not the cause (samply and the bench, 2026-12-04).
+    static STARTS: [[u16; 64]; 6] = starts();
+
+    /// Each type's first slot of each `from`, as `lut2` advances them.
+    const fn starts() -> [[u16; 64]; 6] {
+        let mut table = [[0u16; 64]; 6];
+        let mut piece_type = 0;
+        while piece_type < 6 {
+            let mut offset = 0u32;
+            let mut from = 0;
+            while from < 64 {
+                table[piece_type][from] = offset as u16;
+                if piece_type != 0 || (from >= 8 && from < 56) {
+                    offset += empty_attacks(piece_type, from, true).count_ones();
+                }
+                from += 1;
+            }
+            piece_type += 1;
+        }
+        table
+    }
 
     /// `RAY_BEYOND[from][square]`: the squares past `square` on the line from `from` through it, to
     /// the board's edge; empty when the two share no rank, file or diagonal.
@@ -436,7 +459,11 @@ pub mod full_threats {
     pub fn row(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> usize {
         debug_assert!(REACH[attacker][attacker_type as usize][from] & (1u64 << to) != 0, "{attacker_type:?} on {from} cannot reach {to}");
         let (a, t) = (6 * attacker + attacker_type as usize, 6 * target + target_type as usize);
-        LUT1[a][t][usize::from(from < to)] as usize + LUT2[attacker_type as usize][from][to] as usize
+        // `lut2`: the from square's first slot, plus `to`'s rank among its attacks, a target below
+        // `from` ranked on the downward ones (`REACH[1]`, which only a pawn's differ from).
+        let reach = REACH[usize::from(to < from)][attacker_type as usize][from];
+        let rank = (reach & ((1u64 << to) - 1)).count_ones() as usize;
+        LUT1[a][t][usize::from(from < to)] as usize + STARTS[attacker_type as usize][from] as usize + rank
     }
 
     /// The factor row of a typed row (`row`), from 0: its colours and squares, whatever the types;
@@ -675,6 +702,22 @@ pub mod full_threats {
                         let reach = attacks_of(piece_type, Square::try_from(from).unwrap(), color, Bitboard::EMPTY);
                         let (t, f) = (piece_type as usize, from as usize);
                         assert_eq!(Bitboard::from_bits(REACH[attacker][t][f]), reach, "{attacker} {piece_type:?} {from}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn the_counted_rank_equals_stockfish_s_lut2_on_every_pair() {
+            // Every type, every `from` and `to`, reachable or not: the first slot plus the counted
+            // rank, as `row` computes it, equals `lut2`'s table, which it replaced.
+            let table = Box::new(lut2().0);
+            for piece_type in 0..6 {
+                for from in 0..64 {
+                    for to in 0..64 {
+                        let reach = REACH[usize::from(to < from)][piece_type][from];
+                        let counted = STARTS[piece_type][from] as u32 + (reach & ((1u64 << to) - 1)).count_ones();
+                        assert_eq!(counted, table[piece_type][from][to] as u32, "type {piece_type}, {from} -> {to}");
                     }
                 }
             }
