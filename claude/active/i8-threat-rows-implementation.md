@@ -4,7 +4,11 @@ The design: i8-threat-rows.md ("The trainer's bound", decided 2026-12-04). Threa
 within ±127/510 and threat rows within ±127/510 in training; threat rows quantized at a fixed 255
 into `i8`, added as `q << shift`; anything past 127 refused at export and at load, never clipped.
 
-Status: planned 2026-12-04. Step 1 done 2026-12-04 (`adamw::Bound`, whole or a block of rows;
+Status: planned 2026-12-04. After step 3 (2026-12-04): the restarted run's rounds took 109 s against
+104 s; the whole-table ±1.5 bound clamped the threat blocks before their own, twice a step. Bullet
+clamps each weight once, inside its AdamW kernel (`adam.rs`). Now the table's bounds are disjoint
+blocks (pieces and state, threats, piece factors, threat factors), one clamp a weight: the same
+weights bit for bit (127/510 lies within 1.5), so the run resumes unchanged; tests not yet run. Step 1 done 2026-12-04 (`adamw::Bound`, whole or a block of rows;
 `THREAT_BOUND`), tests passed. Step 3 done 2026-12-04, tests passed (and a flaky premise fixed in
 `with_piece_counts_each_position_reads_its_own_set_and_trains_only_it`: its hidden units set to
 0.5, so no set's units can all clamp to 0 by the draws): the check in

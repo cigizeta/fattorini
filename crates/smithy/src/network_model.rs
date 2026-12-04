@@ -161,17 +161,29 @@ impl Network {
         self
     }
 
-    /// What training keeps within a bound (`AdamW::bound`), in the order set: the transform alone,
-    /// so the engine's quantization can never refuse it, its weights and bias within
-    /// `TRANSFORM_BOUND`, then the threat rows and the threat factor rows within `THREAT_BOUND`. The
-    /// head is not bounded: how the engine quantizes it is the engine's step to decide.
+    /// What training keeps within a bound (`AdamW::bound`): the transform alone, so the engine's
+    /// quantization can never refuse it, its bias and its rows within `TRANSFORM_BOUND`, but the threat
+    /// rows and the threat factor rows within `THREAT_BOUND`. The table's bounds are disjoint blocks of
+    /// rows covering it, so each weight is clamped once a step, as Bullet clamps each weight once,
+    /// inside its update: a whole-table bound under the threat blocks' would clamp most of the table
+    /// twice (about 5% of a halfk round, 2026-12-04), for the same weights. The head is not bounded:
+    /// how the engine quantizes it is the engine's step to decide.
     pub fn weight_bounds(&self) -> Vec<Bound> {
-        let mut bounds = vec![Bound::whole("transform.table", TRANSFORM_BOUND), Bound::whole("transform.bias", TRANSFORM_BOUND)];
-        if self.architecture.threats {
-            let rows = self.architecture.rows();
-            bounds.push(Bound::rows("transform.table", rows.threat_row()..rows.engine_rows(), THREAT_BOUND));
-            bounds.push(Bound::rows("transform.table", rows.threat_factor_row()..rows.training_rows(), THREAT_BOUND));
+        let table = "transform.table";
+        let mut bounds = vec![Bound::whole("transform.bias", TRANSFORM_BOUND)];
+        if !self.architecture.threats {
+            bounds.push(Bound::whole(table, TRANSFORM_BOUND));
+            return bounds;
         }
+        let rows = self.architecture.rows();
+        let blocks = [
+            (0..rows.threat_row(), TRANSFORM_BOUND),
+            (rows.threat_row()..rows.engine_rows(), THREAT_BOUND),
+            (rows.piece_factor_row()..rows.threat_factor_row(), TRANSFORM_BOUND),
+            (rows.threat_factor_row()..rows.training_rows(), THREAT_BOUND),
+        ];
+        // psq has no piece factor: its block is empty, and a bound covers at least one row.
+        bounds.extend(blocks.into_iter().filter(|(block, _)| !block.is_empty()).map(|(block, limit)| Bound::rows(table, block, limit)));
         bounds
     }
 
@@ -441,14 +453,29 @@ mod tests {
             let vs = nn::VarStore::new(Device::Cpu);
             let network = Network::new(&vs.root(), &architecture);
             let rows = architecture.rows();
-            let mut expected = vec![Bound::whole("transform.table", TRANSFORM_BOUND), Bound::whole("transform.bias", TRANSFORM_BOUND)];
-            if architecture.threats {
-                expected.push(Bound::rows("transform.table", rows.threat_row()..rows.engine_rows(), THREAT_BOUND));
-                expected.push(Bound::rows("transform.table", rows.threat_factor_row()..rows.training_rows(), THREAT_BOUND));
-                // A row and its factor, both at the bound, quantize to 127 at the engine's 255.
-                assert_eq!((2.0 * THREAT_BOUND as f32 * 255.0).round(), 127.0, "{}", architecture.notation());
+            let notation = architecture.notation();
+            let bounds = network.weight_bounds();
+            assert_eq!(bounds[0], Bound::whole("transform.bias", TRANSFORM_BOUND), "{notation}");
+            if !architecture.threats {
+                assert_eq!(bounds[1..], [Bound::whole("transform.table", TRANSFORM_BOUND)], "{notation}");
+                continue;
             }
-            assert_eq!(network.weight_bounds(), expected, "{}", architecture.notation());
+            // Every table row bounded exactly once, threat and threat factor rows at `THREAT_BOUND`,
+            // the others at `TRANSFORM_BOUND`.
+            let mut limits: Vec<Vec<f64>> = vec![Vec::new(); rows.training_rows()];
+            for bound in &bounds[1..] {
+                assert_eq!(bound.name, "transform.table", "{notation}");
+                for row in bound.rows.clone().expect("a block of rows") {
+                    limits[row].push(bound.limit);
+                }
+            }
+            for (row, limit) in limits.iter().enumerate() {
+                let threat = (rows.threat_row()..rows.engine_rows()).contains(&row) || row >= rows.threat_factor_row();
+                let expected = if threat { THREAT_BOUND } else { TRANSFORM_BOUND };
+                assert_eq!(limit, &vec![expected], "{notation}: row {row}");
+            }
+            // A row and its factor, both at the bound, quantize to 127 at the engine's 255.
+            assert_eq!((2.0 * THREAT_BOUND as f32 * 255.0).round(), 127.0, "{notation}");
         }
         assert!(variants().iter().any(|architecture| architecture.threats), "a threats variant is covered");
         assert!(variants().iter().any(|architecture| !architecture.threats), "a variant without threats is covered");
@@ -456,8 +483,9 @@ mod tests {
 
     /// Every weight pushed outward at a rate of 1 until it sits on its bound, then exported and
     /// quantized as the engine loads it: with the network's bounds every threat weight lands on 127
-    /// and loads; with the transform's bounds alone it is refused, so this test would see a bound
-    /// on the wrong rows, a factor left unbounded or a scale the engine does not share.
+    /// and loads; with the threat blocks widened to the transform's bound it is refused, so this test
+    /// would see a bound on the wrong rows, a factor left unbounded or a scale the engine does not
+    /// share.
     #[test]
     fn a_network_trained_to_its_bounds_loads_in_the_engine() {
         use fattorini::network::quantized::Quantized;
@@ -467,10 +495,11 @@ mod tests {
                 let vs = nn::VarStore::new(Device::Cpu);
                 let network = Network::new(&vs.root(), &architecture);
                 let mut optimizer = crate::adamw::AdamW::new(&vs, 1.0);
-                for bound in network.weight_bounds() {
-                    if with_threat_bounds || bound.rows.is_none() {
-                        optimizer.bound(bound);
+                for mut bound in network.weight_bounds() {
+                    if !with_threat_bounds && bound.limit == THREAT_BOUND {
+                        bound.limit = TRANSFORM_BOUND;
                     }
+                    optimizer.bound(bound);
                 }
                 for _ in 0..3 {
                     optimizer.zero_grad();
