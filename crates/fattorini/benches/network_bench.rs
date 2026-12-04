@@ -9,7 +9,8 @@
 //!
 //! `-- --search <depth>` instead searches the bench positions to `depth`, as `fattorini bench` does:
 //! nodes a second, and with `--features node-stats` the updates, evaluations and rows a node costs.
-//! A bare `psq` or `halfk` measures that random network alone.
+//! A bare `psq` or `halfk` measures that random network alone. `--repeat <n>` searches `n` times
+//! and prints the best and the median: `--search 10 --repeat 9 halfk` is the A/B reading.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -122,17 +123,32 @@ fn random_network(core: Core, embedding_dim: usize, hidden: Vec<usize>) -> Netwo
     Network::from_bytes(&file::write(&network), "random").unwrap_or_else(|problem| panic!("{problem}"))
 }
 
-/// `fattorini bench`'s searches to `depth` with `network`: nodes a second, and under the
-/// `node-stats` feature what a node spends on the network.
-fn search(name: &str, network: &Network, depth: u32) {
+/// `fattorini bench`'s searches to `depth` with `network`, `repeat` times: nodes a second each run,
+/// then the best, and under the `node-stats` feature what a node spends on the network (over every
+/// run). The best of several short runs: run to run, the machine swung by 4% (2026-12-04), while
+/// the best run is the one least disturbed, so it resolves smaller differences than a mean.
+fn search(name: &str, network: &Network, depth: u32, repeat: usize) {
     #[cfg(feature = "node-stats")]
     let _ = fattorini::node_stats::take();
-    let (nodes, seconds) = fattorini::bench::bench_at_depth(Some(network), depth);
     println!("{name}");
     println!("  {}", network.description());
-    println!("  depth {depth}: {nodes} nodes in {seconds:.2} s, {:.0} nodes a second", nodes as f64 / seconds);
+    let mut rates = Vec::new();
+    let mut _total_nodes = 0;
+    for _ in 0..repeat {
+        let (nodes, seconds) = fattorini::bench::bench_at_depth(Some(network), depth);
+        _total_nodes += nodes;
+        let rate = nodes as f64 / seconds;
+        rates.push(rate);
+        println!("  depth {depth}: {nodes} nodes in {seconds:.2} s, {rate:.0} nodes a second");
+    }
+    if repeat > 1 {
+        let best = rates.iter().copied().fold(0.0, f64::max);
+        rates.sort_by(f64::total_cmp);
+        println!("  best {best:.0}, median {:.0} nodes a second, of {repeat} runs", rates[repeat / 2]);
+    }
     #[cfg(feature = "node-stats")]
     {
+        let nodes = _total_nodes;
         let stats = fattorini::node_stats::take();
         let per_node = |count: u64| count as f64 / nodes as f64;
         let share = |part: u64, whole: u64| 100.0 * part as f64 / whole.max(1) as f64;
@@ -161,6 +177,9 @@ fn main() {
     let depth = arguments.iter().position(|argument| argument == "--search").map(|at| {
         arguments.get(at + 1).and_then(|depth| depth.parse::<u32>().ok()).unwrap_or_else(|| panic!("--search takes a depth"))
     });
+    let repeat = arguments.iter().position(|argument| argument == "--repeat").map_or(1, |at| {
+        arguments.get(at + 1).and_then(|count| count.parse::<usize>().ok()).filter(|&count| count > 0).unwrap_or_else(|| panic!("--repeat takes a count"))
+    });
     // A bare `psq` or `halfk` keeps that random network alone: a profile of one.
     let only = arguments.iter().find(|argument| matches!(argument.as_str(), "psq" | "halfk"));
     let networks: Vec<(String, Network)> = match arguments.iter().find(|argument| argument.ends_with(".nnue")) {
@@ -182,7 +201,7 @@ fn main() {
             if index > 0 {
                 println!();
             }
-            search(name, network, depth);
+            search(name, network, depth, repeat);
         }
         return;
     }
