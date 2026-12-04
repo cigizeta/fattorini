@@ -2,12 +2,11 @@
 
 **Status: decided 2026-12-03 (the developer): "we fix clipping in training. Do not mind if we have
 to restart training from scratch."** The trainer bounds the engine's threat rows (each threat row
-plus its folded factor, as exported) to `i8` at the engine's scale, 127/255 in float at shift 0, so
-the engine stores them in `i8` with `k = 0`: no new drift, exact, judged by node counts. halfk v1
-restarts from scratch with the bound (its round 40 run is not resumed). Claude's recommendation,
-noted, not required: a speed check of `k = 2` on the round 40 network first, to confirm the gain is
-worth the retraining. Next: the trainer side's design (the open question: bounding a sum of a row
-and its factor; and whether the shift stays 0 once the bound is in), then its plan.
+plus its folded factor, as exported) to `i8` at the engine's scale, 127/255 in float, so the engine
+stores them in `i8` with `k = 0`: no new drift, exact, judged by node counts. halfk v1 restarts from
+scratch with the bound (its round 40 run is not resumed). **The trainer's design decided
+2026-12-04** ("The trainer's bound", below); the `k = 2` speed check dropped, it measured a scheme
+not taken. Plan: i8-threat-rows-implementation.md.
 
 Started 2026-12-03 (the developer: "Start the design"). Open: the measurement below,
 then the choice of scale. The measurement written (the developer: "Yes"), not yet compiled:
@@ -91,8 +90,36 @@ network rebuilt with each `k` (coarser by `k` bits, then clipped to `i8`):
 Its drift is rounding, not clipping (0.001% clipped), so clipping in training (option 3) would not
 help it: only training aware of the rounding would.
 
+## The trainer's bound (decided 2026-12-04)
+
+The two open questions, answered by looking at both trainers' code (nnue-pytorch's `model/model.py`
+and `quantize.py`, Stockfish's `nnue_feature_transformer.h`, Bullet's `examples/advanced/main.rs`,
+`optimiser/clip.rs`, `model/weights.rs`):
+
+- **A row plus its factor: Bullet's way (the developer: "follow Bullet").** nnue-pytorch clamps
+  the sum (the real weight within `[min - v, max - v]`, confirmed for its first dense layer).
+  Bullet clamps each stored tensor on its own (`l0/fac` and `l0/psqt` each within ±0.99) and folds
+  the factor in only when saving; its `i8` transform weights (pawn-pawn) are not factorised and
+  clipped to `i8::MAX / 255`. Here: the threat factor rows within ±b1 and the threat rows within
+  ±b2, `b1 + b2 = 127/255`, so every exported threat weight is within 127/255 by construction.
+  **An even split, b1 = b2 = 127/510** (about 0.249; the developer: Claude's recommendation): no
+  measurement of how round 40's weights divide between factor and row, Bullet's own choice of one
+  clip for both. Round 40's exported threat weights (median 0.13, 90% under 0.36) say the bound binds
+  mostly on the tail. The other rows keep ±1.5.
+- **The shift: fixed, as both trainers.** Stockfish and Bullet quantize the transform at one
+  constant (Bullet `Q0 = 255`; nnue-pytorch 256, its ceiling 255), never chosen per network, and add
+  weights unshifted. Here the threat rows are quantized at 255 always, `i8`, and added as
+  `q << shift`, so they never depend on the piece rows' shift (still chosen per network, a question
+  `i8` does not raise).
+- **Out of range is refused, never clipped**, as Bullet's `quantise` errors: smithy refuses to write a
+  `.nnue` whose threat rows reach past 127 at 255, so a bug shows at round 1's export, not at the
+  end of a run; the engine refuses at load as a last guard. A correct run cannot fail at load: each
+  exported weight is at most b1 + b2 = 127/255, and float error (127.00002 at worst) rounds to 127.
+- **`i8` only:** no older network to load (the developer, 2026-12-04), so no `i16` fallback for
+  threat rows.
+
 ## How it is judged
 
-Not exact against the float network, so not by node counts: `network_bench --search` for the
-speed (three runs a side, idle machine), then a duel against the `i16` engine on the same network
-(the arena's usual gate). Kept if faster and the duel shows no loss.
+With the bound (decided 2026-12-04), exact: on a bounded network the `i8` table holds the values
+the `i16` table would, so node counts are unchanged and no duel is needed; `network_bench --search`
+for the speed (three runs a side, idle machine). The earlier text here judged `k = 2`, not taken.

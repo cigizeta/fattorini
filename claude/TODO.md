@@ -18,10 +18,10 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
 restarts from scratch with the bound** (i8-threat-rows.md, its status and measurements). So
 **do not resume halfk v1's round 40 run.** In order:
 
-1. Design the trainer's bound (i8-threat-rows.md's "Next"), then its plan in `active/`, then the
-   code. The engine's `i8` threat table (`k = 0`) after it, or beside it.
-2. Optional, Claude's recommendation: the speed check of `k = 2` on `data/halfk-v1-r40.nnue`
-   before retraining.
+1. The trainer's bound designed 2026-12-04 (i8-threat-rows.md, "The trainer's bound": Bullet's
+   per-tensor clip, factor and row each within ±127/510, fixed scale 255, refused at export and
+   load, `i8` only). Next: the code, i8-threat-rows-implementation.md, steps 1 to 4.
+2. Dropped 2026-12-04: the `k = 2` speed check (a scheme not taken).
 3. Restart halfk v1 with the bound; psq v1 after its gate, as before. The forecast against the old
    typed attempt no longer holds for the restarted run (a different trainer constraint).
 
