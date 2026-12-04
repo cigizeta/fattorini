@@ -8,7 +8,9 @@ Status: planned 2026-12-04. After step 3 (2026-12-04): the restarted run's round
 104 s; the whole-table ±1.5 bound clamped the threat blocks before their own, twice a step. Bullet
 clamps each weight once, inside its AdamW kernel (`adam.rs`). Now the table's bounds are disjoint
 blocks (pieces and state, threats, piece factors, threat factors), one clamp a weight: the same
-weights bit for bit (127/510 lies within 1.5), so the run resumes unchanged; tests not yet run. Step 1 done 2026-12-04 (`adamw::Bound`, whole or a block of rows;
+weights bit for bit (127/510 lies within 1.5), so the run resumes unchanged. Tests passed; measured
+2026-12-04: round 8 104.1 s (round 7, the restart's, 106.0 s), the unbounded run's 104 s: the bound
+costs no training time. Step 1 done 2026-12-04 (`adamw::Bound`, whole or a block of rows;
 `THREAT_BOUND`), tests passed. Step 3 done 2026-12-04, tests passed (and a flaky premise fixed in
 `with_piece_counts_each_position_reads_its_own_set_and_trains_only_it`: its hidden units set to
 0.5, so no set's units can all clamp to 0 by the draws): the check in
