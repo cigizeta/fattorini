@@ -17,7 +17,7 @@ use crate::board::piece::Piece;
 use crate::board::piece_type::PieceType;
 use crate::board::Board;
 use crate::features::full_threats;
-use crate::simd::{update_avx2, RowChanges};
+use crate::simd::{refresh_avx2, update_avx2, RowChanges};
 
 use super::changes::PieceChanges;
 use super::quantized::Quantized;
@@ -200,6 +200,8 @@ pub struct RefreshCache {
     /// The rows a refresh's pass adds and removes, reused.
     added: Vec<usize>,
     removed: Vec<usize>,
+    /// The state and threat rows, as the kernel takes them.
+    rest: Vec<usize>,
 }
 
 impl RefreshCache {
@@ -209,7 +211,7 @@ impl RefreshCache {
             Core::Halfk(layout) => layout.buckets(),
         };
         let entry = Entry { sums: quantized.bias.clone(), pieces: [Bitboard::EMPTY; 12] };
-        RefreshCache { entries: vec![entry; 2 * buckets * 2], rows: Vec::new(), added: Vec::new(), removed: Vec::new() }
+        RefreshCache { entries: vec![entry; 2 * buckets * 2], rows: Vec::new(), added: Vec::new(), removed: Vec::new(), rest: Vec::new() }
     }
 
     /// `perspective`'s sums of `board`, into `sums`: the cached entry of its view brought to the
@@ -221,9 +223,8 @@ impl RefreshCache {
         let view = king_view(architecture, board, perspective);
         let buckets = self.entries.len() / 4;
         let entry = &mut self.entries[((perspective as usize) * buckets + view.bucket) * 2 + usize::from(view.mirrored)];
-        // Every row goes through the update's own vectorized kernel, in two passes: the entry
-        // brought to the board's pieces (into `sums`, then copied back to the entry, since the
-        // kernel's child and parent are distinct), then the state and threat rows on top. A
+        // Every row goes through one vectorized pass (`refresh_avx2`): the entry brought to the
+        // board's pieces and written back, then the state and threat rows on top, into `sums`. A
         // scalar loop a row here was about 9% of a halfk search (samply, 2026-12-03).
         self.added.clear();
         self.removed.clear();
@@ -242,10 +243,7 @@ impl RefreshCache {
                 index += 1;
             }
         }
-        let tables = quantized.tables();
-        update_avx2(sums, &entry.sums, tables, RowChanges { added: &self.added, removed: &self.removed }, RowChanges::NONE);
         let piece_rows = self.added.len() + self.removed.len();
-        entry.sums.copy_from_slice(sums);
         self.rows.clear();
         let en_passant = board.en_passant_square().map(|square| square.file() as u8);
         push_state_rows(architecture, board.castling_rights(), en_passant, perspective, view, &mut self.rows);
@@ -254,10 +252,11 @@ impl RefreshCache {
         if architecture.threats {
             full_threats::push_rows_from(board, perspective, architecture.rows().threat_row(), view.mirrored, &mut self.rows);
         }
-        self.added.clear();
-        self.added.extend(self.rows.iter().map(|&row| row as usize));
-        let (wide, narrow) = self.added.split_at(state);
-        update_avx2(sums, &entry.sums, tables, RowChanges { added: wide, removed: &[] }, RowChanges { added: narrow, removed: &[] });
+        self.rest.clear();
+        self.rest.extend(self.rows.iter().map(|&row| row as usize));
+        let (wide, narrow) = self.rest.split_at(state);
+        let pieces = RowChanges { added: &self.added, removed: &self.removed };
+        refresh_avx2(&mut entry.sums, sums, quantized.tables(), pieces, wide, narrow);
         (piece_rows, narrow.len())
     }
 }

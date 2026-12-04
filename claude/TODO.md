@@ -33,6 +33,12 @@ order:
 2. **Refreshes (7.2% for 6.4% of perspectives):** every threat row of the board enumerated and
    added again; option B's carry-over was judged not to pay (threat-refresh.md), but the
    enumeration's own cost (`push_rows_from`) was not measured apart.
+   Measured apart (samply, 2026-12-04, after the one-lookup `beyond`): `push_rows_from` 2.0% of
+   7.4%; the rest three passes of arithmetic, fused into one (`refresh_avx2`): **kept, +1.5%**
+   (`--search 10 --repeat 9 halfk`, medians 1,494,885 against 1,473,034, every run above every
+   baseline run, nodes equal).
+   `full_threats::row` alone 3.1% self, two table lookups: `LUT2` (48 KB of `u16`) is about L1's
+   size; a smaller table, or bounds checks, to look at.
 3. **The evaluation (23%):** `dpbusd` near its floor; the first layer's 27.4% zero inputs, 0.5%
    zero blocks of 4, leave sparsity little.
 

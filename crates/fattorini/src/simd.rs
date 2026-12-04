@@ -25,10 +25,6 @@ pub(crate) struct RowChanges<'a> {
     pub removed: &'a [usize],
 }
 
-impl RowChanges<'_> {
-    pub const NONE: RowChanges<'static> = RowChanges { added: &[], removed: &[] };
-}
-
 /// `child = parent - removed rows + added rows` on a quantized accumulator's `i16` lanes, from both
 /// tables in one pass: each block of lanes is loaded from `parent` once, every changed row's
 /// matching lanes applied in registers, and the result stored to `child` once. Wrapping: a lane may
@@ -170,6 +166,94 @@ fn update_blocks<const SHIFTED: bool>(
             lane = lane.wrapping_add(narrow_weight(row, i));
         }
         child[i] = lane;
+    }
+}
+
+/// A refresh in one pass: `entry = entry - pieces.removed + pieces.added` (the cached entry brought
+/// to the board's pieces, written back), then `sums = entry + state + threats` (the rows only the
+/// board knows, never cached), each block of lanes loaded once and stored twice. It replaces two
+/// `update_avx2` passes and a copy of the entry between them, three loads and three stores a lane:
+/// `RefreshCache::refresh` was 7.4% of a halfk search, its threat walk only 2.0% (samply,
+/// 2026-12-04). `state` rows are `wide`, `threats` `narrow`, both only added.
+pub(crate) fn refresh_avx2(entry: &mut [i16], sums: &mut [i16], tables: Tables, pieces: RowChanges, state: &[usize], threats: &[usize]) {
+    if tables.shift == 0 {
+        refresh_blocks::<false>(entry, sums, tables, pieces, state, threats);
+    } else {
+        refresh_blocks::<true>(entry, sums, tables, pieces, state, threats);
+    }
+}
+
+/// `refresh_avx2`'s body for one choice of `SHIFTED`, as `update_blocks`'s.
+#[inline(always)]
+#[allow(clippy::needless_range_loop)]
+fn refresh_blocks<const SHIFTED: bool>(entry: &mut [i16], sums: &mut [i16], tables: Tables, pieces: RowChanges, state: &[usize], threats: &[usize]) {
+    use std::arch::x86_64::{__m256i, _mm256_add_epi16, _mm256_loadu_si256, _mm256_storeu_si256, _mm256_sub_epi16, _mm_cvtsi32_si128};
+
+    const BLOCK: usize = 4;
+    let length = entry.len();
+    let Tables { wide, narrow: narrow_rows, narrow_first, shift } = tables;
+    assert_eq!(length, sums.len());
+    debug_assert!(pieces.added.iter().chain(pieces.removed).chain(state).all(|&row| (row + 1) * length <= wide.len()));
+    debug_assert!(threats.iter().all(|&row| row >= narrow_first && (row - narrow_first + 1) * length <= narrow_rows.len()));
+    let count = unsafe { _mm_cvtsi32_si128(shift as i32) };
+    let wide_at = |row: usize, offset: usize| unsafe { wide.as_ptr().add(row * length + offset) };
+    let narrow_at = |row: usize, offset: usize| unsafe { narrow_rows.as_ptr().add((row - narrow_first) * length + offset) };
+    let blocks = length / (16 * BLOCK);
+    for block in 0..blocks {
+        let offset = block * 16 * BLOCK;
+        unsafe {
+            let mut lanes: [__m256i; BLOCK] =
+                std::array::from_fn(|k| _mm256_loadu_si256(entry.as_ptr().add(offset + 16 * k) as *const __m256i));
+            for &row in pieces.removed {
+                let weights = wide_at(row, offset);
+                for k in 0..BLOCK {
+                    lanes[k] = _mm256_sub_epi16(lanes[k], _mm256_loadu_si256(weights.add(16 * k) as *const __m256i));
+                }
+            }
+            for &row in pieces.added {
+                let weights = wide_at(row, offset);
+                for k in 0..BLOCK {
+                    lanes[k] = _mm256_add_epi16(lanes[k], _mm256_loadu_si256(weights.add(16 * k) as *const __m256i));
+                }
+            }
+            for k in 0..BLOCK {
+                _mm256_storeu_si256(entry.as_mut_ptr().add(offset + 16 * k) as *mut __m256i, lanes[k]);
+            }
+            for &row in state {
+                let weights = wide_at(row, offset);
+                for k in 0..BLOCK {
+                    lanes[k] = _mm256_add_epi16(lanes[k], _mm256_loadu_si256(weights.add(16 * k) as *const __m256i));
+                }
+            }
+            for &row in threats {
+                let weights = narrow_at(row, offset);
+                for k in 0..BLOCK {
+                    lanes[k] = _mm256_add_epi16(lanes[k], widened_16::<SHIFTED>(weights.add(16 * k), count));
+                }
+            }
+            for k in 0..BLOCK {
+                _mm256_storeu_si256(sums.as_mut_ptr().add(offset + 16 * k) as *mut __m256i, lanes[k]);
+            }
+        }
+    }
+    // The lanes past the last block of 64, one at a time: the tests' narrow networks only.
+    let narrow_weight = |row: usize, i: usize| i16::from(narrow_rows[(row - narrow_first) * length + i]) << shift;
+    for i in (blocks * 16 * BLOCK)..length {
+        let mut lane = entry[i];
+        for &row in pieces.removed {
+            lane = lane.wrapping_sub(wide[row * length + i]);
+        }
+        for &row in pieces.added {
+            lane = lane.wrapping_add(wide[row * length + i]);
+        }
+        entry[i] = lane;
+        for &row in state {
+            lane = lane.wrapping_add(wide[row * length + i]);
+        }
+        for &row in threats {
+            lane = lane.wrapping_add(narrow_weight(row, i));
+        }
+        sums[i] = lane;
     }
 }
 
@@ -488,6 +572,43 @@ mod tests {
                                 child[i], expected as i16,
                                 "length {length}, shift {shift}, index {i}, wide {wide_added:?} {wide_removed:?}, narrow {narrow_added:?} {narrow_removed:?}"
                             );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_refresh_matches_scalar_sums_at_every_length_and_shift() {
+        // The entry brought to its pieces and written back, the sums the entry plus the state and
+        // threat rows: at every length (blocks of 64 and the scalar tail) and shift, with and
+        // without each kind of row.
+        const NARROW_FIRST: usize = 5;
+        for length in (0..80).chain([127, 128, 255, 256, 257, 300]) {
+            let start: Vec<i16> = (0..length).map(|i| (i % 300) as i16 * 7 - 1000).collect();
+            let wide: Vec<i16> = (0..NARROW_FIRST * length).map(|i| ((i * 31) % 200) as i16 - 100).collect();
+            let narrow: Vec<i8> = (0..4 * length).map(|i| (((i * 37) % 255) as i32 - 127) as i8).collect();
+            let piece_cases: [(&[usize], &[usize]); 3] = [(&[], &[]), (&[1], &[0]), (&[4, 2], &[0, 3, 1])];
+            let state_cases: [&[usize]; 2] = [&[], &[3, 4]];
+            let threat_cases: [&[usize]; 2] = [&[], &[6, 8, 5]];
+            for shift in [0, 1, 7] {
+                let tables = Tables { wide: &wide, narrow: &narrow, narrow_first: NARROW_FIRST, shift };
+                for (added, removed) in piece_cases {
+                    for state in state_cases {
+                        for threats in threat_cases {
+                            let (mut entry, mut sums) = (start.clone(), vec![9i16; length]);
+                            refresh_avx2(&mut entry, &mut sums, tables, RowChanges { added, removed }, state, threats);
+                            for i in 0..length {
+                                let mut expected = start[i] as i32;
+                                expected -= removed.iter().map(|&row| wide[row * length + i] as i32).sum::<i32>();
+                                expected += added.iter().map(|&row| wide[row * length + i] as i32).sum::<i32>();
+                                let context = format!("length {length}, shift {shift}, index {i}, pieces {added:?} {removed:?}, state {state:?}, threats {threats:?}");
+                                assert_eq!(entry[i], expected as i16, "entry: {context}");
+                                expected += state.iter().map(|&row| wide[row * length + i] as i32).sum::<i32>();
+                                expected += threats.iter().map(|&row| (narrow[(row - NARROW_FIRST) * length + i] as i32) << shift).sum::<i32>();
+                                assert_eq!(sums[i], expected as i16, "sums: {context}");
+                            }
                         }
                     }
                 }
