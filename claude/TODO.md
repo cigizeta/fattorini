@@ -759,6 +759,14 @@ blitz-time-management-v2.md) never had its 180+2 duel: Reckless's set replaced b
 
 ## Before the release or CCRL
 
+- **PGO for the release binary (the developer, 2026-12-04: "PGO should be done at some point";
+  decided: at release time, not now).** Stockfish's release build runs a bench and recompiles with
+  the profile, usually a few percent and up to about 10% for an engine; Rust has the same
+  (`cargo-pgo`, or `-Cprofile-generate` / `-Cprofile-use` with `llvm-profdata`). Not during the
+  speed work: each A/B side would need its own profile, and the comparisons would partly measure
+  how well each profile fits. Its gain adds on top of the hand-made ones. Optional before then: one
+  trial build, to know how much of the gap to Stockfish (1,591,155 against 1,513,517 nodes a
+  second, different networks, 2026-12-04) is the build.
 - **The 8-thread, repeating-control and Move Overhead checks: passed 2026-11-11**
   (release-checks.md), cutechess-cli smoke tests on the dry run's `.exe`, no failure of any kind.
 - **Clock safety at default settings: answered on `bartolomeo` (2026-11-17)** by Reckless's time
