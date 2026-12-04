@@ -256,6 +256,50 @@ pub mod full_threats {
     static LUT1: [[[u32; 2]; 12]; 12] = lut1();
     static LUT2: [[[u16; 64]; 64]; 6] = lut2().0;
 
+    /// `RAY_BEYOND[from][square]`: the squares past `square` on the line from `from` through it, to
+    /// the board's edge; empty when the two share no rank, file or diagonal.
+    static RAY_BEYOND: [[u64; 64]; 64] = ray_beyond();
+
+    const fn ray_beyond() -> [[u64; 64]; 64] {
+        let mut table = [[0u64; 64]; 64];
+        let mut from = 0;
+        while from < 64 {
+            let (from_rank, from_file) = ((from / 8) as i32, (from % 8) as i32);
+            let mut to = 0;
+            while to < 64 {
+                let (rank, file) = ((to / 8) as i32, (to % 8) as i32);
+                let (ranks, files) = (rank - from_rank, file - from_file);
+                if to != from && (ranks == 0 || files == 0 || ranks == files || ranks == -files) {
+                    let (step_rank, step_file) = (ranks.signum(), files.signum());
+                    let (mut r, mut f) = (rank + step_rank, file + step_file);
+                    let mut bits = 0u64;
+                    while r >= 0 && r < 8 && f >= 0 && f < 8 {
+                        bits |= 1u64 << (r * 8 + f);
+                        r += step_rank;
+                        f += step_file;
+                    }
+                    table[from][to] = bits;
+                }
+                to += 1;
+            }
+            from += 1;
+        }
+        table
+    }
+
+    /// The piece a slider on `from`, attacking `square`, sees past it once `square` is empty
+    /// (`occupancy`, without `square`): the first occupied square beyond, or none. One magic lookup
+    /// from `square`, masked to the ray, where the slider's own attacks with and without `square`
+    /// took two (four for a queen): samply put the slider lookups at 2.3% of a halfk search
+    /// (2026-12-04).
+    #[inline(always)]
+    fn beyond(from: Square, square: Square, occupancy: Bitboard) -> Bitboard {
+        let (f, s) = (from as usize, square as usize);
+        let straight = f / 8 == s / 8 || f % 8 == s % 8;
+        let reach = if straight { rook_attacks(square, occupancy) } else { bishop_attacks(square, occupancy) };
+        reach & Bitboard::from_bits(RAY_BEYOND[f][s]) & occupancy
+    }
+
     /// One square's bit at (`file`, `rank`), or none off the board.
     const fn bit(file: i8, rank: i8) -> u64 {
         if file >= 0 && file < 8 && rank >= 0 && rank < 8 { 1u64 << (rank * 8 + file) } else { 0 }
@@ -553,13 +597,12 @@ pub mod full_threats {
             }
             for from in self.attackers_to(square, without).squares() {
                 let attacker = self.piece_on(from);
-                let (attacker_type, color) = (attacker.piece_type(), attacker.color());
+                let attacker_type = attacker.piece_type();
                 if can_target(attacker_type, piece_type) {
                     sink(ThreatChange { attacker, from, target: piece, to: square, added: put });
                 }
                 if matches!(attacker_type, PieceType::Bishop | PieceType::Rook | PieceType::Queen) {
-                    let beyond = attacks_of(attacker_type, from, color, without) & !attacks_of(attacker_type, from, color, with);
-                    for to in (beyond & without & targetable(attacker_type, &by_type)).squares() {
+                    for to in (beyond(from, square, without) & targetable(attacker_type, &by_type)).squares() {
                         sink(ThreatChange { attacker, from, target: self.piece_on(to), to, added: !put });
                     }
                 }
@@ -632,6 +675,30 @@ pub mod full_threats {
                         let reach = attacks_of(piece_type, Square::try_from(from).unwrap(), color, Bitboard::EMPTY);
                         let (t, f) = (piece_type as usize, from as usize);
                         assert_eq!(Bitboard::from_bits(REACH[attacker][t][f]), reach, "{attacker} {piece_type:?} {from}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn the_piece_beyond_a_square_equals_the_slider_s_attacks_with_and_without_it() {
+            // Every slider of every position, and every square it attacks, occupied or not: the
+            // first piece past it, as `beyond` finds it from the square and as the slider's own
+            // attacks with and without the square differ.
+            for fen in POSITIONS.iter().copied().chain(["4k3/8/8/3q4/8/1B3r2/8/Q3K3 w - - 0 1", "7k/1q6/8/3r4/8/5B2/8/K6R w - - 0 1"]) {
+                let board = board(fen);
+                let occupancy = board.all_occupancy();
+                for from in occupancy.squares() {
+                    let piece = board.piece_at(from).unwrap();
+                    let (piece_type, color) = (piece.piece_type(), piece.color());
+                    if !matches!(piece_type, PieceType::Bishop | PieceType::Rook | PieceType::Queen) {
+                        continue;
+                    }
+                    for square in attacks_of(piece_type, from, color, occupancy).squares() {
+                        let here = Bitboard::from_square(square);
+                        let (with, without) = (occupancy | here, occupancy & !here);
+                        let expected = attacks_of(piece_type, from, color, without) & !attacks_of(piece_type, from, color, with) & without;
+                        assert_eq!(beyond(from, square, without), expected, "{fen}: {piece_type:?} {from:?} through {square:?}");
                     }
                 }
             }
