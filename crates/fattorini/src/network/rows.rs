@@ -106,7 +106,7 @@ pub fn factor_row(architecture: &Architecture, engine_row: usize) -> Option<usiz
     if engine_row < map.pieces {
         (map.piece_factor > 0).then(|| map.piece_factor_row() + halfk::factor_row(engine_row))
     } else if architecture.threats && engine_row >= map.threat_row() {
-        Some(map.threat_factor_row() + full_threats::factor_row(engine_row - map.threat_row()))
+        full_threats::factor_row(engine_row - map.threat_row()).map(|factor| map.threat_factor_row() + factor)
     } else {
         None
     }
@@ -226,12 +226,34 @@ mod tests {
     #[test]
     fn a_position_s_rows_are_its_pieces_its_state_and_its_attacks_each_once_inside_the_map() {
         // Counted independently of the row code: the pieces, the rights and the file, and every
-        // attack by `attackers_to` over every occupied square.
+        // attack by `attackers_to` over every occupied square that Stockfish's set keeps: the
+        // target's type among the attacker's, and of a same-type pair, which always attack each
+        // other, one direction only, so those count half.
+        fn targets(attacker: PieceType) -> &'static [PieceType] {
+            use PieceType::*;
+            match attacker {
+                Pawn => &[Knight, Rook],
+                Knight | Queen => &[Pawn, Knight, Bishop, Rook, Queen],
+                Bishop | Rook => &[Pawn, Knight, Bishop, Rook],
+                King => &[],
+            }
+        }
         for network in [psq_v1(), halfk_v1()] {
             let map = network.rows();
             for board in boards() {
                 let occupancy = board.all_occupancy();
-                let attacks: u32 = occupancy.squares().map(|square| attackers_to(&board, square, occupancy).count()).sum();
+                let (mut distinct, mut same) = (0u32, 0u32);
+                for to in occupancy.squares() {
+                    let victim = board.piece_at(to).unwrap().piece_type();
+                    for from in attackers_to(&board, to, occupancy).squares() {
+                        let attacker = board.piece_at(from).unwrap().piece_type();
+                        if targets(attacker).contains(&victim) {
+                            if attacker == victim { same += 1 } else { distinct += 1 }
+                        }
+                    }
+                }
+                assert_eq!(same % 2, 0, "same-type attacks come in pairs");
+                let attacks = distinct + same / 2;
                 let rights = board.castling_rights();
                 let state = [Color::White, Color::Black].into_iter().map(|color| usize::from(rights.kingside(color)) + usize::from(rights.queenside(color))).sum::<usize>()
                     + usize::from(board.en_passant_square().is_some());

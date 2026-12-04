@@ -129,26 +129,32 @@ fn king_square(board: &Board, color: Color) -> Square {
         .expect("a legal position always has exactly one king per side")
 }
 
-/// Typed threats: each perspective sees every attack on the board by a piece of either colour on a
-/// piece of either colour, one row per (attacker colour, attacker type, attacker square, target
-/// colour, target type, target square). Colours are relative to the perspective (0 its own, 1 the
+/// Typed threats, Stockfish's `FullThreats` set (`src/nnue/features/full_threats.cpp` and `.h`,
+/// master, read 2026-12-04; the developer, 2026-12-04: "follow Stockfish on the 59,808 rows"): each
+/// perspective sees the attacks on the board by a piece of either colour on a piece of either
+/// colour, one row per (attacker colour, attacker type, attacker square, target colour, target type,
+/// target square), but only where the target's type is among the attacker's (`MAP`): a pawn on
+/// knights and rooks, a knight or a queen on pawns to queens, a bishop or a rook on pawns to rooks, a
+/// king on nothing, nothing on a king; and of two pieces of one type, one direction only, the
+/// attacker's oriented square above the target's (their attacks are symmetric, so the other
+/// direction says nothing new). Colours are relative to the perspective (0 its own, 1 the
 /// opponent's), both squares oriented for it and mirrored with its king, as halfk's. A slider stops
-/// at the first piece of either colour, no x-rays, pins ignored, the king attacks as any piece, en
-/// passant not an attack, attacks on kings included.
+/// at the first piece of either colour, no x-rays, pins ignored, en passant not an attack.
 ///
-/// Why typed: an untyped row, (attacker square, target square), adds one vector whatever the two
-/// pieces are, a pawn defending a knight and a king defending a queen alike. Typed rows make the
-/// pieces' conjunction an input instead of something the activations must learn.
+/// Why these and not every attack (90,384 rows until 2026-12-04): a row an update changes is a
+/// load from a table no cache holds, about half of a halfk search's apply step (samply,
+/// 2026-12-04); king moves and pawn moves changed the most, and Stockfish, Gaia (the same set) and
+/// Reckless (close) all drop them. Why typed: an untyped row, (attacker square, target square), adds
+/// one vector whatever the two pieces are; typed rows make the pieces' conjunction an input.
 ///
-/// Indexed densely over the pairs an attack can reach on an empty board: per attacker colour,
-/// knight 336, bishop 560, rook 896, queen 1,456, king 420, pawn 98 (from every square, one
-/// direction), 3,766 pairs, each times 12 target identities. 90,384 rows, past `u16`, so this
-/// module's rows are `u32`.
+/// Indexed as Stockfish's `make_index`: `LUT1`, the attacker and target identities' block, plus
+/// `LUT2`, the pair's rank among its attacker type's empty-board attacks. 59,808 rows, past `u16`,
+/// so this module's rows are `u32`.
 ///
 /// Training adds `FACTOR_ROWS`, one per (attacker colour, target colour, attacker square, target
-/// square) whatever the types. Each typed row is about 12 times rarer than its factor, which
-/// teaches it from every position until its own data moves it, as halfk's piece factor does for a
-/// rare king bucket.
+/// square) whatever the types, which teaches each typed row from every position until its own data
+/// moves it, as halfk's piece factor does for a rare king bucket. Some factor rows (a king's
+/// squares) are never active: harmless.
 pub mod full_threats {
     use std::sync::OnceLock;
 
@@ -165,19 +171,30 @@ pub mod full_threats {
     use crate::movegen::queen::queen_attacks;
     use crate::movegen::rook::rook_attacks;
 
-    /// The (attacker type, attacker square, target square) pairs an attacker colour can reach on an
-    /// empty board.
-    pub const PAIRS: usize = 3_766;
-
-    /// The typed rows a perspective: both attacker colours' pairs, times 12 target identities.
-    pub const ROWS: usize = 2 * PAIRS * 12;
+    /// The typed rows a perspective: Stockfish's `FullThreats::Dimensions`.
+    pub const ROWS: usize = 59_808;
 
     /// The training factor's rows: (attacker colour, target colour, attacker square, target square).
     pub const FACTOR_ROWS: usize = 4 * 64 * 64;
 
+    /// Which target types an attacker type has a row for, and the target's slot among them, -1 for
+    /// none: Stockfish's `FullThreats::map`, by `PieceType` (pawn, knight, bishop, rook, queen,
+    /// king) for the attacker, then the target.
+    const MAP: [[i8; 6]; 6] = [
+        [-1, 0, -1, 1, -1, -1],
+        [0, 1, 2, 3, 4, -1],
+        [0, 1, 2, 3, -1, -1],
+        [0, 1, 2, 3, -1, -1],
+        [0, 1, 2, 3, 4, -1],
+        [-1, -1, -1, -1, -1, -1],
+    ];
+
+    /// An attacker type's target identities, both colours: Stockfish's `numValidTargets`.
+    const VALID_TARGETS: [usize; 6] = [4, 10, 8, 8, 10, 0];
+
     struct Tables {
-        /// Each pair's (from, to), both colours' in order: `factor_row`'s inverse lookup.
-        squares: Vec<(u8, u8)>,
+        /// Each row's (attacker colour, target colour, from, to): `factor_row`'s inverse lookup.
+        squares: Vec<(u8, u8, u8, u8)>,
     }
 
     fn attacks_of(piece_type: PieceType, square: Square, color: Color, occupancy: Bitboard) -> Bitboard {
@@ -191,27 +208,53 @@ pub mod full_threats {
         }
     }
 
+    /// Training's and the export's alone (`factor_row`), never the search's: a `OnceLock` check on
+    /// every row was about 2% of a psq search (samply, 2026-12-03), so `row` reads compile-time
+    /// tables instead.
     fn tables() -> &'static Tables {
         static TABLES: OnceLock<Tables> = OnceLock::new();
         TABLES.get_or_init(|| {
-            let mut squares = Vec::with_capacity(2 * PAIRS);
-            for attacker in REACH {
-                for piece_type in attacker {
-                    for (from, reach) in piece_type.into_iter().enumerate() {
-                        squares.extend(Bitboard::from_bits(reach).squares().map(|to| (from as u8, to as u8)));
-                    }
+            let mut squares = vec![(u8::MAX, u8::MAX, u8::MAX, u8::MAX); ROWS];
+            for_each_pair(|attacker, attacker_type, from, target, target_type, to| {
+                let index = row(attacker, attacker_type, from, target, target_type, to);
+                if index < ROWS {
+                    squares[index] = (attacker as u8, target as u8, from as u8, to as u8);
                 }
-            }
+            });
             Tables { squares }
         })
     }
 
-    /// `Tables`' `attacks` and `offsets` again, computed at compile time, for `row`: read on every
-    /// typed row of every update, where `tables()`' `OnceLock` check (`Once::is_completed`, an
-    /// atomic load) was about 2% of a psq search (samply, 2026-12-03). Built without the move
-    /// generator, by walking each step and ray, and checked against `tables()`, which is.
-    static REACH: [[[u64; 64]; 6]; 2] = empty_board().0;
-    static OFFSETS: [[[u16; 64]; 6]; 2] = empty_board().1;
+    /// Every attack a board can hold, as `row`'s arguments: each attacker colour, type and square
+    /// (a pawn only on the second to the seventh rank), each square its empty-board attacks reach,
+    /// each target colour and type. The excluded among them too.
+    fn for_each_pair(mut visit: impl FnMut(usize, PieceType, usize, usize, PieceType, usize)) {
+        for (attacker, by_type) in REACH.iter().enumerate() {
+            for attacker_type in PieceType::ALL {
+                for (from, &reach) in by_type[attacker_type as usize].iter().enumerate() {
+                    if attacker_type == PieceType::Pawn && !(8..56).contains(&from) {
+                        continue;
+                    }
+                    for to in Bitboard::from_bits(reach).squares() {
+                        for target in 0..2 {
+                            for target_type in PieceType::ALL {
+                                visit(attacker, attacker_type, from, target, target_type, to as usize);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Each attacker colour's, type's and square's attacks on an empty board, computed at compile
+    /// time by walking each step and ray (checked against the move generator by a test): `attacker`
+    /// 0 attacks upward with its pawns, 1 downward.
+    static REACH: [[[u64; 64]; 6]; 2] = empty_board();
+
+    /// Stockfish's `lut1` and `lut2` (`init_threat_luts`), computed at compile time.
+    static LUT1: [[[u32; 2]; 12]; 12] = lut1();
+    static LUT2: [[[u16; 64]; 64]; 6] = lut2().0;
 
     /// One square's bit at (`file`, `rank`), or none off the board.
     const fn bit(file: i8, rank: i8) -> u64 {
@@ -239,81 +282,143 @@ pub mod full_threats {
         bits
     }
 
-    /// A table by attacker colour, piece type and square, as `REACH` and `OFFSETS` are.
-    type ByAttacker<T> = [[[T; 64]; 6]; 2];
-
-    /// `REACH` and `OFFSETS`: `attacker` 0 is White (pawns attack upward), 1 Black; the types in
-    /// `PieceType`'s order.
-    const fn empty_board() -> (ByAttacker<u64>, ByAttacker<u16>) {
-        const KNIGHT: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
-        const DIAGONAL: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
-        const STRAIGHT: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-        const AROUND: [(i8, i8); 8] = [(1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)];
+    /// `REACH`: `attacker` 0 attacks upward with its pawns, 1 downward; the types in `PieceType`'s
+    /// order.
+    const fn empty_board() -> [[[u64; 64]; 6]; 2] {
         let mut reach = [[[0u64; 64]; 6]; 2];
-        let mut offsets = [[[0u16; 64]; 6]; 2];
         let mut attacker = 0;
         while attacker < 2 {
-            let up: i8 = if attacker == 0 { 1 } else { -1 };
-            let mut next = 0usize;
             let mut piece_type = 0;
             while piece_type < 6 {
                 let mut from = 0;
                 while from < 64 {
-                    let (file, rank) = ((from % 8) as i8, (from / 8) as i8);
-                    let bits = match piece_type {
-                        0 => walk(file, rank, &[(-1, up), (1, up)], false),
-                        1 => walk(file, rank, &KNIGHT, false),
-                        2 => walk(file, rank, &DIAGONAL, true),
-                        3 => walk(file, rank, &STRAIGHT, true),
-                        4 => walk(file, rank, &DIAGONAL, true) | walk(file, rank, &STRAIGHT, true),
-                        _ => walk(file, rank, &AROUND, false),
-                    };
-                    reach[attacker][piece_type][from] = bits;
-                    offsets[attacker][piece_type][from] = next as u16;
-                    next += bits.count_ones() as usize;
+                    reach[attacker][piece_type][from] = empty_attacks(piece_type, from, attacker == 0);
                     from += 1;
                 }
                 piece_type += 1;
             }
-            assert!(next == PAIRS, "an attacker colour's empty-board pairs are not PAIRS");
             attacker += 1;
         }
-        (reach, offsets)
+        reach
     }
 
-    /// The typed row of one attack, from 0: `attacker` and `target` the colours relative to the
-    /// perspective (0 own, 1 opponent), `from` and `to` already oriented and mirrored.
+    /// The squares a piece of type `piece_type` (`PieceType`'s order) on `from` attacks on an empty
+    /// board, a pawn upward when `up`.
+    const fn empty_attacks(piece_type: usize, from: usize, up: bool) -> u64 {
+        const KNIGHT: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
+        const DIAGONAL: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+        const STRAIGHT: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        const AROUND: [(i8, i8); 8] = [(1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        let (file, rank) = ((from % 8) as i8, (from / 8) as i8);
+        let step: i8 = if up { 1 } else { -1 };
+        match piece_type {
+            0 => walk(file, rank, &[(-1, step), (1, step)], false),
+            1 => walk(file, rank, &KNIGHT, false),
+            2 => walk(file, rank, &DIAGONAL, true),
+            3 => walk(file, rank, &STRAIGHT, true),
+            4 => walk(file, rank, &DIAGONAL, true) | walk(file, rank, &STRAIGHT, true),
+            _ => walk(file, rank, &AROUND, false),
+        }
+    }
+
+    /// Stockfish's `lut2`, and each type's pair count (its `offsets`): for each type, the squares in
+    /// order, `to`'s rank among the attacks from `from` counted from that square's first slot, a pawn's
+    /// target below `from` ranked on the downward attacks; the slots advance by the upward attacks, a
+    /// pawn's on the second to the seventh rank only.
+    const fn lut2() -> ([[[u16; 64]; 64]; 6], [u32; 6]) {
+        let mut table = [[[0u16; 64]; 64]; 6];
+        let mut offsets = [0u32; 6];
+        let mut piece_type = 0;
+        while piece_type < 6 {
+            let mut offset = 0u32;
+            let mut from = 0;
+            while from < 64 {
+                let below = empty_attacks(piece_type, from, false);
+                let above = empty_attacks(piece_type, from, true);
+                let mut to = 0;
+                while to < 64 {
+                    let lower = (1u64 << to) - 1;
+                    let reach = if to < from { below } else { above };
+                    table[piece_type][from][to] = (offset + (lower & reach).count_ones()) as u16;
+                    to += 1;
+                }
+                if piece_type != 0 || (from >= 8 && from < 56) {
+                    offset += above.count_ones();
+                }
+                from += 1;
+            }
+            offsets[piece_type] = offset;
+            piece_type += 1;
+        }
+        (table, offsets)
+    }
+
+    /// Stockfish's `lut1`, by identity relative to the perspective (`6 * colour + type`, own first):
+    /// the attacker's block (each attacker identity's `VALID_TARGETS` times its type's pair count, in
+    /// turn) plus the target's slot times that count; `ROWS` for an excluded pair, and in `[1]`
+    /// (`from < to`) for one of a same-type pair (`semi_excluded`).
+    const fn lut1() -> [[[u32; 2]; 12]; 12] {
+        let offsets = lut2().1;
+        let mut table = [[[0u32; 2]; 12]; 12];
+        let mut cumulative = 0u32;
+        let mut attacker = 0;
+        while attacker < 12 {
+            let attacker_type = attacker % 6;
+            let pairs = offsets[attacker_type];
+            let valid = VALID_TARGETS[attacker_type] as u32;
+            let mut target = 0;
+            while target < 12 {
+                let target_type = target % 6;
+                let enemy = attacker / 6 != target / 6;
+                let slot = MAP[attacker_type][target_type];
+                let semi_excluded = attacker_type == target_type && (enemy || attacker_type != 0);
+                let excluded = slot < 0;
+                let feature = if excluded { ROWS as u32 } else { cumulative + ((target / 6) as u32 * (valid / 2) + slot as u32) * pairs };
+                table[attacker][target][0] = feature;
+                table[attacker][target][1] = if excluded || semi_excluded { ROWS as u32 } else { feature };
+                target += 1;
+            }
+            cumulative += valid * pairs;
+            attacker += 1;
+        }
+        assert!(cumulative as usize == ROWS, "Stockfish's tables give ROWS rows");
+        table
+    }
+
+    /// The typed row of one attack, from 0, as Stockfish's `make_index`: `attacker` and `target`
+    /// the colours relative to the perspective (0 own, 1 opponent), `from` and `to` already oriented
+    /// and mirrored. `ROWS` or more for an excluded attack.
+    #[inline]
     pub fn row(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> usize {
-        let reach = REACH[attacker][attacker_type as usize][from];
-        debug_assert!(reach & (1u64 << to) != 0, "{attacker_type:?} on {from} cannot reach {to} on an empty board");
-        let below = (1u64 << to) - 1;
-        let pair = attacker * PAIRS + OFFSETS[attacker][attacker_type as usize][from] as usize + (reach & below).count_ones() as usize;
-        12 * pair + 6 * target + target_type as usize
+        debug_assert!(REACH[attacker][attacker_type as usize][from] & (1u64 << to) != 0, "{attacker_type:?} on {from} cannot reach {to}");
+        let (a, t) = (6 * attacker + attacker_type as usize, 6 * target + target_type as usize);
+        LUT1[a][t][usize::from(from < to)] as usize + LUT2[attacker_type as usize][from][to] as usize
     }
 
-    /// The factor row of a typed row (`row`), from 0: its colours and squares, whatever the types.
-    pub fn factor_row(row: usize) -> usize {
+    /// The factor row of a typed row (`row`), from 0: its colours and squares, whatever the types;
+    /// `None` for one of the 6,496 rows no attack reaches (a same-type pair's unused direction),
+    /// which shares nothing.
+    pub fn factor_row(row: usize) -> Option<usize> {
         debug_assert!(row < ROWS, "{row} is not a typed row");
-        let pair = row / 12;
-        let target = (row % 12) / 6;
-        let attacker = pair / PAIRS;
-        let (from, to) = tables().squares[pair];
-        (2 * attacker + target) * 4096 + 64 * from as usize + to as usize
+        let (attacker, target, from, to) = tables().squares[row];
+        (attacker != u8::MAX).then(|| (2 * attacker as usize + target as usize) * 4096 + 64 * from as usize + to as usize)
     }
 
     /// The typed row of one attack on the board, from 0, seen from `perspective`: the colours made
-    /// relative to it, both squares oriented, and mirrored left-right when `mirror`. Every typed row
-    /// the engine reads goes through it, a whole board's (`push_rows_from`) and a move's changes
-    /// (`for_each_move_change`) alike, so the two cannot disagree.
+    /// relative to it, both squares oriented, and mirrored left-right when `mirror`; `None` for an
+    /// attack the set leaves out. Every typed row the engine reads goes through it, a whole board's
+    /// (`push_rows_from`) and a move's changes (`for_each_move_change`) alike, so the two cannot
+    /// disagree.
     #[inline]
-    pub fn row_of(perspective: Color, mirror: bool, attacker: Piece, from: Square, target: Piece, to: Square) -> usize {
+    pub fn row_of(perspective: Color, mirror: bool, attacker: Piece, from: Square, target: Piece, to: Square) -> Option<usize> {
         // `oriented_square` (Black's squares flipped by rank, `^ 56`) then the mirror (`^ 7`), as
         // one XOR on the index: no `Square` built and checked for each square, which samply found
         // (2026-12-03) about 1% of a typed network's search beside `row_of`'s own.
         let flip = (if perspective == Color::Black { 56 } else { 0 }) ^ (if mirror { 7 } else { 0 });
         let oriented = |square: Square| square as usize ^ flip;
         let relative = |piece: Piece| (piece.color() != perspective) as usize;
-        row(relative(attacker), attacker.piece_type(), oriented(from), relative(target), target.piece_type(), oriented(to))
+        let index = row(relative(attacker), attacker.piece_type(), oriented(from), relative(target), target.piece_type(), oriented(to));
+        (index < ROWS).then_some(index)
     }
 
     /// Pushes onto `rows` `perspective`'s typed row of every attack on `board`, from `first_row`,
@@ -323,19 +428,55 @@ pub mod full_threats {
     /// the 12 target bitboards, most of them empty, was 188 of `Bitboard::next`'s 619 samples, 4.4%
     /// of a halfk search (samply, 2026-12-03). The rows come in another order, which the accumulator's sums,
     /// wrapping additions, do not depend on.
+    ///
+    /// As Stockfish's `append_active_indices`: no king attacks, and each attacker's attacks are
+    /// masked to the pieces its type targets, so `row_of` is asked only of the kept attacks (and of
+    /// a same-type pair's two directions, one of which it refuses).
     pub fn push_rows_from(board: &Board, perspective: Color, first_row: usize, mirror: bool, rows: &mut Vec<u32>) {
         let occupancy = board.all_occupancy();
+        let both = |piece_type: PieceType| board.bitboard(Piece::new(Color::White, piece_type)) | board.bitboard(Piece::new(Color::Black, piece_type));
+        let by_type = [PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen].map(both);
         for attacker_color in [perspective, perspective.opposite()] {
             for attacker_type in PieceType::ALL {
+                if attacker_type == PieceType::King {
+                    continue;
+                }
+                let targets = targetable(attacker_type, &by_type);
                 let attacker = Piece::new(attacker_color, attacker_type);
                 for from in board.bitboard(attacker).squares() {
-                    for to in (attacks_of(attacker_type, from, attacker_color, occupancy) & occupancy).squares() {
+                    for to in (attacks_of(attacker_type, from, attacker_color, occupancy) & targets).squares() {
                         let target = board.piece_at(to).expect("an occupied square holds a piece");
-                        rows.push((first_row + row_of(perspective, mirror, attacker, from, target, to)) as u32);
+                        if let Some(row) = row_of(perspective, mirror, attacker, from, target, to) {
+                            rows.push((first_row + row) as u32);
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// The piece types each attacker type targets, a bit a type (`PieceType`'s order), as `MAP`'s
+    /// rows: pawns knights and rooks, knights and queens everything but kings, bishops and rooks
+    /// everything but queens and kings, kings nothing.
+    const TARGET_BITS: [u8; 6] = [0b01010, 0b11111, 0b01111, 0b01111, 0b11111, 0];
+
+    #[inline(always)]
+    fn can_target(attacker: PieceType, target: PieceType) -> bool {
+        TARGET_BITS[attacker as usize] >> target as usize & 1 != 0
+    }
+
+    /// The pieces, both colours, an attacker of type `attacker` targets: `by_type` holds each
+    /// type's pieces, pawns to queens.
+    #[inline(always)]
+    fn targetable(attacker: PieceType, by_type: &[Bitboard; 5]) -> Bitboard {
+        let bits = TARGET_BITS[attacker as usize];
+        let mut targets = Bitboard::EMPTY;
+        for (index, &pieces) in by_type.iter().enumerate() {
+            if bits >> index & 1 != 0 {
+                targets = targets | pieces;
+            }
+        }
+        targets
     }
 
     /// One attack a move makes (`added`) or breaks, in absolute colours and squares: a perspective's
@@ -395,20 +536,30 @@ pub mod full_threats {
         /// - for each slider among them, the first piece beyond the square on its ray, which the
         ///   square now blocks (`put`) or uncovers: the squares its attacks reach with the square
         ///   empty and not with it occupied.
+        ///
+        /// As Stockfish, only the attacks the set keeps: a king attacks nothing and nothing
+        /// attacks a king (one put or removed only blocks or uncovers sliders), and every attack
+        /// is masked to the types its attacker targets (`can_target`, `targetable`).
         #[inline(always)]
         fn push_changes(&self, piece: Piece, square: Square, put: bool, sink: &mut impl FnMut(ThreatChange)) {
             let here = Bitboard::from_square(square);
             let (with, without) = (self.occupancy | here, self.occupancy & !here);
-            for to in (attacks_of(piece.piece_type(), square, piece.color(), with) & without).squares() {
-                sink(ThreatChange { attacker: piece, from: square, target: self.piece_on(to), to, added: put });
+            let piece_type = piece.piece_type();
+            let by_type = [PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen].map(|t| self.both(t));
+            if piece_type != PieceType::King {
+                for to in (attacks_of(piece_type, square, piece.color(), with) & without & targetable(piece_type, &by_type)).squares() {
+                    sink(ThreatChange { attacker: piece, from: square, target: self.piece_on(to), to, added: put });
+                }
             }
             for from in self.attackers_to(square, without).squares() {
                 let attacker = self.piece_on(from);
-                sink(ThreatChange { attacker, from, target: piece, to: square, added: put });
                 let (attacker_type, color) = (attacker.piece_type(), attacker.color());
+                if can_target(attacker_type, piece_type) {
+                    sink(ThreatChange { attacker, from, target: piece, to: square, added: put });
+                }
                 if matches!(attacker_type, PieceType::Bishop | PieceType::Rook | PieceType::Queen) {
                     let beyond = attacks_of(attacker_type, from, color, without) & !attacks_of(attacker_type, from, color, with);
-                    for to in (beyond & without).squares() {
+                    for to in (beyond & without & targetable(attacker_type, &by_type)).squares() {
                         sink(ThreatChange { attacker, from, target: self.piece_on(to), to, added: !put });
                     }
                 }
@@ -476,48 +627,79 @@ pub mod full_threats {
         #[test]
         fn the_compile_time_tables_equal_the_move_generators() {
             for (attacker, color) in [Color::White, Color::Black].into_iter().enumerate() {
-                let mut next = 0u16;
                 for piece_type in PieceType::ALL {
                     for from in 0..64u8 {
                         let reach = attacks_of(piece_type, Square::try_from(from).unwrap(), color, Bitboard::EMPTY);
                         let (t, f) = (piece_type as usize, from as usize);
                         assert_eq!(Bitboard::from_bits(REACH[attacker][t][f]), reach, "{attacker} {piece_type:?} {from}");
-                        assert_eq!(OFFSETS[attacker][t][f], next, "{attacker} {piece_type:?} {from}");
-                        next += reach.count() as u16;
                     }
                 }
-                assert_eq!(next as usize, PAIRS);
             }
         }
 
+        /// Whether the set keeps an attack, read from Stockfish's rules directly rather than from
+        /// the tables: the target's type among the attacker's, and of a same-type pair the attack
+        /// whose `from` is above `to`.
+        fn kept(attacker_type: PieceType, from: usize, target_type: PieceType, to: usize) -> bool {
+            let targets: &[PieceType] = match attacker_type {
+                PieceType::Pawn => &[PieceType::Knight, PieceType::Rook],
+                PieceType::Knight | PieceType::Queen => &[PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen],
+                PieceType::Bishop | PieceType::Rook => &[PieceType::Pawn, PieceType::Knight, PieceType::Bishop, PieceType::Rook],
+                PieceType::King => &[],
+            };
+            targets.contains(&target_type) && (attacker_type != target_type || from > to)
+        }
+
         #[test]
-        fn every_empty_board_pair_has_one_dense_index_and_its_factor() {
+        fn the_kept_attacks_cover_the_rows_once_each_with_their_factors() {
             let mut seen = vec![false; ROWS];
-            for (attacker, by_type) in REACH.iter().enumerate() {
-                for attacker_type in PieceType::ALL {
-                    for (from, &reach) in by_type[attacker_type as usize].iter().enumerate() {
-                        for to in Bitboard::from_bits(reach).squares() {
-                            for target in 0..2 {
-                                for target_type in PieceType::ALL {
-                                    let index = row(attacker, attacker_type, from, target, target_type, to as usize);
-                                    assert!(!seen[index], "{index} twice");
-                                    seen[index] = true;
-                                    let factor = factor_row(index);
-                                    assert_eq!(factor, (2 * attacker + target) * 4096 + 64 * from + to as usize);
-                                }
-                            }
+            let mut kept_count = 0;
+            for_each_pair(|attacker, attacker_type, from, target, target_type, to| {
+                let index = row(attacker, attacker_type, from, target, target_type, to);
+                let context = format!("{attacker} {attacker_type:?} {from} -> {target} {target_type:?} {to}");
+                if !kept(attacker_type, from, target_type, to) {
+                    assert!(index >= ROWS, "{context}: excluded, but row {index}");
+                    return;
+                }
+                assert!(index < ROWS, "{context}: kept, but {index}");
+                assert!(!seen[index], "{context}: row {index} twice");
+                seen[index] = true;
+                kept_count += 1;
+                assert_eq!(factor_row(index), Some((2 * attacker + target) * 4096 + 64 * from + to), "{context}");
+            });
+            // Stockfish's index reserves both directions of a same-type pair, a type's whole pair
+            // count for each of the four colour pairs, and uses only `from > to`: half of the
+            // knights' 336, the bishops' 560, the rooks' 896 and the queens' 1,456, four times over,
+            // is 6,496 rows never active. 59,808 rows exist; 53,312 are reachable.
+            assert_eq!(kept_count, 53_312, "the reachable rows");
+            let holes = 4 * (336 + 560 + 896 + 1_456) / 2;
+            assert_eq!(seen.iter().filter(|&&seen| !seen).count(), holes, "the unused rows are the same-type holes");
+        }
+
+        #[test]
+        fn of_a_same_type_pair_exactly_one_direction_is_kept() {
+            // A knight, a bishop, a rook and a queen against one of their own type, both colours:
+            // the attack from the higher square kept, its reverse not.
+            for piece_type in [PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen] {
+                for (attacker, target) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    for from in 0..64 {
+                        for to in Bitboard::from_bits(REACH[0][piece_type as usize][from]).squares().map(|to| to as usize) {
+                            let forward = row(attacker, piece_type, from, target, piece_type, to) < ROWS;
+                            let backward = row(target, piece_type, to, attacker, piece_type, from) < ROWS;
+                            assert!(forward != backward, "{piece_type:?} {from} and {to}, colours {attacker} {target}");
+                            assert_eq!(forward, from > to);
                         }
                     }
                 }
             }
-            assert!(seen.iter().all(|&seen| seen), "every row in 0..ROWS is some pair's");
         }
 
-        /// Every attack on the board, seen from `perspective`, as (attacker colour, attacker type,
-        /// from, target colour, target type, to), colours relative and squares oriented, from
-        /// `attackers_to` rather than the attack loop.
-        fn attacks_by_attackers_to(board: &Board, perspective: Color) -> Vec<usize> {
+        /// Every attack on the board the set keeps, seen from `perspective`, as rows, colours
+        /// relative and squares oriented and mirrored when `mirror`, from `attackers_to` rather than
+        /// the attack loop.
+        fn attacks_by_attackers_to(board: &Board, perspective: Color, mirror: bool) -> Vec<usize> {
             let colors = [perspective, perspective.opposite()];
+            let flip = if mirror { 7 } else { 0 };
             let mut rows = Vec::new();
             for to in board.all_occupancy().squares() {
                 let victim = board.piece_at(to).unwrap();
@@ -525,8 +707,11 @@ pub mod full_threats {
                 for (attacker, color) in colors.into_iter().enumerate() {
                     for from in (attackers_to(board, to, board.all_occupancy()) & board.occupancy(color)).squares() {
                         let piece = board.piece_at(from).unwrap();
-                        let (from, to) = (oriented_square(from, perspective) as usize, oriented_square(to, perspective) as usize);
-                        rows.push(row(attacker, piece.piece_type(), from, target, victim.piece_type(), to));
+                        let (from, to) = (oriented_square(from, perspective) as usize ^ flip, oriented_square(to, perspective) as usize ^ flip);
+                        let index = row(attacker, piece.piece_type(), from, target, victim.piece_type(), to);
+                        if index < ROWS {
+                            rows.push(index);
+                        }
                     }
                 }
             }
@@ -535,15 +720,17 @@ pub mod full_threats {
         }
 
         #[test]
-        fn the_rows_are_every_attack_on_the_board_typed() {
+        fn the_rows_are_every_kept_attack_on_the_board_typed_and_mirrored() {
             for fen in POSITIONS {
                 let board = board(fen);
                 for perspective in [Color::White, Color::Black] {
-                    let mut rows = Vec::new();
-                    push_rows_from(&board, perspective, 0, false, &mut rows);
-                    let mut rows: Vec<usize> = rows.into_iter().map(|row| row as usize).collect();
-                    rows.sort_unstable();
-                    assert_eq!(rows, attacks_by_attackers_to(&board, perspective), "{fen}, {perspective:?}");
+                    for mirror in [false, true] {
+                        let mut rows = Vec::new();
+                        push_rows_from(&board, perspective, 0, mirror, &mut rows);
+                        let mut rows: Vec<usize> = rows.into_iter().map(|row| row as usize).collect();
+                        rows.sort_unstable();
+                        assert_eq!(rows, attacks_by_attackers_to(&board, perspective, mirror), "{fen}, {perspective:?}, mirror {mirror}");
+                    }
                 }
             }
         }
@@ -563,9 +750,12 @@ pub mod full_threats {
             }
             // No attack crosses the board yet: every target is the attacker's own colour.
             for &row in &rows {
-                let row = row as usize;
-                assert_eq!((row / 12) / PAIRS, (row % 12) / 6, "row {row} attacks across");
+                let (attacker, target, _, _) = tables().squares[row as usize];
+                assert_eq!(attacker, target, "row {row} attacks across");
             }
+            // Excluded: the king e1 defending the queen d1, as every king's attack.
+            assert!(row(0, PieceType::King, 4, 0, PieceType::Queen, 3) >= ROWS);
+            assert!(row_of(Color::White, false, Piece::new(Color::White, PieceType::King), Square::E1, Piece::new(Color::White, PieceType::Queen), Square::D1).is_none());
         }
 
         #[test]
@@ -580,40 +770,6 @@ pub mod full_threats {
                 b.sort_unstable();
                 assert_eq!(a, b, "{perspective:?}");
             }
-        }
-
-        #[test]
-        fn mirroring_flips_both_squares_of_every_row() {
-            for fen in POSITIONS {
-                let board = board(fen);
-                let (mut plain, mut mirrored) = (Vec::new(), Vec::new());
-                push_rows_from(&board, Color::White, 0, false, &mut plain);
-                push_rows_from(&board, Color::White, 0, true, &mut mirrored);
-                assert_eq!(plain.len(), mirrored.len());
-                let flipped = |row: u32| {
-                    let row = row as usize;
-                    let (pair, identity) = (row / 12, row % 12);
-                    let (attacker, (from, to)) = (pair / PAIRS, tables().squares[pair]);
-                    let piece_type = PieceType::ALL
-                        .into_iter()
-                        .find(|&t| {
-                            let start = OFFSETS[attacker][t as usize][from as usize] as usize + attacker * PAIRS;
-                            let count = REACH[attacker][t as usize][from as usize].count_ones() as usize;
-                            (start..start + count).contains(&pair)
-                        })
-                        .unwrap();
-                    let target_type = PieceType::ALL[identity % 6];
-                    row_u32(attacker, piece_type, from as usize ^ 7, identity / 6, target_type, to as usize ^ 7)
-                };
-                let mut expected: Vec<u32> = plain.into_iter().map(flipped).collect();
-                expected.sort_unstable();
-                mirrored.sort_unstable();
-                assert_eq!(mirrored, expected, "{fen}");
-            }
-        }
-
-        fn row_u32(attacker: usize, attacker_type: PieceType, from: usize, target: usize, target_type: PieceType, to: usize) -> u32 {
-            row(attacker, attacker_type, from, target, target_type, to) as u32
         }
 
         /// Rows counted with a sign, those counted zero dropped: a multiset difference.
@@ -638,7 +794,9 @@ pub mod full_threats {
                     push_rows_from(parent, perspective, 0, mirror, &mut before);
                     push_rows_from(&child, perspective, 0, mirror, &mut after);
                     let expected = signed(after.into_iter().map(|row| (row as usize, 1)).chain(before.into_iter().map(|row| (row as usize, -1))));
-                    let actual = signed(changes.iter().map(|c| (row_of(perspective, mirror, c.attacker, c.from, c.target, c.to), if c.added { 1 } else { -1 })));
+                    let actual = signed(changes.iter().filter_map(|c| {
+                        row_of(perspective, mirror, c.attacker, c.from, c.target, c.to).map(|row| (row, if c.added { 1 } else { -1 }))
+                    }));
                     assert_eq!(actual, expected, "{context}, {mv:?}, {perspective:?}, mirror {mirror}");
                 }
             }

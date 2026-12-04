@@ -17,8 +17,8 @@ tune:
   length: default
   control: 10+0.1
 
-# The network: (91,164 +> 256) * 2 -> 1, each lane squared after the clip: 768 piece rows, the 12
-# castling and en passant rows, 90,384 typed threat rows.
+# The network: (60,588 +> 256) * 2 -> 1, each lane squared after the clip: 768 piece rows, the 12
+# castling and en passant rows, 59,808 typed threat rows (Stockfish's set, 2026-12-04).
 unit: elo
 labels: lc0
 

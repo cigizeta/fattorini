@@ -176,7 +176,7 @@ impl Architecture {
     }
 
     /// The network in the project's notation, then its transform output and piece counts in words:
-    /// `(96,028 +> 512) * 2 -> 16 -> 32 -> 1, screlu`. `+>` the sparse first layer, its rows summed;
+    /// `(65,452 +> 512) * 2 -> 16 -> 32 -> 1, screlu`. `+>` the sparse first layer, its rows summed;
     /// `* 2` the same table for each perspective; `->` a dense layer.
     pub fn notation(&self) -> String {
         let mut text = format!("({} +> {}) * 2", thousands(self.rows().engine_rows()), self.embedding_dim);
@@ -194,7 +194,7 @@ impl Architecture {
     }
 }
 
-/// `count` with a comma every three digits: `96,028`.
+/// `count` with a comma every three digits: `65,452`.
 fn thousands(count: usize) -> String {
     let digits = count.to_string();
     let mut text = String::new();
@@ -235,25 +235,25 @@ mod tests {
 
     #[test]
     fn the_two_first_networks_rows_follow_from_their_keys() {
-        // psq: 768 piece rows, 12 state rows, 90,384 typed threat rows; in training the threats'
-        // 16,384 factor rows besides, and no piece factor.
+        // psq: 768 piece rows, 12 state rows, 59,808 typed threat rows (Stockfish's set); in
+        // training the threats' 16,384 factor rows besides, and no piece factor.
         let psq = psq_v1().rows();
-        assert_eq!((psq.pieces, psq.state, psq.threats, psq.piece_factor, psq.threat_factor), (768, 12, 90_384, 0, 16_384));
-        assert_eq!((psq.state_row(), psq.threat_row(), psq.engine_rows(), psq.training_rows()), (768, 780, 91_164, 107_548));
+        assert_eq!((psq.pieces, psq.state, psq.threats, psq.piece_factor, psq.threat_factor), (768, 12, 59_808, 0, 16_384));
+        assert_eq!((psq.state_row(), psq.threat_row(), psq.engine_rows(), psq.training_rows()), (768, 780, 60_588, 76_972));
         // halfk, 8 buckets: 8 x 704 piece rows, then as psq, with the piece factor's 704 in training.
         let halfk = halfk_v1().rows();
         assert_eq!((halfk.pieces, halfk.piece_factor), (5_632, 704));
-        assert_eq!((halfk.threat_row(), halfk.engine_rows(), halfk.training_rows()), (5_644, 96_028, 113_116));
-        assert_eq!((halfk.piece_factor_row(), halfk.threat_factor_row()), (96_028, 96_732), "the factors after every engine row");
+        assert_eq!((halfk.threat_row(), halfk.engine_rows(), halfk.training_rows()), (5_644, 65_452, 82_540));
+        assert_eq!((halfk.piece_factor_row(), halfk.threat_factor_row()), (65_452, 66_156), "the factors after every engine row");
     }
 
     #[test]
     fn the_notation_is_the_project_s_derived_from_the_keys() {
-        assert_eq!(psq_v1().notation(), "(91,164 +> 256) * 2 -> 1, screlu");
-        assert_eq!(halfk_v1().notation(), "(96,028 +> 512) * 2 -> 16 -> 32 -> 1, screlu");
+        assert_eq!(psq_v1().notation(), "(60,588 +> 256) * 2 -> 1, screlu");
+        assert_eq!(halfk_v1().notation(), "(65,452 +> 512) * 2 -> 16 -> 32 -> 1, screlu");
         let mut variant = halfk_v1();
         (variant.transform_output, variant.head.piece_counts) = (TransformOutput::Pairwise, true);
-        assert_eq!(variant.notation(), "(96,028 +> 512) * 2 -> 16 -> 32 -> 1, pairwise, 8 heads by piece count");
+        assert_eq!(variant.notation(), "(65,452 +> 512) * 2 -> 16 -> 32 -> 1, pairwise, 8 heads by piece count");
         assert_eq!(thousands(7), "7");
         assert_eq!(thousands(1_000), "1,000");
         assert_eq!(thousands(113_116), "113,116");

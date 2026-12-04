@@ -78,7 +78,7 @@ pub enum Architecture {
 }
 
 /// The text `attempt_config.txt` freezes (`lockstep`), so that an attempt never resumes as another
-/// network: an NNUE network's core and notation, `halfk 8, (96,028 +> 512) * 2 -> 16 -> 32 -> 1,
+/// network: an NNUE network's core and notation, `halfk 8, (65,452 +> 512) * 2 -> 16 -> 32 -> 1,
 /// screlu`; the transformer's fields.
 impl std::fmt::Debug for Architecture {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -425,9 +425,9 @@ mod tests {
     fn the_v1_configs_read_as_their_notations() {
         fattorini::pipeline::repository_root::enter_for_tests();
         let psq = load("configs/lc0-psq-v1.yaml");
-        assert_eq!(format!("{:?}", psq.architecture), "psq, (91,164 +> 256) * 2 -> 1, screlu");
+        assert_eq!(format!("{:?}", psq.architecture), "psq, (60,588 +> 256) * 2 -> 1, screlu");
         let halfk = load("configs/lc0-halfk-v1.yaml");
-        assert_eq!(format!("{:?}", halfk.architecture), "halfk 8, (96,028 +> 512) * 2 -> 16 -> 32 -> 1, screlu");
+        assert_eq!(format!("{:?}", halfk.architecture), "halfk 8, (65,452 +> 512) * 2 -> 16 -> 32 -> 1, screlu");
         assert_eq!((psq.unit(), halfk.unit()), (Unit::Elo, Unit::Elo));
     }
 

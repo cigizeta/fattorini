@@ -153,9 +153,10 @@ pub fn update(
             for perspective in [Color::White, Color::Black] {
                 let index = perspective as usize;
                 if !refreshed[index] {
-                    let row = first
-                        + full_threats::row_of(perspective, views[index].mirrored, change.attacker, change.from, change.target, change.to);
-                    scratch.push(index, change.added, row);
+                    let mirrored = views[index].mirrored;
+                    if let Some(row) = full_threats::row_of(perspective, mirrored, change.attacker, change.from, change.target, change.to) {
+                        scratch.push(index, change.added, first + row);
+                    }
                 }
             }
         });

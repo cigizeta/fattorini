@@ -16,9 +16,10 @@ tune:
   length: default
   control: 10+0.1
 
-# The network: (96,028 +> 512) * 2 -> 16 -> 32 -> 1, each lane squared after the clip: 8 king
-# buckets of 704 piece rows, the 12 castling and en passant rows, 90,384 typed threat rows; in
-# training the piece factor's 704 rows and the threats' 16,384 factor rows besides.
+# The network: (65,452 +> 512) * 2 -> 16 -> 32 -> 1, each lane squared after the clip: 8 king
+# buckets of 704 piece rows, the 12 castling and en passant rows, 59,808 typed threat rows
+# (Stockfish's set, 2026-12-04); in training the piece factor's 704 rows and the threats' 16,384
+# factor rows besides.
 unit: elo
 labels: lc0
 

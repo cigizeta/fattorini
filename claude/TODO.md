@@ -14,6 +14,13 @@ and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the old
 
 ## 2026-12-04: next session starts here
 
+**Decided (the developer, 2026-12-04): the threat inputs follow Stockfish's 59,808 rows** (no king
+as attacker or target, a pawn only on knights and rooks, one direction of same-type pairs; Gaia's set
+is the same, Reckless's 66,864 close), in place of our 90,384, every attack. A network change: a
+design in `active/` first, then a new attempt. Read 2026-12-04: Stockfish (our notes of 2026-12-02),
+Reckless (`codedeliveryservice/Reckless`, `src/nnue/accumulator/threats/threat_index.rs`), Gaia
+(`jromang/gaiachess`, `src/nnue/threats.rs`, which asserts 59,808).
+
 **Purge on every other machine, before its next arena run:** psq v1's and halfk v1's attempts were
 purged here and on Drive (2026-12-04, for the restart with the `i8` bound). The arena reads a
 machine's own `data/networks/...` before Drive's (`arena/src/match_player.rs`), so a leftover copy
