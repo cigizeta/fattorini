@@ -4,7 +4,14 @@ The design: i8-threat-rows.md ("The trainer's bound", decided 2026-12-04). Threa
 within ±127/510 and threat rows within ±127/510 in training; threat rows quantized at a fixed 255
 into `i8`, added as `q << shift`; anything past 127 refused at export and at load, never clipped.
 
-Status: planned 2026-12-04. After step 3 (2026-12-04): the restarted run's rounds took 109 s against
+**Status: done 2026-12-04, kept (the developer).** Step 4 on the restarted run's round 8
+(`halfk-v1-bounded-r8.nnue`, shift 0), idle machine, three runs a side, `network_bench --search 12`:
+10,382,920 nodes on both sides (exact); `i16` (39c845a) 1,160,934, 1,155,475, 1,165,420 nodes/s,
+mean 1,160,610; `i8` 1,171,297, 1,186,155, 1,186,036, mean 1,181,163: **+1.8%**, far below the
+expected "up to about 15%". Likely: a threat row still spans 8 scattered cache lines, so the misses
+counted per row barely changed, and the widening adds work; a profile of the `i8` engine would say.
+
+Planned 2026-12-04. After step 3 (2026-12-04): the restarted run's rounds took 109 s against
 104 s; the whole-table ±1.5 bound clamped the threat blocks before their own, twice a step. Bullet
 clamps each weight once, inside its AdamW kernel (`adam.rs`). Now the table's bounds are disjoint
 blocks (pieces and state, threats, piece factors, threat factors), one clamp a weight: the same

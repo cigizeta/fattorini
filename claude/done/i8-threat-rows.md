@@ -1,6 +1,7 @@
 # `i8` threat rows, the design
 
-**Status: decided 2026-12-03 (the developer): "we fix clipping in training. Do not mind if we have
+**Done 2026-12-04, kept: +1.8% nodes a second, exact** (i8-threat-rows-implementation.md's
+status). **Status: decided 2026-12-03 (the developer): "we fix clipping in training. Do not mind if we have
 to restart training from scratch."** The trainer bounds the engine's threat rows (each threat row
 plus its folded factor, as exported) to `i8` at the engine's scale, 127/255 in float, so the engine
 stores them in `i8` with `k = 0`: no new drift, exact, judged by node counts. halfk v1 restarts from
