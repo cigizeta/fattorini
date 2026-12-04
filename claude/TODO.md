@@ -43,6 +43,19 @@ order:
    noise), reverted 2026-12-04. The smaller table (`STARTS`, 768 bytes, plus
    a popcount over `REACH`, in place of `LUT2`'s 48 KB): **kept, +1.2%** (median 1,513,517 against
    the same sitting's baseline 1,496,002, every run above every baseline run, nodes equal).
+   **Left, after the smaller table (2026-12-04), none measured yet:**
+   - The threat walk's `push_changes` (12%): spread over `Bitboard::next`, `bitor`,
+     `piece_type`, `attackers_to`, `piece_on`, with no one hot spot. Ideas: `by_type` built once a
+     move instead of once a `push_changes` call; `attackers_to` restricted to the types that can
+     target the piece, plus the sliders (needed for `beyond`); the mailbox read once a square.
+   - The sink (`update::closure$4`, 5.4%): `row_of` once a perspective (judged under 0.5%, not
+     tried), and `Scratch::push`'s `assert!` and branch on `added`.
+   - The update kernel's loads, add and sub (about 20%): bound by memory; the prefetch lost
+     (-2.6%). Not tried: fewer rows through Stockfish's double update, or a smaller `i8` piece
+     table.
+   - `RefreshCache::refresh`'s threat walk (`push_rows_from`, 2.0%).
+   - The move picker's `sort_descending` (2.4%), the search's own share (about 22%), not looked at.
+   - `dots_i8_8` (10%): `dpbusd` near its floor.
 3. **The evaluation (23%):** `dpbusd` near its floor; the first layer's 27.4% zero inputs, 0.5%
    zero blocks of 4, leave sparsity little.
 
