@@ -1,7 +1,7 @@
 # Arena tournaments: implementation plan
 
-**Status: step 1 written (2026-12-05), not yet built nor tested: the tunes run.** `bracket.rs` kept
-for step 4, `#[allow(dead_code)]` until then; `examples/tournament.yaml` rewritten in step 2. The design is arena-tournaments.md, its four questions decided.
+**Status: step 1 done (2026-12-05), tested; step 2 written, not yet tested.** `bracket.rs` and
+`tournament.rs` are `#[allow(dead_code)]` until the command uses them (steps 3, 4, 6). The design is arena-tournaments.md, its four questions decided.
 **Not to be built while a tune or a release measurement runs:** a build loads the machines.
 
 ## The survey (2026-12-05)
@@ -54,8 +54,11 @@ moved into `fattorini::pipeline` if the copy would be large: decided while writi
    `games.pgn`. Resume: the record replayed per pairing (`pairing_game_rows`), dealing going on from
    each pairing's highest pair index. A copy of the config is kept beside the record at the start; a
    changed config is refused.
-4. **The knockout:** seeding as the design says (the top seeds' byes, seed 1 meeting seed 2 only in
-   the final), a round's pairings interleaved, a level pairing's tie-break pairs at `tiebreak` until
+4. **The knockout:** round 1 pairs seed `s` with seed `size + 1 - s`, `size` the player count
+   rounded up to a power of 2 (16 players: 1-16, 2-15, ..., 8-9); a missing seed is a bye, so the
+   top seeds go through when the count is not a power of 2. Later rounds follow a **fixed bracket**
+   (the developer, 2026-12-05): `bracket.rs`'s standard order, the 1-16 winner meeting the 8-9
+   winner, seeds 1 and 2 meeting only in the final; never re-paired by seed. a round's pairings interleaved, a level pairing's tie-break pairs at `tiebreak` until
    one is ahead after a whole pair, the next round dealt once a round is decided.
 5. **The reports,** `report.rs`: per pairing W-L-D, score and Elo with its 95% error (pentanomial,
    from the pairs); the gauntlet's estimates per anchor and combined by inverse variance, the anchor's

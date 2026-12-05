@@ -50,6 +50,9 @@ mod self_play;
 mod snapshot;
 mod sprt;
 mod tablebase_label;
+// Read by `arena tournament`, wired in once its schedule is written.
+#[allow(dead_code)]
+mod tournament;
 mod uci_client;
 
 use std::collections::HashMap;
