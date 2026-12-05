@@ -35,17 +35,23 @@ The previous release, 2026.11.0, is rated **<NNNN> on CCRL 40/15** (list of <YYY
 
 The current release, 2026.12.0, is not rated yet. This README estimates it at **<ESTIMATE> on CCRL
 40/15, one CPU**. The estimate comes from a double gauntlet: 2026.12.0 and 2026.11.0 each
-played full matches against the same three engines on CCRL 40/15 (list of <LIST DATE>, single CPU),
+played full matches against the same six engines on CCRL 40/15 (list of <LIST DATE>, single CPU),
 their official Windows builds. The precise rating is the CCRL testers' to give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
 |---|---|---|---|---|---|---|---|
-| <ANCHOR 1> | <RATING ± ERROR> | 2026.12.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 2> | <RATING ± ERROR> | 2026.12.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 3> | <RATING ± ERROR> | 2026.12.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 1> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 2> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 3> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 4> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 5> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 6> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
 
 How it was measured:
 
@@ -60,7 +66,7 @@ How it was measured:
   <GAMES AT ONCE> games at once, each pair on its own physical core, every pairing's games
   interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
 - **The estimate:** each match's score turned into an Elo difference and added to the anchor's
-  rating; the three combined weighted by the inverse of their variance. Margins are 95% and count
+  rating; the six combined weighted by the inverse of their variance. Margins are 95% and count
   each anchor's own CCRL error.
 - **Why double:** both versions faced the same anchors on the same machine, so their difference,
   <GAIN ± ERROR> Elo, is free of what the matches share (the machine, the book, the load). For
