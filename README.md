@@ -36,7 +36,7 @@ Version 2026.11.0, on one CPU, is rated **<NNNN> on CCRL 40/15** (list of <YYYYM
 Version 2026.12.0, on one CPU, is estimated at **<ESTIMATE> on CCRL 40/15**. The estimate comes
 from a double gauntlet: 2026.12.0 and 2026.11.0 each played full matches against the same six
 engines, at their one-CPU entries on CCRL 40/15 (list of <LIST DATE>), their official Windows
-builds. The precise rating is the CCRL testers' to give.
+builds. Version 2026.12.0's precise rating is for the CCRL testers to give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
 |---|---|---|---|---|---|---|---|
