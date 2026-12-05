@@ -31,12 +31,12 @@ CCRL estimate below.
 
 ## Strength
 
-The previous release, 2026.11.0, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
+Version 2026.11.0, on one CPU, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
 
-The current release, 2026.12.0, is not rated yet. This README estimates it at **<ESTIMATE> on CCRL
-40/15, one CPU**. The estimate comes from a double gauntlet: 2026.12.0 and 2026.11.0 each
-played full matches against the same six engines on CCRL 40/15 (list of <LIST DATE>, single CPU),
-their official Windows builds. The precise rating is the CCRL testers' to give.
+Version 2026.12.0, on one CPU, is estimated at **<ESTIMATE> on CCRL 40/15**. The estimate comes
+from a double gauntlet: 2026.12.0 and 2026.11.0 each played full matches against the same six
+engines, at their one-CPU entries on CCRL 40/15 (list of <LIST DATE>), their official Windows
+builds. The precise rating is the CCRL testers' to give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
 |---|---|---|---|---|---|---|---|
