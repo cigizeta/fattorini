@@ -6,6 +6,10 @@
 //!   `n` (`best_of.rs`, `MATCH_GAMES` by default, all n played with `--full`), the sequential
 //!   probability ratio test (`sprt.rs`), or which of the two is stronger (`duel.rs`) -- each with
 //!   exactly one of `--depth <1-9>` or `--time <clock>`.
+//! - `arena tournament <id> [--report]`: a gauntlet, round robin or knockout on this machine, from
+//!   `data/tournaments/<id>/config.yaml` (`tournament.rs`), its pairings interleaved
+//!   (`schedule.rs`, `knockout.rs`), resumed when started again, its results as Markdown
+//!   (`report.rs`).
 //! - `arena start|stop|status`: an arena, playing the smithy's self-play, round-robin, gate and tune
 //!   chores (`chores.rs`).
 //! - `arena snapshot <player>@<suffix>`: a build of the engine with that player embedded,
@@ -21,8 +25,6 @@
 //! `smithy` and this binary talk only through the files `fattorini::pipeline` defines.
 
 mod best_of;
-// The knockout's bracket and play, wired in once `arena tournament` is written.
-#[allow(dead_code)]
 mod bracket;
 mod chores;
 mod clock;
@@ -34,7 +36,6 @@ mod duel;
 mod engines;
 mod game;
 mod in_process;
-#[allow(dead_code)]
 mod knockout;
 mod machine;
 mod match_player;
@@ -45,20 +46,15 @@ mod player;
 mod players;
 mod random_book;
 mod release;
-#[allow(dead_code)]
 mod report;
 mod results_db;
 mod runner;
-// Played by `arena tournament`, wired in once its command is written.
-#[allow(dead_code)]
 mod schedule;
 mod score;
 mod self_play;
 mod snapshot;
 mod sprt;
 mod tablebase_label;
-// Read by `arena tournament`, wired in once its schedule is written.
-#[allow(dead_code)]
 mod tournament;
 mod uci_client;
 
@@ -99,6 +95,14 @@ fn main() {
             });
             run_versus(&versus);
         }
+        "tournament" => {
+            let rest: Vec<String> = args.collect();
+            match rest.as_slice() {
+                [id] => run_tournament(id, false),
+                [id, flag] if flag == "--report" => run_tournament(id, true),
+                _ => print_usage_and_exit(),
+            }
+        }
         _ => print_usage_and_exit(),
     }
 }
@@ -107,8 +111,12 @@ fn print_usage_and_exit() -> ! {
     eprintln!("usage: arena match <champion> <challenger> [<n>]      (--depth <d> | --time <clock>) [--hash <MB>] [--full]");
     eprintln!("       arena sprt  <champion> <challenger> <elo_d>    (--depth <d> | --time <clock>) [--hash <MB>]");
     eprintln!("       arena duel  <champion> <challenger>            (--depth <d> | --time <clock>) [--hash <MB>]");
+    eprintln!("       arena tournament <id> [--report]");
     eprintln!("       arena start | stop | status");
     eprintln!("       arena pgn-stats <pgn>                            (each player's time and depth a move)");
+    eprintln!("  tournament plays data/tournaments/<id>/config.yaml (examples/tournament.yaml): a gauntlet, round");
+    eprintln!("        robin or knockout on this machine, resumed when started again, its results as Markdown in");
+    eprintln!("        report.md beside it; --report prints them without playing (not for an unfinished knockout)");
     eprintln!("  match plays a best of n games, n even, {MATCH_GAMES} by default: the first side with more than n/2 points");
     eprintln!("        wins, n/2 each after all n is drawn; with --full all n are played even once the match is decided");
     eprintln!("  sprt  plays until the SPRT decides whether the challenger is at least elo_d stronger than the");
@@ -374,6 +382,140 @@ fn play_versus_in(
     match_player::write_result(dir, &format!("{}\n{verdict}\n", resolution.summary));
     println!("{verdict}, recorded in {}", match_player::result_path(dir));
     Some(resolution)
+}
+
+/// `arena tournament <id>`: plays tournament `id` on this machine to its end, or as far as a Ctrl+C
+/// lets it, resuming what its folder already holds; then its report, printed and written to
+/// `report.md` beside the config. With `report_only`, nothing is played or built: the report of what
+/// is recorded, a knockout's only once it has ended.
+///
+/// The config is copied to `started.yaml` at the first start; a later start with another config is
+/// refused, since its games would not be the ones recorded.
+fn run_tournament(id: &str, report_only: bool) {
+    fn fail(message: String) -> ! {
+        eprintln!("{message}");
+        process::exit(1);
+    }
+    let tournament = tournament::Tournament::load(id).unwrap_or_else(|message| fail(message));
+    let dir = tournament::tournament_dir(id);
+    let config_text = std::fs::read_to_string(tournament::config_path(id)).unwrap_or_else(|error| fail(error.to_string()));
+    let started_path = format!("{dir}/started.yaml");
+    match std::fs::read_to_string(&started_path) {
+        Ok(started) if started != config_text => fail(format!(
+            "{dir}/config.yaml changed since the tournament started ({started_path}): its games would not be the ones \
+             recorded. Restore it, or start a new tournament under another id"
+        )),
+        Ok(_) => {}
+        Err(_) if !report_only => {
+            std::fs::write(&started_path, &config_text).unwrap_or_else(|error| fail(format!("failed to write {started_path}: {error}")))
+        }
+        Err(_) => {}
+    }
+
+    let placement = Run::placement(tournament.control.control);
+    let registry = if report_only {
+        EngineRegistry::from_entries(HashMap::new(), &dir)
+    } else {
+        check_memory(tournament.hash_mb, placement.threads);
+        tournament.registry(&dir).unwrap_or_else(|message| fail(message))
+    };
+    let mut connection = results_db::open(&format!("{dir}/results.db"));
+    let pgn_path = format!("{dir}/games.pgn");
+    let stop_requested = ctrlc_handler::install_ctrlc_handler();
+    // A report plays nothing: every worker sees the stop at once, and a set already complete plays
+    // nothing anyway.
+    if report_only {
+        stop_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    let setting = schedule::Setting {
+        event_name: id,
+        control: tournament.control.control,
+        placement: &placement,
+        pgn_path: &pgn_path,
+        registry: &registry,
+    };
+    if !report_only {
+        println!(
+            "{id}: {} at {}, {} MB of hash per player, recorded in {dir}",
+            match tournament.format {
+                tournament::Format::Gauntlet => "a gauntlet",
+                tournament::Format::RoundRobin => "a round robin",
+                tournament::Format::Knockout { .. } => "a knockout",
+            },
+            tournament.control.text,
+            tournament.hash_mb
+        );
+    }
+
+    let names = |entrants: &[tournament::Entrant]| -> Vec<String> { entrants.iter().map(|entrant| entrant.name.clone()).collect() };
+    let players = names(&tournament.players);
+    let pairs = tournament.games / 2;
+    let (played, text) = match &tournament.format {
+        tournament::Format::Gauntlet => {
+            let pairings = schedule::gauntlet_pairings(&players, &names(&tournament.anchors), pairs);
+            let played = if report_only {
+                schedule::Played::Interrupted
+            } else {
+                schedule::play(&pairings, &setting, &mut connection, &stop_requested)
+            };
+            let rows: Vec<report::GauntletRow> = pairings
+                .iter()
+                .map(|pairing| {
+                    let anchor = tournament.anchors.iter().find(|anchor| anchor.name == pairing.champion).expect("an anchor");
+                    report::GauntletRow {
+                        anchor: &anchor.name,
+                        rating: anchor.rating.as_ref().expect("every anchor is rated"),
+                        player: &pairing.challenger,
+                        record: report::Record::of(
+                            &results_db::pairing_game_rows(&connection, pairing.round, &pairing.challenger, &pairing.champion),
+                            &pairing.challenger,
+                        ),
+                    }
+                })
+                .collect();
+            (played, report::gauntlet(&rows, &players))
+        }
+        tournament::Format::RoundRobin => {
+            let pairings = schedule::round_robin_pairings(&players, pairs);
+            let played = if report_only {
+                schedule::Played::Interrupted
+            } else {
+                schedule::play(&pairings, &setting, &mut connection, &stop_requested)
+            };
+            let rows: Vec<report::RoundRobinRow> = pairings
+                .iter()
+                .map(|pairing| report::RoundRobinRow {
+                    champion: &pairing.champion,
+                    challenger: &pairing.challenger,
+                    record: report::Record::of(
+                        &results_db::pairing_game_rows(&connection, pairing.round, &pairing.challenger, &pairing.champion),
+                        &pairing.challenger,
+                    ),
+                })
+                .collect();
+            let ratings: Vec<Option<tournament::Rating>> = tournament.players.iter().map(|player| player.rating.clone()).collect();
+            (played, report::round_robin(&players, &rows, &ratings))
+        }
+        tournament::Format::Knockout { tiebreak } => {
+            match knockout::play(&players, tournament.games, tournament.control.control, tiebreak.control, &setting, &mut connection, &stop_requested) {
+                Some(knockout) => (schedule::Played::Complete, report::knockout(&knockout)),
+                None if report_only => fail(format!("{id}: the knockout has not ended, so it has no report yet")),
+                None => {
+                    println!("interrupted -- re-run the same command to resume");
+                    return;
+                }
+            }
+        }
+    };
+
+    println!("\n{text}");
+    let report_path = format!("{dir}/report.md");
+    std::fs::write(&report_path, &text).unwrap_or_else(|error| fail(format!("failed to write {report_path}: {error}")));
+    match played {
+        schedule::Played::Complete => println!("{id}: complete, the report in {report_path}"),
+        schedule::Played::Interrupted if report_only => println!("{id}: the report of what is recorded, in {report_path}"),
+        schedule::Played::Interrupted => println!("{id}: interrupted -- re-run the same command to resume; the report so far in {report_path}"),
+    }
 }
 
 #[cfg(test)]

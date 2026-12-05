@@ -351,6 +351,28 @@ network (`pesto-psq-g1-a1`, `pesto-psq-g1-lpolyline-a2`), always followed by `@u
 UCI: the arena first builds it with its network and parameters embedded, as a snapshot, into
 `target/uci-players/`.
 
+## Tournaments
+
+A gauntlet, a round robin or a knockout, played on this machine alone, from a config written by hand
+in `data/tournaments/<id>/config.yaml` (gitignored); `examples/tournament.yaml` shows its shape:
+
+```bash
+./bin/arena tournament <id>
+```
+
+- **gauntlet:** every player against every anchor, each anchor rated on a published list: each
+  player's estimate on that list, and the players' differences. The release's strength estimate.
+- **round-robin:** every two players; ratings fitted to every game, fixed to any rated player.
+- **knockout:** the players in seeding order, best first; round 1 pairs seed `s` with
+  `size + 1 - s`, a missing seed a bye, then a fixed bracket; a level pairing plays tie-break pairs
+  at `tiebreak`.
+
+Every pairing's games are interleaved, so drift over hours falls on all alike; pairs in flight
+follow `match`'s rule. The clock is played as written, never scaled. Started again, it resumes;
+the config is copied to `started.yaml` at the first start, and a changed config is refused. At the
+end, or after a Ctrl+C, its results go to `report.md` beside the config, as Markdown;
+`--report` prints them without playing.
+
 ## Snapshots
 
 A snapshot is a release build of `fattorini` with a player's network and parameters embedded:

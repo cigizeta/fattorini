@@ -149,6 +149,10 @@ pub fn play(
     if done_at_start >= total {
         return Played::Complete;
     }
+    // Stopped before it starts (a report, which plays nothing): no worker may deal a pair.
+    if stop_requested.load(Ordering::SeqCst) {
+        return Played::Interrupted;
+    }
     if done_at_start > 0 {
         println!("{}: resuming from {done_at_start} of {total} pairs", setting.event_name);
     }

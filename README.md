@@ -33,8 +33,8 @@ CCRL estimate below.
 
 The previous release, 2026.11.0, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
 
-This README estimates the current release, 2026.12.0: **about <ESTIMATE> on CCRL 40/15, one
-CPU**, until CCRL rates it. The estimate comes from a double gauntlet: 2026.12.0 and 2026.11.0 each
+The current release, 2026.12.0, is not rated yet. This README estimates it at **<ESTIMATE> on CCRL
+40/15, one CPU**. The estimate comes from a double gauntlet: 2026.12.0 and 2026.11.0 each
 played full matches against the same three engines on CCRL 40/15 (list of <LIST DATE>, single CPU),
 their official Windows builds. The precise rating is the CCRL testers' to give.
 
@@ -57,7 +57,8 @@ How it was measured:
   reason to read the figure as an estimate.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
-  10 games at once.
+  <GAMES AT ONCE> games at once, each pair on its own physical core, every pairing's games
+  interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
 - **The estimate:** each match's score turned into an Elo difference and added to the anchor's
   rating; the three combined weighted by the inverse of their variance. Margins are 95% and count
   each anchor's own CCRL error.

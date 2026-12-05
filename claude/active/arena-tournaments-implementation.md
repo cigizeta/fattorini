@@ -1,8 +1,8 @@
 # Arena tournaments: implementation plan
 
-**Status: steps 1 to 4 done and tested (2026-12-05); step 5 written (`report.rs`), not yet
-tested.** `bracket.rs`, `knockout.rs`, `report.rs`, `tournament.rs` and `schedule.rs` are
-`#[allow(dead_code)]` until the command uses them (step 6). A knockout pairing plays all its games
+**Status: steps 1 to 5 done and tested (2026-12-05); step 6 written (`arena tournament` in
+`main.rs`, DEV.md's "Tournaments"), not yet tested; step 7, the checks, to run.** `--report` on an
+unfinished knockout refuses: its rounds depend on results not yet played. A knockout pairing plays all its games
 (no early stop at a clinched majority: simpler, resumable as is), then tie-break pairs, each
 recorded as round `1000 r + k`. The design is arena-tournaments.md, its four questions decided.
 **Not to be built while a tune or a release measurement runs:** a build loads the machines.
