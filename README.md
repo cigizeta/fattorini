@@ -31,10 +31,12 @@ CCRL estimate below.
 
 ## Strength
 
-An estimate, until CCRL rates this release: **about <ESTIMATE> on CCRL 40/15, one CPU**, from a
-double gauntlet: this release and the previous one, 2026.11.0, each played full matches against the
-same three engines on CCRL 40/15 (list of <LIST DATE>, single CPU), their official Windows builds.
-The precise rating is the CCRL testers' to give; this is only an estimate.
+The previous release, 2026.11.0, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
+
+This README estimates the current release, 2026.12.0: **about <ESTIMATE> on CCRL 40/15, one
+CPU**, until CCRL rates it. The estimate comes from a double gauntlet: 2026.12.0 and 2026.11.0 each
+played full matches against the same three engines on CCRL 40/15 (list of <LIST DATE>, single CPU),
+their official Windows builds. The precise rating is the CCRL testers' to give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
 |---|---|---|---|---|---|---|---|
@@ -61,8 +63,7 @@ How it was measured:
   each anchor's own CCRL error.
 - **Why double:** both versions faced the same anchors on the same machine, so their difference,
   <GAIN ± ERROR> Elo, is free of what the matches share (the machine, the book, the load). For
-  2026.11.0 the same gauntlet gives <OLD ESTIMATE ± ERROR>, against its CCRL 40/15 rating of
-  <OLD CCRL RATING ± ERROR> and its first release's estimate of 3251 ± 18 on Blitz's scale.
+  2026.11.0 the same gauntlet gives <OLD ESTIMATE ± ERROR>, against its CCRL 40/15 rating above.
 
 ## Running Fattorini
 
