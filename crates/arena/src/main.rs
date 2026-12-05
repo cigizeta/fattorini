@@ -21,7 +21,7 @@
 //! `smithy` and this binary talk only through the files `fattorini::pipeline` defines.
 
 mod best_of;
-// The knockout's seeding, idle until `arena tournament` plays knockouts again.
+// The knockout's bracket and play, wired in once `arena tournament` is written.
 #[allow(dead_code)]
 mod bracket;
 mod chores;
@@ -34,6 +34,8 @@ mod duel;
 mod engines;
 mod game;
 mod in_process;
+#[allow(dead_code)]
+mod knockout;
 mod machine;
 mod match_player;
 mod memory;

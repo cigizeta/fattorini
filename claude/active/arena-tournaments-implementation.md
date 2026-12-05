@@ -1,9 +1,10 @@
 # Arena tournaments: implementation plan
 
-**Status: steps 1 and 2 done (2026-12-05), tested; step 3 written (`schedule.rs`), not yet
-tested.** `bracket.rs`, `tournament.rs` and `schedule.rs` are `#[allow(dead_code)]` until the
-command uses them (steps 4, 6). The knockout (step 4) plays each round, and each round's tie-break
-pairs, through the same `schedule::play`. The design is arena-tournaments.md, its four questions decided.
+**Status: steps 1 to 3 done and tested (2026-12-05); step 4 written (`knockout.rs`, `bracket.rs`
+reduced to `seed_order`), not yet tested.** `bracket.rs`, `knockout.rs`, `tournament.rs` and `schedule.rs` are
+`#[allow(dead_code)]` until the command uses them (step 6). A knockout pairing plays all its games
+(no early stop at a clinched majority: simpler, resumable as is), then tie-break pairs, each
+recorded as round `1000 r + k`. The design is arena-tournaments.md, its four questions decided.
 **Not to be built while a tune or a release measurement runs:** a build loads the machines.
 
 ## The survey (2026-12-05)
