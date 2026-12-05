@@ -1,33 +1,6 @@
-//! `data/tournaments/<id>/config.yaml`: a tournament specification. See the tournament design's
-//! "Tournament: single-elimination knockout" and "Fitness selection" sections. And the `selection:`
-//! section of a network's `net.yaml`, the one thing `arena select` reads from it: the depth,
-//! the round robin's pairs, and the gate's rule. Plus the rule and control values themselves, which
-//! the `match`, `sprt` and `duel` commands take from the command line.
-//!
-//! A network's selection is not a tournament: its players are derived from the network's current
-//! generation, and its record lives in that generation's own directory. So a tournament is best-of
-//! only, and refuses the `decision`/`sprt`/`threads` keys a gate used to be configured with here
-//! rather than silently running as a best-of match.
-
-use serde::Deserialize;
+//! The rule and control values the `match`, `sprt` and `duel` commands take from the command line.
 
 use super::player::Control;
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MatchSpec {
-    pub base_time_control: String,
-    /// The control of the tie-break pairs played after `best_of` games end level. `None` has no
-    /// tie-break: such a match ends drawn (`arena match`). A tournament always has one
-    /// (`TournamentConfig::load`), since a knockout needs a winner.
-    pub tiebreak_time_control: Option<String>,
-    /// First to strictly more than half of `best_of` games wins the pairing outright, without
-    /// necessarily playing all of them. Config-overridable, not a fixed constant -- decided
-    /// directly with the developer, matching the same call already made for the two time
-    /// controls. Default `12` (a real World Championship classical match) if omitted.
-    #[serde(default = "default_best_of")]
-    pub best_of: u32,
-}
 
 /// A run's sequential test: the margin it is powered to detect, the one chosen number. The error rates
 /// are `sprt::ALPHA` and `sprt::BETA`, fixed for every run; everything else in the test is derived at
@@ -142,70 +115,6 @@ impl ControlSpec {
     }
 }
 
-fn default_best_of() -> u32 {
-    12
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TournamentConfig {
-    pub name: String,
-    pub format: String,
-    pub participants: Vec<String>,
-    #[serde(rename = "match")]
-    pub match_spec: MatchSpec,
-}
-
-/// Where a tournament id's own directory lives -- `data/tournaments/{id}/`, flat, holding
-/// `config.yaml` plus that tournament's own generated `games.pgn`/`results.db` -- the same
-/// "bare name in, real path out" convention `preprocessing_config::net_config_path` already
-/// established for `configs/{name}.yaml`.
-pub fn tournament_dir(id: &str) -> String {
-    format!("data/tournaments/{id}")
-}
-
-/// `data/tournaments/{id}/config.yaml` -- the hand-written spec inside `tournament_dir(id)`,
-/// colocated with that same directory's own generated `games.pgn`/`results.db` rather than
-/// living separately under `configs/` -- see the tournament design's "PGN writer" section (the
-/// `data/tournaments/<id>/` layout decision).
-pub fn config_path(id: &str) -> String {
-    format!("{}/config.yaml", tournament_dir(id))
-}
-
-impl TournamentConfig {
-    /// Reads and validates `path`. Panics on anything wrong with it -- a missing file, invalid
-    /// YAML, an odd `best_of`, or fewer than two participants -- the same panic discipline
-    /// `self_play_command::load_preprocessing` already established for `net.yaml` (CLAUDE.md
-    /// rule 4: assertions, not eyeballing).
-    pub fn load(path: &str) -> TournamentConfig {
-        let contents = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("failed to read {path}: {error}"));
-        let config: TournamentConfig =
-            serde_yaml::from_str(&contents).unwrap_or_else(|error| panic!("failed to parse {path}: {error}"));
-        assert!(
-            config.match_spec.best_of.is_multiple_of(2),
-            "match.best_of = {} in {path} must be even, for clean color balance",
-            config.match_spec.best_of
-        );
-        assert!(
-            config.match_spec.tiebreak_time_control.is_some(),
-            "match.tiebreak_time_control is missing in {path}: a knockout needs every pairing decided"
-        );
-        assert!(
-            config.participants.len() >= 2,
-            "participants in {path} must list at least 2 entries, found {}",
-            config.participants.len()
-        );
-        config
-    }
-}
-
-/// The score a side must reach to win a pairing of `best_of` games outright: strictly more than
-/// half (e.g. `6.5` of `12`, `1.5` of `2`) -- derived, not itself configurable, so it always stays a
-/// clean majority regardless of `best_of`.
-pub fn win_threshold(best_of: u32) -> f64 {
-    best_of as f64 / 2.0 + 0.5
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,47 +135,6 @@ mod tests {
         assert_eq!(ControlSpec::time("40/900").unwrap().scaled(1.12).text, "40/1008");
         assert_eq!(ControlSpec::time("40/60+0.5").unwrap().scaled(1.12).text, "40/67.2+0.56");
         assert_eq!(ControlSpec::time("40/900").unwrap().scaled(1.0).text, "40/900");
-    }
-
-    #[test]
-    fn win_threshold_is_strictly_more_than_half() {
-        assert_eq!(win_threshold(12), 6.5);
-        assert_eq!(win_threshold(2), 1.5);
-    }
-
-    fn write_fixture(name: &str, contents: &str) -> String {
-        let path = std::env::temp_dir().join(format!("fattorini-evolve-config-test-{}-{name}.yaml", std::process::id()));
-        std::fs::write(&path, contents).expect("failed to write the fixture file");
-        path.to_str().unwrap().to_string()
-    }
-
-    #[test]
-    fn the_committed_ladder_example_loads() {
-        fattorini::pipeline::repository_root::enter_for_tests();
-        let config = TournamentConfig::load("examples/tournament.yaml");
-        assert_eq!(config.match_spec.best_of, 2);
-    }
-
-    /// A gate configured the old way must not quietly run as a best-of-12 match.
-    #[test]
-    #[should_panic(expected = "unknown field `decision`")]
-    fn a_tournament_still_configured_as_a_gate_is_refused() {
-        let path = write_fixture(
-            "old-gate",
-            "name: g\nformat: single-elimination\nparticipants: [a, b]\nmatch:\n  base_time_control: depth 9\n  \
-             tiebreak_time_control: depth 9\n  decision: sprt\n",
-        );
-        TournamentConfig::load(&path);
-    }
-
-    #[test]
-    #[should_panic(expected = "tiebreak_time_control is missing")]
-    fn a_tournament_without_a_tiebreak_is_refused() {
-        let path = write_fixture(
-            "no-tiebreak",
-            "name: t\nformat: single-elimination\nparticipants: [a, b]\nmatch:\n  base_time_control: 3+2\n",
-        );
-        TournamentConfig::load(&path);
     }
 
     #[test]

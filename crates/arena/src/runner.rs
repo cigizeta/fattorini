@@ -17,9 +17,7 @@
 //! No moves are printed: games are watched on lichess or in the cutechess GUI, and how time was
 //! spent is read from the PGN.
 //!
-//! Why this is not a mode of `pairing.rs`: a tournament pairing has tie-break pairs and decides every
-//! game on its own. This plays pairs and stops on a rule. The two share a game (`game.rs`) and the way
-//! a player is built (`pairing::start_player`), and nothing else.
+//! A player is built by `players::start_player`, one game played by `game.rs`.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,7 +33,7 @@ use super::cpu_topology;
 use super::data_root;
 use super::engines::EngineRegistry;
 use super::game::{self, PlyOutcome};
-use super::pairing;
+use super::players;
 use super::pgn::{self, MoveAnnotation, Termination};
 use super::player::{Control, Player};
 use super::results_db::{self, GameRecord};
@@ -186,16 +184,10 @@ pub struct Run<'a> {
     pub record_half_pairs: bool,
     pub labels: Labels,
     pub pgn_path: &'a str,
-    /// Called with the challenger's record (wins, losses, draws) after each recorded pair, for a
-    /// caller that draws its own display (the round robin's live table). The runner then prints
-    /// none of its own lines, which would scroll that display away; errors still go to stderr.
-    /// `None` prints as usual.
-    pub report: Option<&'a (dyn Fn((u64, u64, u64)) + Sync)>,
 }
 
 /// Where a pairing's games are written and under which names: what recording a pair needs of a run,
-/// shared with the round robin's interleaved schedule, which records many pairings' pairs from one
-/// pool of workers.
+/// shared with the chores, which play pairs of many pairings from one pool of workers.
 pub struct Recording<'a> {
     pub event_name: &'a str,
     pub round: u32,
@@ -216,11 +208,9 @@ impl<'a> Run<'a> {
     }
 }
 
-/// Prints `text` unless the run reports to its caller instead (`Run::report`).
-fn say(run: &Run, text: String) {
-    if run.report.is_none() {
-        println!("{text}");
-    }
+/// Prints `text`, a line of the run's progress.
+fn say(_run: &Run, text: String) {
+    println!("{text}");
 }
 
 /// How many pairs are in flight, and the CPU each is pinned to.
@@ -303,8 +293,7 @@ pub struct FinishedGame {
 
 impl FinishedGame {
     /// The challenger's own score for this game, which is what the rule consumes. Derived from
-    /// `game_index` parity, the same rule `pairing::standings` uses: the challenger is White in the
-    /// even-indexed game of each pair.
+    /// `game_index` parity: the challenger is White in the even-indexed game of each pair.
     pub fn challenger_score(&self) -> f64 {
         let challenger_was_white = self.game_index.is_multiple_of(2);
         if challenger_was_white { self.result } else { 1.0 - self.result }
@@ -404,10 +393,6 @@ pub fn play<T: SequentialTest + Send>(
     // function of the results, so there is no second piece of state that could disagree with them.
     let existing = results_db::pairing_game_rows(db_connection, run.round, run.challenger_name, run.champion_name);
     let Resumed { test, completed_pairs, mut next_pair_index, trailing_half } = replay(&existing, run.challenger_name, test);
-    // A caller drawing its own display starts from the recorded games, however many.
-    if let Some(report) = run.report {
-        report(test.record());
-    }
     if completed_pairs > 0 {
         say(run, format!("{prefix}: resuming from {completed_pairs} recorded pairs: {}", summary(&test)));
         if next_pair_index > completed_pairs {
@@ -425,7 +410,7 @@ pub fn play<T: SequentialTest + Send>(
     // finishes one.
     let pending_half = match trailing_half {
         Some(half) if run.record_half_pairs => {
-            let starting_fen = pairing::last_starting_fen(run.pgn_path);
+            let starting_fen = players::last_starting_fen(run.pgn_path);
             say(
                 run,
                 format!(
@@ -479,7 +464,7 @@ pub fn play<T: SequentialTest + Send>(
         pairs_fed_at_start,
     });
 
-    let tablebase = pairing::load_tablebase();
+    let tablebase = players::load_tablebase();
     // One scan of the book for the whole run; each worker then reads it through its own handle.
     let book = RandomBook::open(&data_root::book_path());
     let started = Instant::now();
@@ -649,12 +634,12 @@ fn run_worker<T: SequentialTest>(
         && let Err(message) = cpu_topology::pin_current_thread(*cpu) {
             eprintln!("{prefix}: worker {worker} plays unpinned: {message}");
         }
-    let Ok(mut challenger) = pairing::start_player(run.challenger_name, registry, tablebase) else {
+    let Ok(mut challenger) = players::start_player(run.challenger_name, registry, tablebase) else {
         eprintln!("{prefix}: worker {worker} could not start {}, stopping the run", run.challenger_name);
         finish.store(true, Ordering::SeqCst);
         return;
     };
-    let Ok(mut champion) = pairing::start_player(run.champion_name, registry, tablebase) else {
+    let Ok(mut champion) = players::start_player(run.champion_name, registry, tablebase) else {
         eprintln!("{prefix}: worker {worker} could not start {}, stopping the run", run.champion_name);
         finish.store(true, Ordering::SeqCst);
         challenger.shutdown();
@@ -834,7 +819,7 @@ pub fn pgn_text(run: &Recording, finished_game: &FinishedGame) -> String {
             starting_fen: finished_game.starting_fen.clone(),
         },
         &finished_game.moves,
-        pairing::pgn_result(finished_game.result),
+        players::pgn_result(finished_game.result),
         finished_game.termination,
         true,
     )
@@ -938,10 +923,6 @@ fn record_pair<T: SequentialTest>(
                 summary(&state.test)
             ),
         );
-        if let Some(report) = run.report {
-            report(state.test.record());
-        }
-
         // Announced the moment it happens, not only when the workers have drained. Without this a
         // parallel run looks like it is ignoring the rule: pairs keep completing for a while as the
         // other workers finish, and nothing says why.

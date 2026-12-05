@@ -7,7 +7,7 @@
 //! (`EQUAL_FOOTING_OPTIONS`).
 //! Both sides probe the data root's Syzygy tables, named through `SyzygyPath`. An engine given a bad
 //! `SyzygyPath` plays on without tables and says nothing, so the match loads them in-process first
-//! (`pairing::load_tablebase`), which stops the run when they are missing.
+//! (`players::load_tablebase`), which stops the run when they are missing.
 //!
 //! - `pesto`: Fattorini with the PeSTO evaluation.
 //! - `stockfish-<level>`, level 0 to 20: the executable of the registry's `stockfish` entry, at that

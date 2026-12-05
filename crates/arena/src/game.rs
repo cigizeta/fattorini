@@ -1,12 +1,9 @@
 //! One game, from an opening position to a result: the arbiter's half of a match. Whose turn it is,
 //! whether the position is checkmate or stalemate or a draw by rule, whose clock is running, and what
-//! the two players are asked for -- but nothing about who wins a *match*, which is `pairing.rs`'s
-//! best-of format and `gate.rs`'s sequential test respectively.
-//!
-//! Its own module because both of those need it, and a game is the same thing under either. Extracted
-//! from `pairing.rs` unchanged apart from `print_moves`, which the parallel gate needs: sixteen games
-//! writing move lines to one terminal at once is unreadable, so the gate prints one line per completed
-//! pair instead and asks for silence here.
+//! the two players are asked for -- but nothing about who wins a *match*, which is the rules'
+//! (`best_of.rs`, `sprt.rs`, `duel.rs`) behind `runner.rs`. `print_moves` silences the move lines:
+//! many games writing to one terminal at once are unreadable, so a run prints one line per
+//! completed pair instead.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,7 +34,7 @@ pub struct GameOutcome {
 
 pub enum PlyOutcome {
     Decided(GameOutcome),
-    Fault { faulting_color: Color, message: String, moves: Vec<MoveAnnotation>, ply_count: u32 },
+    Fault { faulting_color: Color, message: String },
     Interrupted,
 }
 
@@ -294,7 +291,7 @@ pub fn play_one_game(
             }
             Ok(MoveOutcome::Interrupted) => break PlyOutcome::Interrupted,
             Err(fault) => {
-                break PlyOutcome::Fault { faulting_color: side_to_move, message: fault_message(fault), moves: annotations, ply_count: ply };
+                break PlyOutcome::Fault { faulting_color: side_to_move, message: fault_message(fault) };
             }
         };
 
@@ -314,8 +311,6 @@ pub fn play_one_game(
             break PlyOutcome::Fault {
                 faulting_color: side_to_move,
                 message: format!("illegal or unparseable move {:?}", report.best_move_uci),
-                moves: annotations,
-                ply_count: ply,
             };
         };
 

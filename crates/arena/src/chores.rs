@@ -54,7 +54,7 @@ use super::runner::{self, Recording};
 use super::self_play::{play_game_pgn, TT_SIZE_MB};
 use fattorini::pipeline::spsa;
 
-use super::{ctrlc_handler, data_root as arena_data_root, machine, pairing, score};
+use super::{ctrlc_handler, data_root as arena_data_root, machine, players, score};
 
 const PREFIX: &str = "arena";
 
@@ -131,7 +131,7 @@ fn start() {
         claim: Mutex::new(ClaimState::default()),
         hello,
         book: RandomBook::open(&arena_data_root::book_path()),
-        tablebase: pairing::load_tablebase(),
+        tablebase: players::load_tablebase(),
         networks: Mutex::new(HashMap::new()),
         waiting_for: Mutex::new(HashSet::new()),
         speeds: Mutex::new(HashMap::new()),

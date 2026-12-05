@@ -12,9 +12,6 @@
 //!   into Drive's `data/snapshots/` (`snapshot.rs`). Hidden: not in the usage.
 //! - `arena release <player>@<suffix> [--dry-run]`: a binary release at a tag, built here and
 //!   drafted on GitHub with `gh` (`release.rs`). Hidden: not in the usage.
-//! - `arena <tournament-id>`: fitness-selection phase 1 scope only, a single pairing -- round
-//!   1's first real (bye-free) match, per proper bracket seeding -- rather than a full bracket. The
-//!   bracket scheduler is not built yet.
 //!
 //! Every rule plays through one runner (`runner.rs`). How many pairs are in flight is not an option:
 //! half the logical cores under a clock, each pair pinned to its own physical core so parallel games don't distort
@@ -24,6 +21,8 @@
 //! `smithy` and this binary talk only through the files `fattorini::pipeline` defines.
 
 mod best_of;
+// The knockout's seeding, idle until `arena tournament` plays knockouts again.
+#[allow(dead_code)]
 mod bracket;
 mod chores;
 mod clock;
@@ -38,10 +37,10 @@ mod in_process;
 mod machine;
 mod match_player;
 mod memory;
-mod pairing;
 mod pgn;
 mod pgn_stats;
 mod player;
+mod players;
 mod random_book;
 mod release;
 mod results_db;
@@ -55,15 +54,14 @@ mod uci_client;
 
 use std::collections::HashMap;
 use std::env;
-use std::path::PathBuf;
 use std::process;
 
 use rusqlite::Connection;
 
 use best_of::BestOf;
-use config::{ControlSpec, Rule, TournamentConfig};
+use config::{ControlSpec, Rule};
 use duel::Duel;
-use engines::{EngineRegistry, ENGINE_REGISTRY_PATH};
+use engines::EngineRegistry;
 use runner::{Labels, Placement, Resolution, Run};
 use sprt::Sprt;
 
@@ -78,11 +76,6 @@ fn main() {
     let Some(first) = args.next() else {
         print_usage_and_exit();
     };
-    // A tournament id never starts with a dash, so `--help`, `-h`, or any stray flag here gets the
-    // usage rather than a panic about a missing `data/tournaments/--help/config.yaml`.
-    if first.starts_with('-') {
-        print_usage_and_exit();
-    }
     match first.as_str() {
         "start" | "stop" | "status" => chores::run(&first, &args.collect::<Vec<String>>()),
         "snapshot" => snapshot::command(&args.collect::<Vec<String>>()),
@@ -96,7 +89,7 @@ fn main() {
             });
             run_versus(&versus);
         }
-        _ => run_tournament(&first),
+        _ => print_usage_and_exit(),
     }
 }
 
@@ -106,7 +99,6 @@ fn print_usage_and_exit() -> ! {
     eprintln!("       arena duel  <champion> <challenger>            (--depth <d> | --time <clock>) [--hash <MB>]");
     eprintln!("       arena start | stop | status");
     eprintln!("       arena pgn-stats <pgn>                            (each player's time and depth a move)");
-    eprintln!("       arena <tournament-id>");
     eprintln!("  match plays a best of n games, n even, {MATCH_GAMES} by default: the first side with more than n/2 points");
     eprintln!("        wins, n/2 each after all n is drawn; with --full all n are played even once the match is decided");
     eprintln!("  sprt  plays until the SPRT decides whether the challenger is at least elo_d stronger than the");
@@ -366,63 +358,12 @@ fn play_versus_in(
         record_half_pairs: placement.threads == 1,
         labels: versus_labels(rule, champion, challenger),
         pgn_path: &pgn_path,
-        report: None,
     };
     let resolution = play_rule(rule, &run, &registry, &mut db_connection, stop_requested)?;
     let verdict = run.labels.line(resolution.outcome);
     match_player::write_result(dir, &format!("{}\n{verdict}\n", resolution.summary));
     println!("{verdict}, recorded in {}", match_player::result_path(dir));
     Some(resolution)
-}
-
-fn run_tournament(tournament_id: &str) {
-    let config_path = config::config_path(tournament_id);
-    let config = TournamentConfig::load(&config_path);
-    assert_eq!(
-        config.format, "single-elimination",
-        "unsupported tournament format {:?} in {config_path} -- only \"single-elimination\" is implemented so far",
-        config.format
-    );
-
-    // Phase 1 scope: the bracket scheduler isn't built yet (see the tournament design's
-    // "Implementation phasing" section) -- this plays only round 1's first real pairing, per
-    // proper bracket seeding (see `bracket.rs`), proving out the match runner itself ahead of
-    // the scheduler that will eventually drive it across a whole bracket. Byes are skipped
-    // rather than picked, so this is never the tournament's top two seeds -- those can only meet
-    // in the final.
-    let pairings = bracket::round_one_pairings(&config.participants);
-    let first_pairing = pairings.first().expect("a tournament with at least 2 participants has at least one round-1 pairing");
-    let engine_one_name = &first_pairing.engine_one;
-    let engine_two_name = &first_pairing.engine_two;
-
-    let registry = EngineRegistry::load(ENGINE_REGISTRY_PATH);
-
-    let tournament_dir = PathBuf::from(config::tournament_dir(tournament_id));
-    let pgn_path = tournament_dir.join("games.pgn");
-    let db_path = tournament_dir.join("results.db");
-    let mut db_connection = results_db::open(db_path.to_str().expect("tournament directory path is not valid UTF-8"));
-
-    let stop_requested = ctrlc_handler::install_ctrlc_handler();
-
-    println!("{}: round 1, {engine_one_name} vs {engine_two_name}", config.name);
-
-    let winner = pairing::play_pairing(
-        &config.name,
-        1,
-        engine_one_name,
-        engine_two_name,
-        &registry,
-        &config.match_spec,
-        pgn_path.to_str().expect("tournament directory path is not valid UTF-8"),
-        &mut db_connection,
-        &stop_requested,
-    );
-
-    match winner {
-        Some(pairing::MatchOutcome::Won(winner)) => println!("round 1 decided: {winner}"),
-        Some(pairing::MatchOutcome::Drawn) => unreachable!("a tournament always has a tie-break, so a pairing is never drawn"),
-        None => println!("interrupted -- re-run the same command to resume"),
-    }
 }
 
 #[cfg(test)]

@@ -1,23 +1,14 @@
-//! `results.db` -- the shared results database every arena run writes alongside its
-//! own PGN (`data/tournaments/<id>/results.db` next to `games.pgn`, for now -- see
-//! the tournament design's "Results database and resumability" section). One table, per-game rows,
-//! normalized `(round, engine_one, engine_two)` rather than a free-form pairing id, decided
-//! directly with the developer. This table *is* the resumable state: a pairing's current score
-//! is just a query over its own rows, with no separate mutable bracket state to keep in sync.
+//! `results.db` -- the results database every arena run writes alongside its own PGN, in the
+//! run's folder. One table, per-game rows, normalized `(round, engine_one, engine_two)` rather
+//! than a free-form pairing id, decided directly with the developer. This table *is* the resumable
+//! state: a pairing's current score is just a query over its own rows, with no separate mutable
+//! state to keep in sync.
 
 use std::path::Path;
 
 use rusqlite::Connection;
 
 use super::pgn::Termination;
-
-/// Whether `termination` (as stored in the database, i.e. `Termination::as_str`'s own output)
-/// is one of the two fault outcomes -- used by the resumability path (`pairing.rs`'s
-/// `fault_winner`) to recognize an already-faulted, already-decided pairing without needing a
-/// `Termination` value in hand, since a raw `SELECT` only ever gives back a `String`.
-pub fn is_fault_termination(termination: &str) -> bool {
-    termination == Termination::Crashed.as_str() || termination == Termination::IllegalMove.as_str()
-}
 
 pub struct GameRecord<'a> {
     pub round: u32,
@@ -116,7 +107,6 @@ pub struct GameRow {
 }
 
 /// Every recorded game of one pairing, in `game_index` order, with its index and White's name.
-/// `pairing_games` above is the same query narrowed to what the best-of rule needs.
 pub fn pairing_game_rows(connection: &Connection, round: u32, engine_one: &str, engine_two: &str) -> Vec<GameRow> {
     let mut statement = connection
         .prepare(
@@ -134,23 +124,5 @@ pub fn pairing_game_rows(connection: &Connection, round: u32, engine_one: &str, 
             })
         })
         .expect("failed to run the pairing_game_rows query");
-    rows.map(|row| row.expect("failed to read a games row")).collect()
-}
-
-/// Every already-played game's own `(white_result, termination)` for one pairing, in
-/// `game_index` order -- the pairing's current state (running score, whether it's already
-/// decided by a fault, how many games remain before the tiebreak rule kicks in) is derived from
-/// this by the caller, not stored separately.
-pub fn pairing_games(connection: &Connection, round: u32, engine_one: &str, engine_two: &str) -> Vec<(f64, String)> {
-    let mut statement = connection
-        .prepare(
-            "SELECT result, termination FROM games
-             WHERE round = ?1 AND engine_one = ?2 AND engine_two = ?3
-             ORDER BY game_index ASC",
-        )
-        .expect("failed to prepare the pairing_games query");
-    let rows = statement
-        .query_map((round, engine_one, engine_two), |row| Ok((row.get::<_, f64>(0)?, row.get::<_, String>(1)?)))
-        .expect("failed to run the pairing_games query");
     rows.map(|row| row.expect("failed to read a games row")).collect()
 }
