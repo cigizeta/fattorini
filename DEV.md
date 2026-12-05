@@ -191,8 +191,16 @@ tests included, dies on `c10.dll` though the file is there (2026-10-15).
 `python -c "import torch; print(torch.__version__)"` must end in `+cu...` on the GPU machine and in
 `+cpu` everywhere else.
 
-Activate it before every `./bin/smithy`. Its GPU commands print `device = Cuda(0)` first: if they
-don't, it is training on the CPU.
+`./bin/smithy` and `./bin/logo.sh` activate it themselves when it is not already active. `smithy`'s
+GPU commands print `device = Cuda(0)` first: if they don't, it is training on the CPU.
+
+A cargo command that builds `smithy` directly (`cargo test -p smithy`, or `cargo build`, `test` or
+`clippy` over the whole workspace, rust-analyzer's included) needs it active only when torch-sys's
+build script runs again: on a fresh checkout, after a `cargo clean`, or after a `tch` upgrade; once
+built, cargo keeps its result. That script asks the `python` on PATH where torch is, so without the
+venv it fails with `No module named 'torch'`. Activate the venv and run the command again.
+(`PYTHON_SYS_EXECUTABLE` in `.cargo/config.toml` does not help: torch-sys 0.24 ignores it, tried
+2026-12-05.)
 
 ## Jobs: the smithy and the arenas
 
