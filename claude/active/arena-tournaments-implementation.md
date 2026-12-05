@@ -1,7 +1,9 @@
 # Arena tournaments: implementation plan
 
 **Status: steps 1 to 5 done and tested (2026-12-05); step 6 written (`arena tournament` in
-`main.rs`, DEV.md's "Tournaments"), not yet tested; step 7, the checks, to run.** `--report` on an
+`main.rs`, DEV.md's "Tournaments"), compiled and unit-tested; step 7, the checks, to run once
+the tunes have ended:** the three configs in `data/tournaments/check-*` (gauntlet stopped and
+resumed, its `--report`, round robin, knockout, a changed config refused). `--report` on an
 unfinished knockout refuses: its rounds depend on results not yet played. A knockout pairing plays all its games
 (no early stop at a clinched majority: simpler, resumable as is), then tie-break pairs, each
 recorded as round `1000 r + k`. The design is arena-tournaments.md, its four questions decided.
