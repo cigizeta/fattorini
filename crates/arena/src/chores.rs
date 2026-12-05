@@ -919,15 +919,18 @@ impl Arena {
                 Waited::TimedOut => return Ok(Fetched::Missing),
             }
         }
-        // Held while loading, so two workers never read one network twice.
+        // Loaded without the lock: on Drive a file can be listed before its contents have synced,
+        // and a read blocked on it must not hold up the workers playing networks already loaded.
+        // Two workers may now and then load one network twice; the later copy is dropped.
+        let network = Arc::new(Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?);
+        // The networks of earlier chores go: a run's candidates are many, and each is a few MB.
+        // Read before taking `networks`, so the two locks are never held together.
+        let named: Vec<String> =
+            self.dealing().chore.iter().flat_map(|chore| chore.entries.iter().flat_map(|entry| entry.players.iter().map(|player| player.network.clone()))).collect();
         let mut networks = self.networks.lock().expect("the lock should not be poisoned");
         if let Some(network) = networks.get(name) {
             return Ok(Fetched::Ready(Some(Arc::clone(network))));
         }
-        let network = Arc::new(Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?);
-        // The networks of earlier chores go: a run's candidates are many, and each is a few MB.
-        let named: Vec<String> =
-            self.dealing().chore.iter().flat_map(|chore| chore.entries.iter().flat_map(|entry| entry.players.iter().map(|player| player.network.clone()))).collect();
         networks.retain(|held, _| named.contains(held));
         networks.insert(name.to_string(), Arc::clone(&network));
         Ok(Fetched::Ready(Some(network)))
