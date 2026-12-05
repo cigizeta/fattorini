@@ -107,8 +107,11 @@ testers. The Lichess rating is left out: which build played the past week's game
 
 - **2026.11.0 is submitted as drafted (the developer, 2026-11-13),** though Reckless's time
   management has since replaced Classic on `bartolomeo` (reckless-only.md): the post describes
-  the released build, credits included. A later version's announcement credits Reckless's time
-  management.
+  the released build, credits included.
+- **No credit for borrowed ideas (the developer, 2026-12-05):** credits name only code or data
+  used, as Lc0's training data under the ODbL. Ideas are free: Reckless's time management and
+  Stockfish's threat set are not credited. This replaces the earlier plan to credit Reckless in a
+  later announcement.
 
 - **The default hash stays 16 MB** (the developer, 2026-11-11): the pinned guide's 256 MB is only
   "helpful (but not necessary)", and testers set `Hash` themselves, CCRL's conditions fixing it for
