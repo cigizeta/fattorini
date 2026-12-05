@@ -45,6 +45,8 @@ mod player;
 mod players;
 mod random_book;
 mod release;
+#[allow(dead_code)]
+mod report;
 mod results_db;
 mod runner;
 // Played by `arena tournament`, wired in once its command is written.

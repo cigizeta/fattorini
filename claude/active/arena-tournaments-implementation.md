@@ -1,7 +1,7 @@
 # Arena tournaments: implementation plan
 
-**Status: steps 1 to 3 done and tested (2026-12-05); step 4 written (`knockout.rs`, `bracket.rs`
-reduced to `seed_order`), not yet tested.** `bracket.rs`, `knockout.rs`, `tournament.rs` and `schedule.rs` are
+**Status: steps 1 to 4 done and tested (2026-12-05); step 5 written (`report.rs`), not yet
+tested.** `bracket.rs`, `knockout.rs`, `report.rs`, `tournament.rs` and `schedule.rs` are
 `#[allow(dead_code)]` until the command uses them (step 6). A knockout pairing plays all its games
 (no early stop at a clinched majority: simpler, resumable as is), then tie-break pairs, each
 recorded as round `1000 r + k`. The design is arena-tournaments.md, its four questions decided.
