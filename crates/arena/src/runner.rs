@@ -344,7 +344,7 @@ struct Shared<'a, T> {
 /// `seconds` in whole minutes, or in seconds below 90 (the developer, 2026-10-16), where a fast
 /// fixed-depth match spends most of its life: rounded minutes would show "1 min" for anything from 30
 /// to 89 s. From 90 s up the minutes round to 2 or more, so "1 min" never appears.
-fn minutes_or_seconds(seconds: f64) -> String {
+pub fn minutes_or_seconds(seconds: f64) -> String {
     if seconds < 90.0 {
         return format!("{seconds:.0} s");
     }
