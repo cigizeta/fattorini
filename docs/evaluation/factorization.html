@@ -43,7 +43,7 @@
 <h1>Factorization</h1>
 
 <p class="lead">Factorization trains one extra set of piece-square weights that every king bucket
-shares, beside each bucket's own. When the network is exported, the shared set is added into every
+shares, beside each bucket's own, and likewise for threats. When the network is exported, the shared set is added into every
 bucket and disappears: the engine never knows it was there.</p>
 
 <h2>Why it works</h2>
@@ -75,6 +75,11 @@ network has the plain king-relative layout and costs nothing extra at evaluation
   <li><strong>The fold must be exact:</strong> it happens in floating point, before
   <a href="quantization.html">quantization</a>, so the integers the engine sees already contain
   it.</li>
+  <li><strong>Threats are factorized too:</strong> a <a href="threat-inputs.html">threat input</a>
+  names both pieces' types, so most typed inputs are rare. Each shares a weight with every threat
+  of the same two colours and the same two squares, whatever the types, and that shared weight
+  learns from every such attack. As with the king buckets, it is folded into each typed weight at
+  export.</li>
   <li><strong>The bound applies to the sum:</strong> limits on weights, such as
   <a href="../training/bounding-the-first-layer.html">bounding the first layer</a>, must hold for
   what the engine will use, the folded weights, not for either part alone.</li>
@@ -83,7 +88,7 @@ network has the plain king-relative layout and costs nothing extra at evaluation
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-05.
 </footer>
 
 </body>

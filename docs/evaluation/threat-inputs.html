@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Threat inputs - Fattorini</title>
-  <meta name="description" content="Threat inputs: which pieces attack which of the opponent's, as network inputs.">
+  <meta name="description" content="Threat inputs: which pieces attack which, as network inputs.">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,9 +42,8 @@
 
 <h1>Threat inputs</h1>
 
-<p class="lead">Threat inputs tell the network which pieces attack which: one input for each pair
-of squares, 1 when a piece of one side on the first square attacks a piece of the other side on the
-second.</p>
+<p class="lead">Threat inputs tell the network which pieces attack which: one input for each
+attacking piece, attacked piece and pair of squares, 1 when that attack is on the board.</p>
 
 <h2>Why it works</h2>
 
@@ -56,37 +55,60 @@ can give each one a weight of its own.</p>
 
 <h2>The idea</h2>
 
-<p>Fattorini's threats are deliberately simple. Each is just a pair of squares, from the attacker to
-the attacked, 64 by 64 = 4,096 inputs a side, with no record of which kinds of piece stand on them;
-the piece-square inputs already say that. Only attacks on the opponent's pieces count.</p>
+<p>Fattorini uses Stockfish's set of threat inputs, 59,808 of them. An input names the attacking
+piece (its colour and type), the attacked piece, and both squares. Attacks on one's own pieces count
+as well as attacks on the opponent's: a defended piece is an input too.</p>
 
 <pre><code>threats(perspective):
-    for each piece p of the side to move, and then of the other side:
-        for each square t that p attacks:
-            if an opponent's piece of p stands on t:
-                turn on input (side of p, square of p, t)</code></pre>
+    for each piece a on the board, but the kings:
+        for each piece t that a attacks, but the kings:
+            if t's type is among a's targets, and the pair is not a repeat:
+                turn on input (a's colour and type, t's colour and type, a's square, t's square)</code></pre>
 
-<p>As with the other inputs, squares are seen from the side to move, so "my piece attacks theirs" and
-"their piece attacks mine" are separate inputs.</p>
+<p>Not every attack is an input. Those that change often and tell little are left out:</p>
+
+<ul>
+  <li><strong>A pawn</strong> targets knights and rooks.</li>
+  <li><strong>A knight or a queen</strong> targets pawns, knights, bishops, rooks and queens.</li>
+  <li><strong>A bishop or a rook</strong> targets pawns, knights, bishops and rooks.</li>
+  <li><strong>A king</strong> targets nothing.</li>
+</ul>
+
+<p>No piece's attack on a king is an input either. When two pieces of the same type attack each
+other, as two rooks on one file, the pair is one input, not two. As with the other inputs, colours
+and squares are seen from the side whose accumulator it is, so "my knight attacks their rook" and
+"their knight attacks my rook" are separate inputs.</p>
 
 <h2>Parameters and pitfalls</h2>
 
 <ul>
-  <li><strong>Recomputed, not updated:</strong> a single move can create or remove attacks anywhere
-  along a line, so the threats are found anew at every evaluation, from the board's attack tables,
-  and added to the <a href="accumulator.html">accumulator</a> then.</li>
-  <li><strong>What is left out:</strong> no defended pieces, no pins, no x-rays through a piece, no
-  attacks on empty squares or near the king. Each would add inputs and time; whether one pays is a
-  question for an experiment.</li>
-  <li><strong>Untyped pairs:</strong> a square pair cannot tell a pawn attacking a queen from a queen
-  attacking a pawn. The network combines the threat with the piece-square inputs to tell them
-  apart.</li>
+  <li><strong>Updated move by move:</strong> a move can create or remove attacks anywhere along a
+  line, so the engine works out which threat inputs it turned on and off, the sliders it uncovers or
+  blocks included, and updates the <a href="accumulator.html">accumulator</a> with them as it does
+  the piece inputs.</li>
+  <li><strong>Fewer inputs, faster updates:</strong> an earlier set counted every attack, 90,384
+  inputs. Dropping the kings, most pawn attacks and the repeated pairs means fewer inputs change on a
+  move, and the search runs 5.6% more nodes a second. Whether the network loses anything is for
+  training and games to say.</li>
+  <li><strong>Unused inputs:</strong> the index reserves both directions of a same-type pair and
+  uses one, so 6,496 inputs are never 1. They cost memory, never time.</li>
+  <li><strong>Factorized in training:</strong> each typed input shares a weight with every input of
+  the same two colours and squares, whatever the types; see
+  <a href="factorization.html">factorization</a>.</li>
+  <li><strong>Stored in 8 bits:</strong> the threat weights are many and scattered in memory, so
+  they are kept as 8-bit integers to halve what an update loads; see
+  <a href="quantization.html">quantization</a>.</li>
+  <li><strong>What is left out:</strong> no pins, no x-rays through a piece, no attacks on empty
+  squares or near the king.</li>
 </ul>
+
+<p>Until December 2026 Fattorini's threats were untyped: a pair of squares alone, 4,096 inputs a
+side, with only attacks on the opponent's pieces. The typed set came with the networks trained since.</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-05.
 </footer>
 
 </body>

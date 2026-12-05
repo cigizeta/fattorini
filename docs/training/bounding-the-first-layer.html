@@ -68,6 +68,17 @@ without a chance to compensate.</p>
 <p>The first hidden layer's bound comes from its 8-bit storage: with 64 standing for 1.0, the largest
 8-bit value, 127, is 127/64.</p>
 
+<p>The <a href="../evaluation/threat-inputs.html">threat inputs'</a> weights have a tighter bound,
+because the engine stores them in 8 bits, at 255 for 1.0. An exported threat weight is its own
+trained weight plus its <a href="../evaluation/factorization.html">factor's</a>, so each of the two
+is clamped to half the range:</p>
+
+<pre><code>after each optimizer step:
+    threat.weights        ← clamp(threat.weights,        -127/510, 127/510)
+    threat_factor.weights ← clamp(threat_factor.weights, -127/510, 127/510)</code></pre>
+
+<p>Their sum is then at most 127/255, which is 127 once scaled: the largest 8-bit value.</p>
+
 <h2>Parameters and pitfalls</h2>
 
 <ul>
@@ -77,13 +88,17 @@ without a chance to compensate.</p>
   <li><strong>A guarantee, not a regularizer:</strong> trained weights stay far below the bound, so
   it rarely acts; it is there so that no network can ever be refused.</li>
   <li><strong>Too tight a bound</strong> would cost accuracy, by cutting weights the network needs;
-  the right check is how many weights end up at the bound.</li>
+  the right check is how many weights end up at the bound. The threat bound does bind on the
+  largest weights, unlike the others: the network learns to do without them.</li>
+  <li><strong>Refused, never clipped:</strong> a threat weight past the 8-bit range means a bug, so
+  the trainer refuses to export it and the engine refuses to load it, rather than quietly cutting
+  it.</li>
 </ul>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-05.
 </footer>
 
 </body>

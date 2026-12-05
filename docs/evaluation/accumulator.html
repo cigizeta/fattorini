@@ -102,9 +102,17 @@ table's memory, and its training's time. Fattorini's first release, for one, is
   <li><strong>Some changes cannot be made incrementally.</strong> When the inputs depend on the king's
   square, a king move can change every input of its side; that side's accumulator is then rebuilt
   from scratch.</li>
-  <li><strong>Threats are recomputed.</strong> Which pieces attack which changes all over the board
-  after a move, so Fattorini finds its threat inputs anew at each evaluation and adds their columns
-  then; only the piece inputs are updated move by move.</li>
+  <li><strong>Threats are updated too.</strong> Which pieces attack which can change all along a
+  line after a move. The engine works out the <a href="threat-inputs.html">threat inputs</a> a move
+  turned on and off, and updates the same accumulator with them. A move changes many more threat
+  inputs than piece inputs, so their columns are most of an update's cost.</li>
+  <li><strong>Memory, not arithmetic, sets the speed.</strong> A halfk network's table is
+  <code>(65,452 +&gt; 512)</code>, tens of megabytes, far larger than any cache, so an update
+  mostly waits for its columns to arrive. Storing the threat columns in 8 bits halves those loads
+  (<a href="quantization.html">quantization</a>).</li>
+  <li><strong>Rebuilds are cached.</strong> When a king move forces a rebuild, the engine starts
+  from the piece sums it last built for that king bucket and applies only the pieces that differ;
+  the threat inputs are then found and added afresh.</li>
   <li><strong>Exactness:</strong> in integers, an updated accumulator must equal a fresh one, to the
   last bit. A test comparing the two over many moves catches any update that is missed or doubled.</li>
 </ul>
@@ -112,7 +120,7 @@ table's memory, and its training's time. Fattorini's first release, for one, is
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-12-01.
+  Last revised 2026-12-05.
 </footer>
 
 </body>

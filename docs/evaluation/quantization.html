@@ -61,6 +61,10 @@ the speed.</p>
 <ul>
   <li><strong>The first layer</strong> in 16-bit integers, with 1.0 stored as a whole number
   <code>Q</code>. The <a href="accumulator.html">accumulator</a> is a sum of these, also 16 bits.</li>
+  <li><strong>The first layer's <a href="threat-inputs.html">threat</a> weights</strong> in 8-bit
+  integers, at a fixed scale of 255 for 1.0, widened to 16 bits as they are added. They are most of
+  the table and most of what an update loads, so half the bytes is a real saving: about 15% more
+  nodes a second. Training keeps them within range, so storing them in 8 bits loses nothing.</li>
   <li><strong>The activations</strong> clipped to 0 .. <code>Q</code>, squared or multiplied in
   pairs, then shifted down to fit 8 bits without sign, 0 to 127.</li>
   <li><strong>The first hidden layer's weights</strong> in 8 bits with sign, so that one instruction
@@ -89,7 +93,7 @@ value ← integer_result / (product of the scales used)</code></pre>
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-05.
 </footer>
 
 </body>
