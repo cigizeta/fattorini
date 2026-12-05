@@ -18,7 +18,7 @@ Fattorini is a UCI chess engine written in Rust. It is named after Antonio Fatto
 immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons)
 is credited with making the first chess clock in 1883. Its evaluation networks are trained on a
 limited compute budget. Each release ships as a single Windows `.exe` with the network embedded:
-about 3250 on CCRL Blitz's scale, by Fattorini's own estimate (below).
+about <ESTIMATE> on CCRL 40/15's scale, by Fattorini's own estimate (below).
 
 How Fattorini works, technique by technique, from its networks and their training to its search, is
 explained on [Fattorini's homepage](https://cigizeta.github.io/fattorini/#inside).
@@ -31,30 +31,38 @@ CCRL estimate below.
 
 ## Strength
 
-An estimate, until CCRL rates Fattorini: **about 3250 on CCRL Blitz, one CPU**, for the network of
-the first release, from three full matches against engines on CCRL Blitz (list of 2026-11-07, single
-CPU), their official Windows builds.
+An estimate, until CCRL rates this release: **about <ESTIMATE> on CCRL 40/15, one CPU**, from a
+double gauntlet: this release and the previous one, 2026.11.0, each played full matches against the
+same three engines on CCRL 40/15 (list of <LIST DATE>, single CPU), their official Windows builds.
+The precise rating is the CCRL testers' to give; this is only an estimate.
 
-| Anchor | CCRL Blitz | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
-|---|---|---|---|---|---|---|
-| Weiss 1.3 (popcnt) | 3137 ± 15 | 400 | 213 - 102 - 85 | 63.9% | +99 ± 31 | 3236 ± 34 |
-| Halogen 10 (x64-popcnt-avx2) | 3210 ± 10 | 400 | 154 - 118 - 128 | 54.5% | +31 ± 28 | 3241 ± 30 |
-| Velvet 3.2.0 (x86_64-avx2) | 3303 ± 16 | 400 | 121 - 153 - 126 | 46.0% | -28 ± 28 | 3275 ± 32 |
+| Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
+|---|---|---|---|---|---|---|---|
+| <ANCHOR 1> | <RATING ± ERROR> | 2026.12.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 2> | <RATING ± ERROR> | 2026.12.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| <ANCHOR 3> | <RATING ± ERROR> | 2026.12.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
 
 How it was measured:
 
-- **Time control:** CCRL Blitz is 2'+1" on an Intel i7-4770K, and its testers scale it to their
-  machine by Stockfish 10's `bench`, 2,054 ms on that reference. Here it took 1,052 ms (the official
-  `sf_10` popcnt build, five runs on an idle machine, the bench run alone), so the clock was halved
-  to 1'+0.5".
+- **Time control:** CCRL Blitz's 2'+1" on an Intel i7-4770K, scaled to the machine by Stockfish 10's
+  `bench`, 2,054 ms on that reference. Here it took <BENCH> ms (the official `sf_10` popcnt build,
+  five runs on an idle machine, the bench run alone), so the clock was <CONTROL>. The anchors'
+  ratings come from CCRL 40/15, where 2026.11.0 is rated, though the games were played at the
+  shorter control: engines gain and lose a little relative strength between controls, one more
+  reason to read the figure as an estimate.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
   10 games at once.
 - **The estimate:** each match's score turned into an Elo difference and added to the anchor's
-  rating; the three combined weighted by the inverse of their variance, 3251 ± 18. Margins are 95%
-  and count each anchor's own CCRL error. The three agree within 40 Elo; the combined margin
-  leaves out what the matches share (the machine, the book, the load), so the real uncertainty is
-  larger.
+  rating; the three combined weighted by the inverse of their variance. Margins are 95% and count
+  each anchor's own CCRL error.
+- **Why double:** both versions faced the same anchors on the same machine, so their difference,
+  <GAIN ± ERROR> Elo, is free of what the matches share (the machine, the book, the load). For
+  2026.11.0 the same gauntlet gives <OLD ESTIMATE ± ERROR>, against its CCRL 40/15 rating of
+  <OLD CCRL RATING ± ERROR> and its first release's estimate of 3251 ± 18 on Blitz's scale.
 
 ## Running Fattorini
 
@@ -137,18 +145,20 @@ move from the first shape toward the second, with no schedule to design.
 - **Search:** alpha-beta with iterative deepening, aspiration windows, a transposition table, null
   move pruning, late move reductions, futility pruning, razoring, SEE pruning, killer and history
   heuristics and quiescence search. Several threads share one table.
-- **Evaluation:** an NNUE in integer arithmetic with AVX2, embedded in the `.exe`. The first
-  release's network, `lc0-psq-threats-screlu` generation 1, has 4,876 inputs per side: 780
-  piece-square ones (pieces on squares, castling rights, the en passant file) and 4,096 simplified
-  threats, one for each square pair where a piece of the side attacks an opponent's (no pins, no
-  x-rays). Both sides' inputs feed 256 neurons each, squared after clipping (SCReLU), straight to
-  the output. It was trained on Leela Chess Zero's data (see Acknowledgments), the likely main
-  source of its strength. The piece-square part is updated incrementally; the threats are
-  recomputed at each evaluation. Written as Fattorini writes every network:
-  `(4,876 +> 256) * 2 -> 1`, where `+>` is the sparse first layer, the rows of a position's
-  active inputs summed into each side's 256 values, and `->` a dense layer.
-- **Search parameters:** the pruning and reduction margins tuned by SPSA with the network they ship
-  with.
+- **Evaluation:** an NNUE in integer arithmetic with AVX2, embedded in the `.exe`. The network,
+  `lc0-halfk-v1` generation 1, has 65,452 inputs per side: 8 king buckets of 704 piece-square
+  inputs each, so the pieces are read relative to where the own king stands; 12 for the castling
+  rights and the en passant file; and 59,808 typed threats, one for each kind of piece attacking
+  each kind of piece from one square to another, following Stockfish's set. Both sides' inputs feed
+  512 neurons each, squared after clipping (SCReLU), then two dense layers of 16 and 32 neurons
+  before the output. It was trained on Leela Chess Zero's data (see Acknowledgments), the likely
+  main source of its strength. Every input, threats included, is updated incrementally move by
+  move; a king changing bucket rebuilds that side from a cache. Written as Fattorini writes every
+  network: `(65,452 +> 512) * 2 -> 16 -> 32 -> 1`, where `+>` is the sparse first layer, the rows
+  of a position's active inputs summed into each side's 512 values, and `->` a dense layer. The
+  first release's network, for comparison, was `(4,876 +> 256) * 2 -> 1`.
+- **Search and time parameters:** the pruning and reduction margins, and the time management's
+  parameters, tuned by SPSA with the network they ship with.
 - **Endgames:** Syzygy tablebases, both WDL and DTZ.
 
 ## Acknowledgments
