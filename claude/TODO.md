@@ -17,7 +17,9 @@ The threat inputs follow Stockfish's 59,808 rows, the threat weights bounded to 
 (i8-threat-rows.md). **`lc0-halfk-v1-a1` trains** on the training machine since 2026-12-04, 592
 rounds, about 85 s a round. When it finishes, in order (the plan's step 4):
 
-1. Its final test loss against the notes' readings of the earlier halfk run.
+1. Its final test loss against the old champion's, `lc0-halfk-threats-screlu-hidden-512-8-budget`
+   attempt 1: best 0.614117 at round 590 of 592 (on Lc0's whole corpus, the same test set). The
+   earlier halfk run's readings (in the plan) cover only rounds 9 to 40.
 2. Its speed: the final round exported, `network_bench --search 12` on our 49 positions against
    Stockfish's 1,591,155 nodes a second (same machine, one thread, depth 12).
 3. **Elo: a1 against release 2026.11.0**, two binaries over UCI through cutechess-cli (the arena
