@@ -74,6 +74,12 @@
     table.standings th:nth-child(4), table.standings td:nth-child(4) { display: none; }
     table.training th:nth-child(2), table.training td:nth-child(2),
     table.training th:nth-child(3), table.training td:nth-child(3) { display: none; }
+    /* A phone's tune: parameter and moved alone, the direction readable at a glance whatever the
+       unit (the developer, 2026-12-05). */
+    table.tune th, table.tune td { padding: 4px 6px; }
+    table.tune th:nth-child(2), table.tune td:nth-child(2),
+    table.tune th:nth-child(3), table.tune td:nth-child(3),
+    table.tune th:nth-child(4), table.tune td:nth-child(4) { display: none; }
   }
   /* The trials' log fits the page: its long cells (what was played, the verdict) wrap, never scroll. */
   .log table { width: 100%; }
