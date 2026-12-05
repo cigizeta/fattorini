@@ -25,7 +25,11 @@ rounds, about 85 s a round. When it finishes, in order (the plan's step 4):
 3. **Elo: a1 against release 2026.11.0**, two binaries over UCI through cutechess-cli (the arena
    cannot load 2026.11.0's network). Before it, a match plan in `claude/active/`: time control and
    game count agreed with the developer.
+   The duel is a1 untuned against 2026.11.0's tuned network: a loss within the tunes' worth (a few
+   tens of Elo) is no verdict on the threat set.
 4. Then psq v1 from scratch, on the training machine.
+5. **Perhaps search work before a1's tunes (the developer, 2026-12-05):** the search before any
+   SPSA, since a tune fits the search it runs on.
 
 **Purge on every other machine, before its next arena run:** the arena reads a machine's own
 `data/networks/...` before Drive's (`arena/src/match_player.rs`), so a leftover copy of the purged
