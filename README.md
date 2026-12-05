@@ -56,8 +56,8 @@ builds. Version 2026.12.0's precise rating is for the CCRL testers to give.
 How it was measured:
 
 - **Time control:** CCRL Blitz's 2'+1" on an Intel i7-4770K, scaled to the machine by Stockfish 10's
-  `bench`, 2,054 ms on that reference. Here it took <BENCH> ms (the official `sf_10` popcnt build,
-  five runs on an idle machine, the bench run alone), so the clock was <CONTROL>. The anchors'
+  `bench`, 2,054 ms on that reference. Here it took 1,052 ms (the official `sf_10` popcnt build,
+  five runs on an idle machine, the bench run alone), so the clock was 1'+0.5". The anchors'
   ratings come from CCRL 40/15, where 2026.11.0 is rated, though the games were played at the
   shorter control: engines gain and lose a little relative strength between controls, one more
   reason to read the figure as an estimate.
