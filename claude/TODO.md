@@ -120,6 +120,8 @@ and is never published, to reconsider when the builders merge.
   how much of the gap to Stockfish is the build.
 - **README** (readme-for-humans.md): Strength with its full methodology (ccrl-conditions.md), Inside
   brought to the released architecture, the opening paragraph up to date.
+- **Every page of `docs/` checked against the code** (the developer, 2026-12-06): the homepage's
+  "Inside" describes the released engine, the halfk network and the threat inputs included.
 - **Fill in `RELEASE-NOTES.md`'s blanks** (`<ESTIMATE>`, `<GAIN ± ERROR>`) from the gauntlet, the
   same figures as the README's.
 - **Say what ships:** the README and `RELEASE-NOTES.md` name the network plainly.
