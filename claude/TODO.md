@@ -120,6 +120,8 @@ and is never published, to reconsider when the builders merge.
   how much of the gap to Stockfish is the build.
 - **README** (readme-for-humans.md): Strength with its full methodology (ccrl-conditions.md), Inside
   brought to the released architecture, the opening paragraph up to date.
+- **Fill in `RELEASE-NOTES.md`'s blanks** (`<ESTIMATE>`, `<GAIN ± ERROR>`) from the gauntlet, the
+  same figures as the README's.
 - **Say what ships:** the README and `RELEASE-NOTES.md` name the network plainly.
 - **Credit Lc0's data only if an Lc0 network ships:** `about.hbs` and `RELEASE-NOTES.md` credit it
   whatever the network.
