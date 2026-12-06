@@ -452,7 +452,9 @@ cargo-about --locked --features cli` (without `cli`, 0.9.3 installs no binary), 
    ```
 
    the control rescaled by Stockfish 10's `bench` on another machine (`claude/` holds the method).
-3. `RELEASE-NOTES.md`: the version, the network, the strength table.
+3. `RELEASE-NOTES.md`: the version, the changes since the previous release, the strength estimate.
+   Each paragraph and list item on one line, unwrapped: a release page turns every newline into a
+   line break.
 4. Commit, then tag and push the tag: `v<version>`, or a candidate `v<version>-rc.<n>` first.
 5. `./bin/arena release <player>@search-time-tuned --dry-run` once, then without `--dry-run`. Every check runs
    before the upload: the version's month, HEAD at the tag, the tree clean, the tag matching the version, the notes
