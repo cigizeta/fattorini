@@ -124,6 +124,9 @@ and is never published, to reconsider when the builders merge.
 - **Credit Lc0's data only if an Lc0 network ships:** `about.hbs` and `RELEASE-NOTES.md` credit it
   whatever the network.
 - The CCRL anchors' matches again if the network or the search changed (DEV.md's steps).
+- **The search will be rewritten, and the tune budgets revised with it** (the developer,
+  2026-12-06): today's tune is 64 × 1024 games for 12 parameters; the next release's is to be
+  larger (96 × 1024 was floated), set once the new search's parameters are known.
 - Reaching testers only with the next release: the 100 ms Move Overhead and its margin, and the
   short `id name` (dev-name.md).
 
