@@ -68,6 +68,9 @@
     .log table td:nth-child(7) { min-width: 0; }
     /* A phone's trial screen: games and results alone (the developer, 2026-11-27). */
     table.trial th:nth-child(n+3), table.trial td:nth-child(n+3) { display: none; }
+    /* A phone's arenas: session, done, rate and seen alone (the developer, 2026-12-06). */
+    .arenas th:nth-child(2), .arenas td:nth-child(2), .arenas th:nth-child(3), .arenas td:nth-child(3),
+    .arenas th:nth-child(4), .arenas td:nth-child(4), .arenas th:nth-child(8), .arenas td:nth-child(8) { display: none; }
     /* A phone's round robin: rank, candidate and score alone (the developer, 2026-11-27). */
     table.standings th, table.standings td { padding: 4px 6px; }
     table.standings th:nth-child(3), table.standings td:nth-child(3),
@@ -673,7 +676,7 @@ function arenas(list, machines) {
     const none = state.no_arena ? "no arena: this job waits for one, each held by another smithy or not answering (Machines above)" : "no arena";
     return claimed + `<section><h2>Arenas</h2><div class="muted">${none}</div></section>`;
   }
-  return claimed + `<section><h2>Arenas</h2>` + table(["session", "workers", "chore", "in play", "done", "rate", "seen", "commit"],
+  return claimed + `<section class="arenas"><h2>Arenas</h2>` + table(["session", "workers", "chore", "in play", "done", "rate", "seen", "commit"],
     list.map((c) => [c.session, String(c.workers), c.chore || "none", c.in_play === null ? "" : whole(c.in_play), whole(c.done),
       c.per_hour === null ? "" : `${whole(Math.round(c.per_hour))}/h`, `${c.seen_seconds_ago} s ago`, c.commit.slice(0, 12)])) + `</section>`;
 }
