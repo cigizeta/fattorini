@@ -28,8 +28,10 @@ write the pages' prose. The sections below date from when Claude wrote and the d
 
 In order of preference:
 
-1. **Our own page,** when the site covers the term.
-2. **Wikipedia,** for general ideas (chess, minimax, Elo, a neural network, SPSA).
+1. **Wikipedia,** for general ideas (chess, minimax, alpha-beta, Elo, a neural network, SPSA),
+   even when the site has a page on the same idea.
+2. **Our own page, seldom** (the developer, 2026-12-07): a cross link only where the reader needs
+   that page to follow this one, never merely because the site covers the term.
 3. **The primary source,** where Wikipedia stops: the paper (DOI or arXiv), the original author's
    write-up, or the code that introduced the technique, pinned to a tag or a commit.
 4. **The Chess Programming Wiki only through the Wayback Machine** (a web.archive.org snapshot),
