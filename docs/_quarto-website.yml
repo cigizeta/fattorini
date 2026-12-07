@@ -1,5 +1,5 @@
-# The site: a Quarto website, its top bar first the reading path (Overview, Techniques), then what
-# leads off the site (Download, Source, Author).
+# The site: a Quarto website over the same pages as the book (_quarto-book.yml), rendered with
+# `--profile website` (`bin/site`).
 project:
   type: website
   output-dir: _site

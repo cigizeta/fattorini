@@ -17,7 +17,7 @@ a book confirmed by the first render.
 - `docs/_links.html`: the homepage's Download, Source and Author, inserted on the homepage by `nav.lua`, on the site only (as an `include-before-body`, it broke
   the PDF: Typst cannot take HTML).
 - `docs/index.md`: the large logo, the developer's two leads, the contents. Each page `.md`:
-  `title` and `description`.
+  `title` alone (the descriptions removed by the developer, 2026-12-07).
 - `bin/site`: the dash check, then the website (with `revised`), then the book unless `--site`.
 - `.github/workflows/site.yml`: on a push to main, on `windows-latest`, Quarto set up,
   `bin/site --site`, `docs/_site/` deployed to Pages.

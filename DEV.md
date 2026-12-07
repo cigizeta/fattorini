@@ -441,12 +441,11 @@ is committed. Quarto renders them under two profiles: `website` (`docs/_quarto-w
 `docs/_quarto.yml` holds what both share. The book's chapter list is the one list of the pages in
 reading order: the site's trail above each title (`docs/nav.lua`) reads it, and the homepage's
 contents in `docs/index.md` follow it by hand. A page is `docs/<folder>/<page>.md`, opening with its
-title and its one-line description (kept as the page's meta description, not shown):
+title:
 
 ```markdown
 ---
 title: Alpha-beta
-description: Skipping every line that cannot change the answer.
 ---
 
 The page's text, in Markdown.

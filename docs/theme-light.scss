@@ -64,7 +64,27 @@ $edge-inset: 1rem;
   padding: 0.5rem 1rem 0;
   font-size: 0.9rem;
 }
-// A heading reached by a link (as index.html#overview) stops below the pinned bar, not under it.
+// The homepage's contents as a printed book's (index.md): no bullets; each chapter a label in small
+// capitals, no rule under it; its pages indented under it.
+.book-contents h3 {
+  font-size: 1rem;
+  font-variant: small-caps;
+  letter-spacing: 0.05em;
+  font-weight: 600;
+  margin-top: 1.25rem;
+  margin-bottom: 0.25rem;
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.book-contents ul {
+  list-style: none;
+  padding-left: 1.5rem;
+  margin-bottom: 0;
+}
+.book-contents p {
+  margin-bottom: 0;
+}
+// A heading reached by a link (as index.html#search) stops below the pinned bar, not under it.
 // Quarto puts the id on the <section> around the heading, not on the heading itself.
 [id] {
   scroll-margin-top: 5rem;

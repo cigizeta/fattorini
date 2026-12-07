@@ -91,7 +91,7 @@ contents follow it by hand.
   mark; links in the text stay plain.
 - **A page:** a small trail above the title, "Home > chapter > page", Home and the chapter as
   ordinary links (`nav.lua`, which writes the title itself, Quarto's title block off). The
-  description is not shown. No previous and next links, no breadcrumb rule, no contents box: tried
+  description was dropped: not shown, then removed from the pages' front matter by the developer. No previous and next links, no breadcrumb rule, no contents box: tried
   after the Chess Programming Wiki and Quarto's guide, and dropped.
 - **Section headings:** no anchor symbol; `[Top]` at the right, the brackets muted, as Wikipedia's
   `[edit]` (`top-links.lua`). A heading reached by a link stops below the pinned bar.

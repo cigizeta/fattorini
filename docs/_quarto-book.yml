@@ -11,12 +11,8 @@ book:
   cover-image: logo/logo-light-large.svg
   chapters:
     - index.md
-    - part: "Overview"
-      chapters:
-        - overview/chess-engine.md
-        - overview/choosing-a-move.md
-        - overview/improving.md
-        - overview/fattorini-in-brief.md
+    # Outside any part: the ground the chapters stand on (the developer, 2026-12-07).
+    - introduction.md
     - part: "Evaluation"
       chapters:
         - evaluation/pesto.md

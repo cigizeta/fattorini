@@ -18,6 +18,27 @@ write the pages' prose. The sections below date from when Claude wrote and the d
   being read.
 - **One commit at the end of a session,** not one per edit.
 
+## The source (the developer, 2026-12-07)
+
+- **One paragraph, one line.** The Markdown is never wrapped or justified by hand: each paragraph
+  is written on a single line, however long, and the editor wraps it. A list item likewise.
+- **Written for humans:** terse and dense, every word doing work.
+
+## Links (the developer, 2026-12-07)
+
+In order of preference:
+
+1. **Our own page,** when the site covers the term.
+2. **Wikipedia,** for general ideas (chess, minimax, Elo, a neural network, SPSA).
+3. **The primary source,** where Wikipedia stops: the paper (DOI or arXiv), the original author's
+   write-up, or the code that introduced the technique, pinned to a tag or a commit.
+4. **The Chess Programming Wiki only through the Wayback Machine** (a web.archive.org snapshot),
+   and only when nothing above exists: the site is next to defunct.
+5. **No forums or blogs,** unless the post is itself the primary source.
+
+Only a term's first occurrence on a page is linked. Links in the text stay plain: only the
+homepage's own links (Download, Source, Author) carry the leaving-the-site mark.
+
 ## No template
 
 The pages were drafted on one skeleton: a lead, "Why it works", "The idea", "Parameters and

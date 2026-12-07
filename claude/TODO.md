@@ -122,11 +122,18 @@ and is never published, to reconsider when the builders merge.
   brought to the released architecture, the opening paragraph up to date.
 - **Every page of `docs/` checked against the code** (the developer, 2026-12-06): the homepage's
   "Inside" describes the released engine, the halfk network and the threat inputs included.
-- **`docs/` complete, with an overview, before anything reaches main** (the developer,
-  2026-12-07): the Introduction and Board chapters written (fattorini-intro-chapters.md), then
-  read by the developer with every other page (docs-editing.md).
+- **`docs/` complete, with an introduction, before anything reaches main** (the developer,
+  2026-12-07): `docs/introduction.md` written by the developer (search, the tree too large to
+  explore, so an evaluation), then every other page (docs-editing.md).
 - **Fill in `RELEASE-NOTES.md`'s blanks** (`<ESTIMATE>`, `<GAIN ± ERROR>`) from the gauntlet, the
   same figures as the README's.
+- **The search tune's gain, for choosing the gauntlet's anchors** (2026-12-07): trial 38, a duel
+  at 10+0.1, `lc0-halfk-v1-g1-a1@search-tuned` against `@untuned`, won by the challenger: 225
+  pairs, 245 of 450 points (54.4%), about **+31 Elo, ± 19 at 95%**. A duel stops on a good run, so
+  the figure leans high: an estimate for the anchors, never the release's number (the gauntlet's).
+  The time tune follows, its verdict a long-clock duel against `@search-tuned`.
+- **The final network duels the previous release** (the developer, 2026-12-07): once tuned for
+  search and time, `@search-time-tuned` against the last released engine, before the gauntlet.
 - **Say what ships:** the README and `RELEASE-NOTES.md` name the network plainly.
 - **Credit Lc0's data only if an Lc0 network ships:** `about.hbs` and `RELEASE-NOTES.md` credit it
   whatever the network.
