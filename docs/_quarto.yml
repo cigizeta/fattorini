@@ -1,0 +1,88 @@
+# Fattorini's site, EPUB and PDF, rendered by Quarto from the Markdown pages beside this file
+# (`bin/site`). Nothing rendered is committed: `_book/` is gitignored, and GitHub Pages gets the site
+# from a workflow on every push to main. The PDF goes through Typst, never LaTeX.
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Fattorini"
+  # Required: Typst's book template prints it on the title page and fails without it.
+  author: "Calogero Zarba"
+  site-url: https://cigizeta.github.io/fattorini/
+  repo-url: https://github.com/cigizeta/fattorini
+  downloads: [pdf, epub]
+  cover-image: logo/logo-light-large.svg
+  favicon: logo/logo-light-small.svg
+  chapters:
+    - index.md
+    - part: "Overview"
+      chapters:
+        - overview/chess-engine.md
+        - overview/choosing-a-move.md
+        - overview/improving.md
+        - overview/fattorini-in-brief.md
+    - part: "Evaluation"
+      chapters:
+        - evaluation/pesto.md
+        - evaluation/accumulator.md
+        - evaluation/piece-square-inputs.md
+        - evaluation/king-relative-inputs.md
+        - evaluation/threat-inputs.md
+        - evaluation/factorization.md
+        - evaluation/clipped-relu.md
+        - evaluation/pairwise-products.md
+        - evaluation/hidden-layers.md
+        - evaluation/quantization.md
+        - evaluation/expected-score.md
+    - part: "Training"
+      chapters:
+        - training/lc0-data.md
+        - training/labels.md
+        - training/lambda-polyline.md
+        - training/loss-and-optimizer.md
+        - training/training-budget.md
+        - training/bounding-the-first-layer.md
+    - part: "Search"
+      chapters:
+        - search/terminal-positions.md
+        - search/alpha-beta.md
+        - search/iterative-deepening.md
+        - search/transposition-table.md
+        - search/quiescence-search.md
+        - search/static-exchange-evaluation.md
+        - search/move-ordering.md
+        - search/history-heuristics.md
+        - search/correction-history.md
+        - search/pruning.md
+        - search/null-move-pruning.md
+        - search/reductions-and-extensions.md
+        - search/lazy-smp.md
+        - search/endgame-tablebases.md
+        - search/time-management.md
+        - search/opening-books.md
+    - part: "Tuning"
+      chapters:
+        - tuning/spsa.md
+        - tuning/pawn-scale.md
+    - part: "Trials"
+      chapters:
+        - trials/testing-games.md
+        - trials/elo.md
+        - trials/sequential-testing.md
+        - trials/round-robin-and-gate.md
+
+# Pages are not numbered: a page is a technique, read in any order.
+number-sections: false
+
+format:
+  html:
+    # The logo's palette, cream, deep green and brass, in light and dark, with a toggle.
+    theme:
+      light: [cosmo, theme-light.scss]
+      dark: [cosmo, theme-dark.scss]
+    toc: true
+  epub:
+    toc: true
+  typst:
+    toc: true

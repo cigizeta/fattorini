@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Renders docs/ with Quarto into docs/_book/: the site, fattorini.epub and fattorini.pdf (by Typst,
+# never LaTeX). Nothing rendered is committed; GitHub Pages gets the site from the `site` workflow
+# on every push to main. Needs Quarto on the PATH (`winget install Posit.Quarto`). Extra arguments
+# go to `quarto render`, as `--to html` for the site alone.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+# The repository writes --, never an em or en dash; Quarto would publish one without a word.
+if grep -rn --include='*.md' -e $'—' -e $'–' docs; then
+    echo "site: an em or en dash above; write -- instead" >&2
+    exit 1
+fi
+
+exec quarto render docs "$@"

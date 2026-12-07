@@ -433,6 +433,43 @@ without a search (the counts by budget, and how many of them would still need on
 ./bin/smithy book-simulate stockfish 2 4 6
 ```
 
+## The site
+
+The site, its EPUB and its PDF are one Quarto book, written in Markdown in `docs/` and only there:
+nothing rendered is committed. `docs/_quarto.yml` is the table of contents, one part a chapter and
+its pages in reading order; `docs/index.md` is the opening page. A page is
+`docs/<folder>/<page>.md`, opening with its title and its one-line description:
+
+```markdown
+---
+title: Alpha-beta
+description: Skipping every line that cannot change the answer.
+---
+
+The page's text, in Markdown.
+
+![The search tree.](tree.svg)
+```
+
+A diagram is an SVG file beside its page, drawn in colours that read on both the light and the dark
+theme. Quarto is installed once on each machine that renders (`winget install Posit.Quarto`). To
+render everything into `docs/_book/` (the site, `fattorini.epub`, and `fattorini.pdf` by Typst,
+never LaTeX), then open `docs/_book/index.html`:
+
+```bash
+./bin/site
+```
+
+While writing, a live preview that reloads on every save:
+
+```bash
+quarto preview docs
+```
+
+`bin/site` refuses an em or en dash before rendering. On every push to main, the `site` workflow
+renders the same way on Windows and deploys the site to GitHub Pages, whose source is "GitHub
+Actions" in the repository's settings.
+
 ## Releases
 
 A release is a snapshot built at a tag: the C runtime static, the third-party notices embedded
