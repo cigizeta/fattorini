@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Piece-square inputs - Fattorini</title>
-  <meta name="description" content="Piece-square inputs: one network input for each piece on each square.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,48 +42,12 @@
 
 <h1>Piece-square inputs</h1>
 
-<p class="lead">The simplest way to show a chess position to a network: one input for every kind of
-piece on every square, 1 if that piece stands there and 0 otherwise. Twelve kinds of piece on 64
-squares give 768 inputs.</p>
-
-<h2>Why it works</h2>
-
-<p>A position is fully described by where its pieces are, plus a few facts the board does not show:
-whose turn it is, which castling rights remain, whether an en passant capture is possible. The
-inputs cover the pieces; the network learns from millions of positions what each placement is worth,
-and, through its later layers, how placements combine.</p>
-
-<p>The inputs are seen from the side to move. "My pawn on e4" and "their pawn on e4" are different
-inputs, and when Black is to move the board is turned upside down, so a network has to learn
-chess only once, from one side's point of view.</p>
-
-<h2>The idea</h2>
-
-<pre><code>input_index(piece, square, perspective):
-    if perspective is Black: square ← square turned upside down
-    side ← 0 if the piece is the perspective's own, else 1
-    return (side × 6 + kind_of(piece)) × 64 + square</code></pre>
-
-<p>Fattorini's networks add twelve more inputs to the 768: four for the castling rights and eight for
-the file on which an en passant capture is possible, so that two positions with the same pieces but
-different rights are not mistaken for one.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Sparse by nature:</strong> at most 32 of the 768 piece inputs are 1, which is what
-  makes the <a href="accumulator.html">accumulator</a> cheap to update.</li>
-  <li><strong>Blind to interactions:</strong> on their own, these inputs say nothing about which
-  pieces attack which. A network can learn it, but only through its hidden layers, at a cost;
-  <a href="threat-inputs.html">threat inputs</a> give it directly.</li>
-  <li><strong>Turning, not mirroring:</strong> Black's view flips the ranks only. Swapping the
-  files as well would turn a king on the queenside into one on the kingside.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Terminal positions - Fattorini</title>
-  <meta name="description" content="Terminal positions in a chess search: mate, stalemate, repetition, the fifty-move rule, insufficient material.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,51 +42,12 @@
 
 <h1>Terminal positions</h1>
 
-<p class="lead">A terminal position is one where the game is over, or as good as over: checkmate,
-stalemate, a repetition, the fifty-move rule, or material too thin for either side to mate. The
-search scores these by the rules instead of asking the evaluation.</p>
-
-<h2>Why it works</h2>
-
-<p>An evaluation estimates; the rules decide. A checkmate is a loss however many pieces the mated
-side has, and a repeated position is a draw however good it looks. Recognizing these exactly gives
-the search fixed points to steer toward or away from, and it is cheap: most checks are one comparison
-of a counter or a hash.</p>
-
-<h2>The idea</h2>
-
-<pre><code>at a node, ply moves from the root:
-    if ply > 0 and the position repeats an earlier one: return 0
-    if ply > 0 and neither side can ever mate: return 0
-    generate the moves
-    if there are none:
-        if in check: return -(MATE - ply)        checkmate
-        else:        return 0                    stalemate
-    if fifty moves without a capture or pawn move: return 0</code></pre>
-
-<p>A mate score counts the plies to the mate, so a mate in two scores higher than a mate in five,
-and the search prefers the shorter one. A mate found nearer the root is worth more.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>One repetition is enough:</strong> the rules need a threefold repetition, but inside
-  a search a position seen once before has already been searched more deeply; treating its return as
-  a draw saves the work and loses nothing. Only positions since the last capture or pawn move are
-  compared, since nothing earlier can recur.</li>
-  <li><strong>Mate before the fifty-move rule:</strong> a mate delivered on the very move that
-  reaches the fiftieth wins, so the rule is checked after the moves are generated.</li>
-  <li><strong>Insufficient material</strong> means only kings, a king and one minor piece, or bishops
-  all on squares of one colour; anything that could still mate, however unlikely, is played on.</li>
-  <li><strong>Mate scores in the table:</strong> a mate's distance is from the root, but a
-  <a href="transposition-table.html">transposition table</a> entry may be read at another ply, so
-  mate scores are stored relative to their own node and converted back on reading.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

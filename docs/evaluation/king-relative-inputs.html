@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>King-relative inputs - Fattorini</title>
-  <meta name="description" content="King-relative inputs: pieces seen from each king, the board mirrored, kings grouped into buckets.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,51 +42,12 @@
 
 <h1>King-relative inputs</h1>
 
-<p class="lead">King-relative inputs give the network a separate set of
-<a href="piece-square-inputs.html">piece-square inputs</a> for each region where the own king may
-stand. A knight on f6 means one thing next to a king on g8 and another with the king on b1, and these
-inputs let the network learn both.</p>
-
-<h2>Why it works</h2>
-
-<p>Much of what a piece is worth depends on where the kings are: an attacker near the enemy king, a
-defender near its own, a pawn shield in front of a castled king. Plain piece-square inputs see each
-piece alone. Giving each king position its own copy of the inputs lets the first layer learn these
-relations directly, at no cost at evaluation time: still only a few inputs are 1.</p>
-
-<p>Two refinements keep the number of copies manageable. The board is mirrored left to right so that
-the own king is always on one half, files a to d; most of chess looks the same in a mirror. And king
-squares are grouped into buckets, squares where the king's role is similar sharing one copy.
-Fattorini's networks use 8 buckets.</p>
-
-<h2>The idea</h2>
-
-<pre><code>input_index(piece, square, perspective):
-    king ← the perspective's own king square, upside down for Black
-    square ← square, upside down for Black
-    if king is on files e to h:
-        mirror king and square left to right
-    bucket ← king_bucket[king]          one of 8
-    return bucket × 768 + piece_square_index(piece, square)</code></pre>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>The bucket map:</strong> more buckets learn finer distinctions but need more data, each
-  bucket's weights seeing only its own positions. The map gives the most room near the home ranks,
-  where the king spends most of a game.</li>
-  <li><strong>A king move can rebuild everything:</strong> when the king changes bucket, or crosses
-  the board's middle so that the mirror flips, every input of that side changes, and its
-  <a href="accumulator.html">accumulator</a> is recomputed.</li>
-  <li><strong>Rare buckets learn slowly:</strong> a king on the far side of the board is seldom seen.
-  <a href="factorization.html">Factorization</a> shares what the buckets have in common, so a rare
-  bucket starts from something sensible.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

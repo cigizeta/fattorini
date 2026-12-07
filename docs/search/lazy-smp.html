@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lazy SMP - Fattorini</title>
-  <meta name="description" content="Lazy SMP: several search threads sharing one transposition table.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,48 +42,12 @@
 
 <h1>Lazy SMP</h1>
 
-<p class="lead">Lazy SMP is the simplest way to search with several processor cores: every thread
-runs its own complete search of the same position, and the only thing they share is the
-<a href="transposition-table.html">transposition table</a>.</p>
-
-<h2>Why it works</h2>
-
-<p>Dividing a search tree between threads is hard: alpha-beta's work depends on what earlier moves
-found, so the parts are not independent. Lazy SMP does not divide anything. The threads search the
-same tree, but each writes what it learns into the shared table, and each reads what the others
-wrote. A thread that reaches a position another has already searched takes the result and moves on,
-so together they cover more of the tree than one alone, and the main thread finishes each depth
-sooner.</p>
-
-<h2>The idea</h2>
-
-<pre><code>start N threads, each with its own board, histories and accumulators
-each thread runs iterative deepening on the same root:
-    thread i's first aspiration window is a little wider: delta + step × i
-    all threads read and write the one shared table
-when time is up, thread 0 stops the others and plays its best move</code></pre>
-
-<p>The slightly different windows make the threads diverge: they fail high or low at different
-moments, so they explore different parts of the tree instead of repeating each other's work.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Shared, unlocked writes:</strong> threads write the table without locks. Each entry is
-  one atomic word, so a read sees a whole entry or none; a hash check rejects a slot overwritten in
-  between.</li>
-  <li><strong>Private everything else:</strong> histories, killers and correction tables stay per
-  thread; sharing them would cost more in contention than it would gain.</li>
-  <li><strong>Counting nodes:</strong> the engine reports all threads' nodes together, so a GUI sees
-  the work of the whole search.</li>
-  <li><strong>Not linear:</strong> twice the threads do not search twice as deep; each extra thread
-  adds less than the one before.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

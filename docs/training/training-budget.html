@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>A fixed training budget - Fattorini</title>
-  <meta name="description" content="A fixed training budget: a set number of passes, a falling learning rate, checkpoints to choose from.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,50 +42,12 @@
 
 <h1>A fixed training budget</h1>
 
-<p class="lead">Fattorini trains each network for a number of passes over its data fixed in
-advance, with a learning rate that falls smoothly from start to end. Along the way it keeps several
-checkpoints, and games among them choose the one that plays best.</p>
-
-<h2>Why it works</h2>
-
-<p>A falling rate lets training take large steps while the network is far from good, then smaller
-and smaller ones to settle into the details. Tying the fall to the step alone, instead of to how the
-loss is doing, makes a run's length known at its start and keeps the noise of a single measurement
-from deciding when the rate drops.</p>
-
-<p>The lowest test loss is not always the strongest player: a loss averages over all positions, while
-games are decided by the ones that matter. So the last part of training leaves several candidates,
-and they play each other.</p>
-
-<h2>The idea</h2>
-
-<pre><code>steps ← passes × positions / batch size          4 passes
-after a short warmup:
-    rate(t) ← first × (last / first) ^ (t / steps)    1e-3 falling to 1e-5
-
-keep a checkpoint every quarter pass, from pass 2 to pass 4: nine candidates
-play a round robin among them
-the winner becomes the network's candidate</code></pre>
-
-<p>The fall is geometric: the rate is divided by the same factor every step, so it spends as long
-going from 1e-3 to 1e-4 as from 1e-4 to 1e-5.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>The number of passes</strong> trades time for fit. Too many, and a wide network starts
-  learning its training positions by heart, its test loss turning back up; more data is then the
-  cure.</li>
-  <li><strong>The endpoints:</strong> a first rate too high makes the early loss jump around; a last
-  rate too high leaves the network unsettled at the end.</li>
-  <li><strong>The round robin costs time:</strong> nine candidates play every pairing; see
-  <a href="../trials/round-robin-and-gate.html">round robin and gate</a>.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

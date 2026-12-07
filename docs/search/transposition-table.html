@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>The transposition table - Fattorini</title>
-  <meta name="description" content="The transposition table: remembering positions already searched.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,56 +42,12 @@
 
 <h1>The transposition table</h1>
 
-<p class="lead">The transposition table is a large hash table where the search writes down what it
-learned about each position: the best move, the score, how deep it searched, and whether the score is
-exact or only a bound. When the position comes up again, the search reads it back.</p>
-
-<h2>Why it works</h2>
-
-<p>The same position is reached by many move orders: 1.e4 e5 2.Nf3 and 1.Nf3 e5 2.e4 transpose into
-each other. Without a table, each would be searched in full. With one, a position searched deeply
-enough can be answered at once, and one searched less deeply still offers its best move, the
-likeliest best move here too, to be tried first.</p>
-
-<h2>The idea</h2>
-
-<pre><code>entry: move, depth, score, bound (exact, at least, at most)
-index ← position's hash modulo the table's size
-
-on reaching a node:
-    e ← table[index], if its hash matches
-    if e.depth ≥ remaining depth:
-        if e.bound = exact: return e.score
-        if e.bound = at least and e.score ≥ beta: return e.score
-        if e.bound = at most  and e.score ≤ alpha: return e.score
-    try e.move first
-
-on leaving a node:
-    bound ← exact if alpha < best < beta,
-            at least if best ≥ beta, at most if best ≤ alpha
-    store (best move, remaining depth, best, bound)</code></pre>
-
-<p>A position's hash is a 64-bit number built by Zobrist hashing: a random number for each piece on
-each square, each castling right, each en passant file and the side to move, combined by exclusive
-or. A move updates it by a few exclusive ors.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Size:</strong> the <code>Hash</code> option sets it in megabytes; a full table starts
-  replacing entries, and a deeper entry is kept over a shallower one.</li>
-  <li><strong>Not at the root:</strong> a cutoff returns a score but no move, so the root never takes
-  one; it always searches, to have a move to play.</li>
-  <li><strong>Mate scores</strong> are stored relative to their node, not the root, so that a mate
-  read at another ply keeps the right distance.</li>
-  <li><strong>Shared by threads:</strong> each entry is written as one atomic word, so threads never
-  read half of one entry and half of another; a mismatched hash discards a torn read.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

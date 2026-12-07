@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PeSTO - Fattorini</title>
-  <meta name="description" content="PeSTO, a hand-crafted chess evaluation of tapered piece-square tables, as Fattorini uses it.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,63 +42,12 @@
 
 <h1>PeSTO</h1>
 
-<p class="lead">PeSTO is a hand-crafted evaluation: it scores a position by adding up a value for
-every piece on the board, read from tables, one per kind of piece, giving a value for each square.
-Fattorini uses it as the fixed opponent every new network must beat.</p>
-
-<h2>Why it works</h2>
-
-<p>Most of what an evaluation knows is where pieces stand. A knight in the centre attacks more
-squares than one on the rim; a pawn is worth more the closer it gets to promoting; a king should
-hide in the middlegame and walk to the centre in the endgame. A table per kind of piece holds all
-of this in one number a square, with the piece's material value folded in.</p>
-
-<p>The last example shows why one table is not enough: the right square for a piece changes as the
-game goes on. So PeSTO has two tables for each kind of piece, one for the middlegame and one for the
-endgame, and blends them by how much material is left on the board. This blend is called a tapered
-evaluation.</p>
-
-<h2>The idea</h2>
-
-<p>The game phase counts the pieces still on the board, each weighted by how much it marks a
-middlegame: 1 for a knight or a bishop, 2 for a rook, 4 for a queen, 0 for pawns and kings. The
-starting position has phase 24; a position with kings and pawns only has phase 0. A promotion can
-push the count past 24, so it is capped there.</p>
-
-<pre><code>mg ← 0, eg ← 0, phase ← 0
-for each piece on the board:
-    sign ← +1 if the piece is White's, -1 if Black's
-    mg ← mg + sign × middlegame_table[piece][square]
-    eg ← eg + sign × endgame_table[piece][square]
-    phase ← phase + phase_weight[piece]
-phase ← min(phase, 24)
-score ← (mg × phase + eg × (24 - phase)) / 24
-return score if White is to move, else -score</code></pre>
-
-<p>The score is in centipawns, from the side to move's point of view. Black's pieces read the same
-tables with the board turned upside down, so one set of tables serves both sides.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>The numbers are tuned, not chosen by hand:</strong> twelve tables of 64 values and
-  twelve material values, fitted together to game results. Changing one value by intuition usually
-  makes the whole weaker.</li>
-  <li><strong>Material is folded into the tables:</strong> a piece's value on a square is its
-  material plus its square's bonus, in each phase. A pawn is worth less in the middlegame than in
-  the endgame, a queen more.</li>
-  <li><strong>The square's orientation:</strong> tables are usually printed with a8 first and h1
-  last, as a board is drawn. A program that numbers its squares from a1 must flip the index for
-  White, or every piece reads the wrong square.</li>
-  <li><strong>What it cannot see:</strong> each piece is scored alone, so threats, pawn structure,
-  king safety and mobility are missing. That is why it is a fixed, modest yardstick, and why
-  Fattorini's networks replace it.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

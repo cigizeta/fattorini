@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Quiescence search - Fattorini</title>
-  <meta name="description" content="Quiescence search: resolving captures before trusting an evaluation.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,53 +42,12 @@
 
 <h1>Quiescence search</h1>
 
-<p class="lead">When the main search reaches its depth, it does not evaluate at once. Quiescence
-search first plays out the captures, and only evaluates positions where nothing is hanging.</p>
-
-<h2>Why it works</h2>
-
-<p>An evaluation judges a still picture. Stopped in the middle of an exchange, with a queen just
-taken and the recapture not yet made, it sees a side a queen up that is about to get it back. The
-main search would then choose its moves by such illusions: the horizon effect. Searching captures
-only, until none is worth making, gives the evaluation quiet positions to judge.</p>
-
-<p>The side to move is never forced to capture, so it may "stand pat": take the evaluation as it is.
-That is what makes the search end: a capture is searched only if it might do better than standing
-pat.</p>
-
-<h2>The idea</h2>
-
-<pre><code>quiescence(position, alpha, beta):
-    if in check:
-        search every legal move; no standing pat      (no moves: mated)
-    stand_pat ← evaluate(position)
-    if stand_pat ≥ beta: return stand_pat
-    alpha ← max(alpha, stand_pat)
-    for each capture or promotion, best victim first:
-        skip it if static exchange says it loses more than a margin
-        skip it if even winning the victim cannot reach alpha     delta pruning
-        score ← -quiescence(child, -beta, -alpha)
-        update best and alpha; stop at a cutoff
-    return best</code></pre>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>A cap on ordinary captures:</strong> after two captures have been tried at a node
-  without a cutoff, further ones are skipped, except recaptures on the last move's square and
-  promotions. Captures come best first, so the later ones rarely matter.</li>
-  <li><strong>In check, everything:</strong> a check must be answered, and the answer may be quiet,
-  so a node in check searches every move, or finds the mate.</li>
-  <li><strong>Delta pruning's margin</strong> is a tuned constant: a capture is skipped when the
-  stand pat plus the victim's value plus the margin is still below alpha.</li>
-  <li><strong>The table helps here too:</strong> quiescence reads and writes the
-  <a href="transposition-table.html">transposition table</a> like the main search.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

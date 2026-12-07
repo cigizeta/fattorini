@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>The accumulator - Fattorini</title>
-  <meta name="description" content="The accumulator: a network's sparse first layer, updated move by move, one copy per side.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,85 +42,12 @@
 
 <h1>The accumulator</h1>
 
-<p class="lead">The accumulator is the output of a network's first layer, kept up to date as moves
-are made instead of computed afresh at every position. It is what makes a large network fast enough
-for a search that visits millions of positions a second.</p>
-
-<h2>Why it works</h2>
-
-<p>The first layer reads tens of thousands of inputs, each 0 or 1: is this piece on this square,
-does this piece attack that one. In any position only a few dozen are 1, and a move changes only a
-handful of them. A layer's output is a sum of weight columns, one for each input that is 1, so when
-an input turns on its column is added, and when it turns off its column is subtracted. A move costs
-a few column additions instead of a full sum over every piece.</p>
-
-<p>Fattorini keeps two accumulators, one from each side's point of view, since a network's inputs
-are seen from the side whose turn it is. At evaluation both are read: the side to move's first, the
-other's second.</p>
-
-<h2>The idea</h2>
-
-<pre><code>accumulator[side] ← bias
-for each input that is 1, seen from side:
-    accumulator[side] ← accumulator[side] + column[input]
-
-on a move, for each side:
-    for each input the move turned off: subtract its column
-    for each input the move turned on:  add its column</code></pre>
-
-<p>The search keeps one pair of accumulators per ply. Making a move writes the child's pair from the
-parent's; taking it back is free, since the parent's pair is still there.</p>
-
-<h2>How a network is written</h2>
-
-<p>Networks are usually written as a chain of layer widths, <code>N -&gt; 512 -&gt; 16 -&gt; 32
--&gt; 1</code>. For the first layer that is misleading: it reads as a matrix multiplication over
-all <code>N</code> inputs, when it is a sum of the few inputs that are 1. Fattorini writes every
-network as:</p>
-
-<pre><code>(N +&gt; 512) * 2 -&gt; 16 -&gt; 32 -&gt; 1</code></pre>
-
-<ul>
-  <li><strong><code>+&gt;</code></strong> is the accumulator: a table of <code>N</code> inputs'
-  weights, those of the inputs that are 1 summed into 512 values, and updated move by move.</li>
-  <li><strong><code>* 2</code></strong>, outside the parentheses: the same table for each side, the
-  two accumulators joined before the next layer reads them.</li>
-  <li><strong><code>-&gt;</code></strong> is a dense layer, a true matrix multiplication, every
-  input times every weight.</li>
-  <li><strong><code>N[k]</code></strong> adds the inputs that are 1 in a position,
-  <code>k</code>, when it matters: an evaluation's cost follows <code>k</code>, not
-  <code>N</code>.</li>
-</ul>
-
-<p>So <code>N</code> can grow, with finer inputs, at almost no cost to an evaluation: it costs the
-table's memory, and its training's time. Fattorini's network, for one, is
-<code>(65,452 +&gt; 512) * 2 -&gt; 16 -&gt; 32 -&gt; 1</code>.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Some changes cannot be made incrementally.</strong> When the inputs depend on the king's
-  square, a king move can change every input of its side; that side's accumulator is then rebuilt
-  from scratch.</li>
-  <li><strong>Threats are updated too.</strong> Which pieces attack which can change all along a
-  line after a move. The engine works out the <a href="threat-inputs.html">threat inputs</a> a move
-  turned on and off, and updates the same accumulator with them. A move changes many more threat
-  inputs than piece inputs, so their columns are most of an update's cost.</li>
-  <li><strong>Memory, not arithmetic, sets the speed.</strong> A halfk network's table is
-  <code>(65,452 +&gt; 512)</code>, tens of megabytes, far larger than any cache, so an update
-  mostly waits for its columns to arrive. Storing the threat columns in 8 bits halves those loads
-  (<a href="quantization.html">quantization</a>).</li>
-  <li><strong>Rebuilds are cached.</strong> When a king move forces a rebuild, the engine starts
-  from the piece sums it last built for that king bucket and applies only the pieces that differ;
-  the threat inputs are then found and added afresh.</li>
-  <li><strong>Exactness:</strong> in integers, an updated accumulator must equal a fresh one, to the
-  last bit. A test comparing the two over many moves catches any update that is missed or doubled.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-12-05.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

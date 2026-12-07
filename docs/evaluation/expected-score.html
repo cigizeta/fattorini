@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Expected score, expected value and centipawns - Fattorini</title>
-  <meta name="description" content="Converting between expected score, expected value and centipawns, on Elo's scale.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,51 +42,12 @@
 
 <h1>Expected score, expected value and centipawns</h1>
 
-<p class="lead">A position's worth can be told in three ways: the <strong>expected score</strong>,
-from 0 to 1, the points the side to move should get, a draw counting half; the <strong>expected
-value</strong>, from -1 to 1, a win counting +1 and a loss -1; and <strong>centipawns</strong>, the
-unit a search adds and compares. This page converts between them.</p>
-
-<h2>Why it works</h2>
-
-<p>A network is trained on game results, which are scores, but a search needs a number without
-bounds, where one more pawn is always worth something. A sigmoid curve links the two: centipawns
-stretch out to any size, the expected score flattens toward 0 and 1 as a game becomes decided.</p>
-
-<p>Fattorini picks the curve's stretch, <code>S</code>, so that its centipawns read on Elo's scale.
-Elo gives a player rated <code>D</code> points above the opponent an expected score of
-<code>1 / (1 + 10^(-D/400))</code>; with <code>S = 400 / ln 10</code>, about 173.7, the network's
-formula is the same one, so a position worth <code>x</code> centipawns is worth what an Elo advantage
-of <code>x</code> is worth.</p>
-
-<h2>The idea</h2>
-
-<pre><code>S = 400 / ln 10                                  about 173.7
-
-expected_score  = 1 / (1 + exp(-cp / S))
-expected_value  = 2 × expected_score - 1         = tanh(cp / (2 S))
-cp              = S × ln(expected_score / (1 - expected_score))</code></pre>
-
-<p>The network outputs <code>cp</code> directly, and training compares its expected score with the
-label's. The two ranges never mix: the expected value is always <code>2 × expected score - 1</code>.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>A network's centipawns are its own:</strong> they follow the data it learned, not a
-  pawn's material value. In Fattorini's networks a pawn is worth much less than 100 of them: see
-  <a href="../tuning/pawn-scale.html">the pawn scale</a>.</li>
-  <li><strong>What a GUI shows:</strong> people expect larger numbers for decided positions than
-  Elo's scale gives. Fattorini shows the GUI a different reading of the same expected value, with
-  matching slope near 0: <code>90 × tan(1.5637 × expected value)</code>. The search never uses it.</li>
-  <li><strong>Never "score" alone:</strong> centipawns are a score too, so this site always says
-  which of the three it means.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

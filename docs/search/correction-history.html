@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Correction history - Fattorini</title>
-  <meta name="description" content="Correction history: adjusting the static evaluation by what searches found before.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,55 +42,12 @@
 
 <h1>Correction history</h1>
 
-<p class="lead">The correction history remembers how far the search's results have differed from the
-static evaluation in similar positions, and adds that difference to the evaluation next time.
-"Similar" means sharing a pawn structure, or one side's pieces.</p>
-
-<h2>Why it works</h2>
-
-<p>An evaluation makes the same mistake in positions that look alike: if it overrates a certain pawn
-structure in one line, it overrates it in the next. The search finds out each time, by looking ahead.
-Recording the error by structure lets the search correct the evaluation before it looks ahead, which
-makes every decision based on the static evaluation, such as <a href="pruning.html">pruning</a>,
-more accurate.</p>
-
-<h2>The idea</h2>
-
-<p>Three tables, each indexed by a hash of part of the position and by the side to move: the pawns of
-both sides, White's other pieces, Black's other pieces.</p>
-
-<pre><code>corrected_eval(position):
-    c ← average of the three tables' entries for this position
-    return evaluate(position) + clamp(c, -cap, cap)
-
-after searching a node to depth d with result score:
-    if score tells more than its bound allows the static evaluation:
-        error ← clamp(score - static_eval, -2 cap, 2 cap)
-        w ← min(d, 8)
-        for each of the three entries:
-            entry ← entry + (error - entry) × w / 16</code></pre>
-
-<p>Each entry is a running average of the errors, a deeper search moving it further: at depth 8 or
-more, halfway toward the new error.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>The cap</strong> limits a correction to about a pawn, a tuned constant, so a run of
-  unusual positions cannot distort the evaluation far.</li>
-  <li><strong>Only when the bound informs:</strong> a score that is only an upper bound says nothing
-  if it is above the static evaluation, and a lower bound nothing if below; such results are not
-  recorded.</li>
-  <li><strong>Fine steps:</strong> entries are stored in fractions of the unit, so a small error
-  still moves them; rounding to whole units once made the search behave differently with each unit
-  of the network.</li>
-  <li><strong>Small tables:</strong> 16,384 entries each; collisions only blur the average.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

@@ -122,6 +122,9 @@ and is never published, to reconsider when the builders merge.
   brought to the released architecture, the opening paragraph up to date.
 - **Every page of `docs/` checked against the code** (the developer, 2026-12-06): the homepage's
   "Inside" describes the released engine, the halfk network and the threat inputs included.
+- **`docs/` complete, with an overview, before anything reaches main** (the developer,
+  2026-12-07): the Introduction and Board chapters written (fattorini-intro-chapters.md), then
+  read by the developer with every other page (docs-editing.md).
 - **Fill in `RELEASE-NOTES.md`'s blanks** (`<ESTIMATE>`, `<GAIN ± ERROR>`) from the gauntlet, the
   same figures as the README's.
 - **Say what ships:** the README and `RELEASE-NOTES.md` name the network plainly.

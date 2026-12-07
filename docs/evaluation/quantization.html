@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Quantization - Fattorini</title>
-  <meta name="description" content="Quantization: integer weights and vector instructions for fast network inference.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,58 +42,12 @@
 
 <h1>Quantization</h1>
 
-<p class="lead">A network is trained with real numbers but evaluated with small integers. Each weight
-is multiplied by a fixed scale and rounded, so the engine can use the processor's vector
-instructions, which handle many small integers in one step.</p>
-
-<h2>Why it works</h2>
-
-<p>An AVX2 register holds 8 floating-point numbers, or 16 integers of 16 bits, or 32 of 8 bits. The
-smaller the numbers, the more of them each instruction processes, and evaluation is mostly the same
-multiply-and-add repeated thousands of times. A network's weights are small and its answer need not
-be exact to the last digit, so rounding them costs a few centipawns at most and buys several times
-the speed.</p>
-
-<h2>The idea</h2>
-
-<p>Fattorini quantizes the parts that cost the most:</p>
-
-<ul>
-  <li><strong>The first layer</strong> in 16-bit integers, with 1.0 stored as a whole number
-  <code>Q</code>. The <a href="accumulator.html">accumulator</a> is a sum of these, also 16 bits.</li>
-  <li><strong>The first layer's <a href="threat-inputs.html">threat</a> weights</strong> in 8-bit
-  integers, at a fixed scale of 255 for 1.0, widened to 16 bits as they are added. They are most of
-  the table and most of what an update loads, so half the bytes is a real saving: about 15% more
-  nodes a second. Training keeps them within range, so storing them in 8 bits loses nothing.</li>
-  <li><strong>The activations</strong> clipped to 0 .. <code>Q</code>, squared or multiplied in
-  pairs, then shifted down to fit 8 bits without sign, 0 to 127.</li>
-  <li><strong>The first hidden layer's weights</strong> in 8 bits with sign, so that one instruction
-  multiplies 32 activations by 32 weights and adds them in pairs.</li>
-  <li><strong>The last small layers</strong> in floating point, where the work is too little to be
-  worth the trouble.</li>
-</ul>
-
-<pre><code>weight_int ← round(weight × scale)
-...integer arithmetic...
-value ← integer_result / (product of the scales used)</code></pre>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Overflow:</strong> 16 bits hold at most 32,767. A sum of many weights can exceed it
-  unless training keeps them small: see
-  <a href="../training/bounding-the-first-layer.html">bounding the first layer</a>.</li>
-  <li><strong>Saturation in 8 bits:</strong> the instruction that multiplies 8-bit values adds pairs
-  into 16 bits and clamps rather than wraps; activations kept to 0 .. 127 make that clamp
-  impossible.</li>
-  <li><strong>Drift:</strong> the quantized network is checked against the floating-point one on test
-  positions; a mean drift of a centipawn or two is fine, a large one means a scale is wrong.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-12-05.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SPSA - Fattorini</title>
-  <meta name="description" content="SPSA: tuning many search constants at once from game results.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,52 +42,12 @@
 
 <h1>SPSA</h1>
 
-<p class="lead">SPSA, simultaneous perturbation stochastic approximation, tunes many constants at once
-using nothing but game results. Each pair of games plays a slightly raised set of values against a
-slightly lowered one, and every constant moves a little toward whichever side won.</p>
-
-<h2>Why it works</h2>
-
-<p>A search has a dozen margins and thresholds, and the right value of each depends on the others and
-on the network. Tuning them one at a time would take a match per value per constant. SPSA perturbs
-all of them together, each up or down by a random sign. A single pair of games is very noisy, but over
-thousands of pairs the noise averages out, and each constant drifts in the direction that wins more,
-as if each had been tested alone.</p>
-
-<h2>The idea</h2>
-
-<pre><code>theta ← the starting values
-for k ← 1 .. N pairs:
-    Delta ← a random +1 or -1 for each constant
-    c ← the perturbation size, shrinking with k
-    a ← the step size, shrinking with k
-    play one pair of games, colours reversed on one opening:
-        theta + c Delta  against  theta - c Delta
-    r ← the first side's result, from -1 to +1 per game, summed over the pair
-    theta ← theta + a × r × Delta / c
-    clip each value to its range
-the tuned values ← theta</code></pre>
-
-<p>Each constant has its own range and perturbation size, set from its scale: a margin of hundreds of
-units moves by more than a threshold of a few.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Many pairs:</strong> a gain of a few Elo needs tens of thousands of pairs; Fattorini
-  tunes with 32,768 pairs and more, at a fast control on every available machine.</li>
-  <li><strong>Tuned for one network:</strong> the values belong to the network and search they were
-  tuned with. A new network needs a new tune, starting from the last one's values.</li>
-  <li><strong>Search first, time second:</strong> time management depends on how the search behaves,
-  so it is tuned after the search, with the tuned search in place.</li>
-  <li><strong>Values ending where they started</strong> are an answer too: the defaults were already
-  near the optimum.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

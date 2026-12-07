@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Alpha-beta - Fattorini</title>
-  <meta name="description" content="Alpha-beta search: negamax, fail-soft alpha-beta and principal variation search.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,62 +42,12 @@
 
 <h1>Alpha-beta</h1>
 
-<p class="lead">Alpha-beta finds the best move by looking ahead, move by move, and skipping every
-line that cannot change the answer. Fattorini's search is alpha-beta in its negamax form, fail-soft,
-with principal variation search on top.</p>
-
-<h2>Why it works</h2>
-
-<p>Looking ahead means trying every move, then every reply, and so on, a tree that grows by about 35
-times a ply. But once one move is known to be good, another move needs only one strong enough
-reply to show it is worse; the rest of that move's replies can be skipped. With the best moves tried
-first, alpha-beta examines roughly the square root of the full tree, and so searches about twice as
-deep in the same time.</p>
-
-<p><strong>Alpha</strong> is the score the side to move is already sure of; <strong>beta</strong>
-is the score the opponent will not allow. A move scoring at least beta is a cutoff: the opponent
-would never let the game reach this node, so the rest of its moves can be skipped.</p>
-
-<h2>The idea</h2>
-
-<pre><code>search(position, depth, alpha, beta):
-    if depth = 0: return quiescence(position, alpha, beta)
-    best ← -infinity
-    for each move, best first:
-        if it is the first move:
-            score ← -search(child, depth - 1, -beta, -alpha)
-        else:
-            score ← -search(child, depth - 1, -alpha - 1, -alpha)   null window
-            if alpha < score < beta:
-                score ← -search(child, depth - 1, -beta, -alpha)    re-search
-        best ← max(best, score)
-        if score > alpha: alpha ← score
-        if alpha ≥ beta: break                                       cutoff
-    return best</code></pre>
-
-<p><strong>Negamax</strong>: a score is always from the side to move's point of view, so a child's
-score is negated and one function serves both sides. <strong>Fail-soft</strong>: the function
-returns the best score it found even outside the window, a tighter bound for the caller and the
-<a href="transposition-table.html">table</a>. <strong>Principal variation search</strong>: after the
-first move, each move is only tested with a null window, "is it better than alpha, yes or no", which
-is much cheaper; only a move that passes is searched again in full.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Move order is everything:</strong> alpha-beta's savings depend on trying the best move
-  first; see <a href="move-ordering.html">move ordering</a>.</li>
-  <li><strong>The horizon:</strong> at depth 0 the position may be in the middle of an exchange;
-  <a href="quiescence-search.html">quiescence search</a> plays the captures out before
-  evaluating.</li>
-  <li><strong>The principal variation:</strong> the line of best moves is collected as the search
-  returns, so it can be shown and used to order the next iteration.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

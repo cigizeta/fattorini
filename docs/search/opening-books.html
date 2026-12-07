@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Opening books - Fattorini</title>
-  <meta name="description" content="Opening books: lines grown from the initial position and judged by a strong engine's search.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,54 +42,12 @@
 
 <h1>Opening books</h1>
 
-<p class="lead">An opening book is a table of moves to play in the first positions of a game,
-without searching. Fattorini's book is built by search: grown from the initial position, every move
-judged by a strong engine, and only the moves close to the best kept.</p>
-
-<h2>Why it works</h2>
-
-<p>In the opening, a search at game speed sees only a little of what decades of play and analysis
-have found, and spends clock time doing it. A book built offline, with far more time per position,
-gives better moves at no cost on the clock, and varied ones, so opponents cannot prepare one line.</p>
-
-<p>Judging moves by search rather than by game statistics avoids a trap of human game collections: a
-move can score well because strong players chose it in won positions, not because it is good.</p>
-
-<h2>The idea</h2>
-
-<p>The book grows best first, like a shortest-path search over the tree of openings: each position has
-a cost, how much worse its line is than the best line from the start, and the cheapest unexpanded
-position is expanded next.</p>
-
-<pre><code>frontier ← the initial position, cost 0
-while the budget of positions lasts:
-    p ← the frontier's cheapest position
-    score every move of p with a strong engine's search,
-        as an expected score for the side to move
-    for each move m whose expected score is within a threshold of the best:
-        child cost ← cost of p + how much worse m is than the best move,
-                     a loss weighted more than a gain
-        add the child to the frontier, unless it is already decided
-write the kept moves to a book file, weighted by how close each is to the best</code></pre>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>The threshold</strong> sets the book's width: too tight, and only one line survives;
-  too loose, and dubious moves get in.</li>
-  <li><strong>Decided positions are not expanded:</strong> once one side is clearly winning, the
-  opening is over, and the engine can play it.</li>
-  <li><strong>Built in fragments:</strong> each fragment raises the budget and resumes where the last
-  stopped, so a long build survives interruptions.</li>
-  <li><strong>Only for play outside tests:</strong> in testing, both engines start from a fixed set
-  of unbalanced openings instead, so that results compare engines, not books: see
-  <a href="../trials/testing-games.html">testing games</a>.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

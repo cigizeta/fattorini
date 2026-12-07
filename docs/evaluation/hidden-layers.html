@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hidden layers - Fattorini</title>
-  <meta name="description" content="Hidden layers: the small dense layers from a network's first layer to its score.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,44 +42,12 @@
 
 <h1>Hidden layers</h1>
 
-<p class="lead">Between the wide first layer and the single output, a network can have a few small,
-dense layers: every value of one connected to every value of the next. Fattorini's networks go from
-the first layer's activations to 16 values, then 32, then the score.</p>
-
-<h2>Why it works</h2>
-
-<p>A first layer followed straight by the output can only add up what each of its neurons found.
-Hidden layers combine them: a few dozen neurons can each recognize a mix of patterns, such as an
-attack that matters only when the defender's king is exposed. They are tiny next to the first layer,
-so they add little time, yet give the network room for judgments a sum cannot express.</p>
-
-<h2>The idea</h2>
-
-<pre><code>x ← activation of both sides' accumulators     the side to move's first
-h1 ← crelu(W1 × x + b1)                         16 values
-h2 ← crelu(W2 × h1 + b2)                        32 values
-score ← W3 × h2 + b3                            one value</code></pre>
-
-<p>The hidden layers can come in several copies, one picked by the number of pieces on the board:
-an endgame then has weights of its own instead of sharing them with the opening. Only the picked
-copy is computed, so the cost stays that of one.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Small on purpose:</strong> 16 and 32 are enough to help and small enough to stay
-  cheap. Their cost is dominated by the first hidden layer, which reads every activation.</li>
-  <li><strong>Sparse input:</strong> many activations are 0, clipped, so the first hidden layer could
-  skip them; whether skipping is faster than computing them all depends on the hardware and has to be
-  measured.</li>
-  <li><strong>Copies need data:</strong> each copy of the hidden layers learns only from positions
-  with its number of pieces, so copies are kept few, and the first layer stays shared by all.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

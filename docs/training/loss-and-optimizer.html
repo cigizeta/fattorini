@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Loss and optimizer - Fattorini</title>
-  <meta name="description" content="Loss and optimizer: cross-entropy on the expected score, AdamW and warmup.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,55 +42,12 @@
 
 <h1>Loss and optimizer</h1>
 
-<p class="lead">The loss measures how far a network's answers are from the labels; the optimizer
-nudges every weight to make it smaller, a batch of positions at a time. Fattorini uses cross-entropy
-on the expected score and AdamW, with a short warmup.</p>
-
-<h2>Why it works</h2>
-
-<p>The network outputs centipawns, but the label is an
-<a href="../evaluation/expected-score.html">expected score</a>, a probability. Comparing them as
-probabilities gives each error its proper weight: mistaking a +50 position for +150 changes the
-expected score a lot, while mistaking +1500 for +2500 hardly changes it, as both are won. A loss on
-raw centipawns would chase the second error as hard as the first.</p>
-
-<p>Cross-entropy is the natural measure between two probabilities. It is smallest when the network's
-expected score equals the label's, and it is never zero unless the label is exactly 0 or 1, so the
-number itself is compared only between runs on the same data.</p>
-
-<h2>The idea</h2>
-
-<pre><code>p ← 1 / (1 + exp(-network(position) / S))      the network's expected score
-t ← (label + 1) / 2                             the label's expected score
-loss ← -( t × ln p + (1 - t) × ln(1 - p) )      averaged over a batch
-
-AdamW, each step:
-    g ← gradient of the batch's loss
-    m ← 0.9 m + 0.1 g                            a running mean of g
-    v ← 0.999 v + 0.001 g²                       a running mean of g²
-    w ← w - rate × ( m / (√v + ε) + decay × w )</code></pre>
-
-<p>AdamW gives each weight its own step size, large for weights with small, steady gradients and
-small for noisy ones, which suits a first layer where some inputs are seen in every batch and others
-once in a thousand. The rate itself starts small and ramps up over the first steps, a warmup, while
-the running means are still unreliable.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>The learning rate</strong> matters most: see
-  <a href="training-budget.html">a fixed training budget</a> for how it falls.</li>
-  <li><strong>Batch size:</strong> Fattorini uses 8,192 positions a batch, enough to keep the GPU
-  busy; a larger batch takes fewer steps over the same data.</li>
-  <li><strong>Train and test loss together:</strong> training loss alone always falls. A test loss on
-  positions never trained on that stops falling, or rises, shows the network learning its data
-  rather than chess.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

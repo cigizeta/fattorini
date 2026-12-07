@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Threat inputs - Fattorini</title>
-  <meta name="description" content="Threat inputs: which pieces attack which, as network inputs.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,70 +42,12 @@
 
 <h1>Threat inputs</h1>
 
-<p class="lead">Threat inputs tell the network which pieces attack which: one input for each
-attacking piece, attacked piece and pair of squares, 1 when that attack is on the board.</p>
-
-<h2>Why it works</h2>
-
-<p><a href="piece-square-inputs.html">Piece-square inputs</a> say where everything is, but not what
-it does. Whether a queen is attacked, a knight is hanging or a rook pins nothing, a network fed only
-placements must work out from scratch in its hidden layers, which are small. Telling it directly is
-cheap: a position has few attacks on enemy pieces, so few threat inputs are 1, and the first layer
-can give each one a weight of its own.</p>
-
-<h2>The idea</h2>
-
-<p>Fattorini uses Stockfish's set of threat inputs, 59,808 of them. An input names the attacking
-piece (its colour and type), the attacked piece, and both squares. Attacks on one's own pieces count
-as well as attacks on the opponent's: a defended piece is an input too.</p>
-
-<pre><code>threats(perspective):
-    for each piece a on the board, but the kings:
-        for each piece t that a attacks, but the kings:
-            if t's type is among a's targets, and the pair is not a repeat:
-                turn on input (a's colour and type, t's colour and type, a's square, t's square)</code></pre>
-
-<p>Not every attack is an input. Those that change often and tell little are left out:</p>
-
-<ul>
-  <li><strong>A pawn</strong> targets knights and rooks.</li>
-  <li><strong>A knight or a queen</strong> targets pawns, knights, bishops, rooks and queens.</li>
-  <li><strong>A bishop or a rook</strong> targets pawns, knights, bishops and rooks.</li>
-  <li><strong>A king</strong> targets nothing.</li>
-</ul>
-
-<p>No piece's attack on a king is an input either. When two pieces of the same type attack each
-other, as two rooks on one file, the pair is one input, not two. As with the other inputs, colours
-and squares are seen from the side whose accumulator it is, so "my knight attacks their rook" and
-"their knight attacks my rook" are separate inputs.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Updated move by move:</strong> a move can create or remove attacks anywhere along a
-  line, so the engine works out which threat inputs it turned on and off, the sliders it uncovers or
-  blocks included, and updates the <a href="accumulator.html">accumulator</a> with them as it does
-  the piece inputs.</li>
-  <li><strong>Fewer inputs, faster updates:</strong> an earlier set counted every attack, 90,384
-  inputs. Dropping the kings, most pawn attacks and the repeated pairs means fewer inputs change on a
-  move, and the search runs 5.6% more nodes a second. Whether the network loses anything is for
-  training and games to say.</li>
-  <li><strong>Unused inputs:</strong> the index reserves both directions of a same-type pair and
-  uses one, so 6,496 inputs are never 1. They cost memory, never time.</li>
-  <li><strong>Factorized in training:</strong> each typed input shares a weight with every input of
-  the same two colours and squares, whatever the types; see
-  <a href="factorization.html">factorization</a>.</li>
-  <li><strong>Stored in 8 bits:</strong> the threat weights are many and scattered in memory, so
-  they are kept as 8-bit integers to halve what an update loads; see
-  <a href="quantization.html">quantization</a>.</li>
-  <li><strong>What is left out:</strong> no pins, no x-rays through a piece, no attacks on empty
-  squares or near the king.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-12-05.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

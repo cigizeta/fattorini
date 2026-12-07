@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Testing games - Fattorini</title>
-  <meta name="description" content="Testing games: unbalanced starting positions, colour-reversed pairs, adjudication.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,50 +42,12 @@
 
 <h1>Testing games</h1>
 
-<p class="lead">Every change to Fattorini is judged by games between two versions of the engine. To
-make those games measure the change and nothing else, each starts from an unbalanced opening, and each
-opening is played twice, with colours reversed.</p>
-
-<h2>Why it works</h2>
-
-<p>Two strong engines from the initial position draw most of their games, and a draw says nothing
-about which is stronger. Openings where one side already has a clear but not decisive edge make
-decisive games common again: the favoured side tries to win, the other to hold, and the stronger
-engine does each better. Fattorini uses a published book of such openings, built for engine
-testing.</p>
-
-<p>Playing each opening twice, once with each engine on each side, cancels the opening's own edge: a
-pair measures which engine handles the same position better, from both sides.</p>
-
-<h2>The idea</h2>
-
-<pre><code>for each opening from the book, in random order:
-    game 1: engine A plays White, engine B Black
-    game 2: engine B plays White, engine A Black
-    the pair's result: A's points over its two games
-play the games out to the end, both engines with the same
-    control: a fixed depth, or a clock</code></pre>
-
-<p>A pair, not a game, is the unit every later statistic uses: its two games share an opening and are
-not independent.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Fixed depth or clock:</strong> at a fixed depth both engines search the same number of
-  plies, which measures the evaluation alone; on the clock, speed counts too. A change that slows
-  the engine can win at depth and lose on the clock, so both are played.</li>
-  <li><strong>No adjudication:</strong> games are played to their end, by the rules, with no early
-  verdict from an evaluation; long self-play runs may stop a game once an endgame tablebase knows its
-  result.</li>
-  <li><strong>Equal conditions:</strong> both sides of a comparison run on the same idle machine, the
-  same hash size and threads, so that only the change differs.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>

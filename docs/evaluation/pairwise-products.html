@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pairwise products - Fattorini</title>
-  <meta name="description" content="Pairwise products: halves of a network's first layer multiplied together.">
+  <meta name="description" content="TO BE FILLED">
   <link rel="icon" href="../logo/logo-light-small.svg" media="(prefers-color-scheme: light)">
   <link rel="icon" href="../logo/logo-dark-small.svg" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="../style.css">
@@ -42,44 +42,12 @@
 
 <h1>Pairwise products</h1>
 
-<p class="lead">A pairwise activation splits each side's first-layer output into two halves and
-multiplies them lane by lane: the first value of one half by the first of the other, and so on. The
-next layer reads half as many values, each a product of two.</p>
-
-<h2>Why it works</h2>
-
-<p>A product is large only when both of its factors are: it works as an "and". One half of the layer
-can learn a pattern, the other a condition on it, and the product passes the pattern on only when the
-condition holds. <a href="clipped-relu.html">Squared clipped ReLU</a> multiplies each value by
-itself; pairwise multiplies two different values, so each product can carry more information.</p>
-
-<p>It also halves the next layer's work, which matters when the first layer is wide: the cost of the
-layer after it grows with the number of values it reads.</p>
-
-<h2>The idea</h2>
-
-<pre><code>for each side's accumulator a of width n:
-    for i in 0 .. n/2:
-        out[i] ← crelu(a[i]) × crelu(a[i + n/2])</code></pre>
-
-<p>The two sides' outputs are then joined, the side to move's first, as with any activation.</p>
-
-<h2>Parameters and pitfalls</h2>
-
-<ul>
-  <li><strong>Width matters more:</strong> half as many values reach the next layer, so a pairwise
-  network needs a wider first layer to carry as much as a squared one. At small widths it falls
-  behind.</li>
-  <li><strong>More zeros:</strong> a product is 0 whenever either factor is clipped to 0, so more
-  of the next layer's inputs are 0 than with a square.</li>
-  <li><strong>A speed trade:</strong> what it saves is time, not accuracy; whether it pays is
-  settled by games at equal time, not by its training loss.</li>
-</ul>
+<p>TO BE FILLED</p>
 
 </main>
 
 <footer class="site-footer">
-  Last revised 2026-11-30.
+  Last revised 2026-12-07.
 </footer>
 
 </body>
