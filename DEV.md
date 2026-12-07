@@ -435,10 +435,13 @@ without a search (the counts by budget, and how many of them would still need on
 
 ## The site
 
-The site, its EPUB and its PDF are one Quarto book, written in Markdown in `docs/` and only there:
-nothing rendered is committed. `docs/_quarto.yml` is the table of contents, one part a chapter and
-its pages in reading order; `docs/index.md` is the opening page. A page is
-`docs/<folder>/<page>.md`, opening with its title and its one-line description:
+The site, its EPUB and its PDF are written in Markdown in `docs/` and only there: nothing rendered
+is committed. Quarto renders them under two profiles: `website` (`docs/_quarto-website.yml`, into
+`docs/_site/`) and `book` (`docs/_quarto-book.yml`, the EPUB and the PDF into `docs/_book/`);
+`docs/_quarto.yml` holds what both share. The book's chapter list is the one list of the pages in
+reading order: the site's trail above each title (`docs/nav.lua`) reads it, and the homepage's
+contents in `docs/index.md` follow it by hand. A page is `docs/<folder>/<page>.md`, opening with its
+title and its one-line description (kept as the page's meta description, not shown):
 
 ```markdown
 ---
@@ -451,14 +454,28 @@ The page's text, in Markdown.
 ![The search tree.](tree.svg)
 ```
 
-A diagram is an SVG file beside its page, drawn in colours that read on both the light and the dark
-theme. Quarto is installed once on each machine that renders (`winget install Posit.Quarto`). To
-render everything into `docs/_book/` (the site, `fattorini.epub`, and `fattorini.pdf` by Typst,
-never LaTeX), then open `docs/_book/index.html`:
+A new page is added in three places: its file, the book's chapter list, and the homepage's
+contents. A diagram is an SVG file beside its page, drawn in the light theme's colours. Quarto is
+installed once on each machine that renders (`winget install Posit.Quarto`). To render the site
+into `docs/_site/` and the EPUB and the PDF (Typst, never LaTeX) into `docs/_book/`, then open
+`docs/_site/index.html`:
 
 ```bash
 ./bin/site
 ```
+
+The site alone, faster:
+
+```bash
+./bin/site --site
+```
+
+The look, all in `docs/theme-light.scss` over Quarto's `cosmo`: light only, in the logo's palette;
+a pinned green bar holding only the logo and the name, leading home; no search, no menu, nothing
+hidden, one layout at every width; the homepage's own links (Download, Source, Author, in
+`docs/_links.html`) at its top right, the only links marked as leaving the site; a small trail
+above each page's title; `[Top]` at the right of each section heading (`docs/top-links.lua`); the
+footer's "Last revised" right after the text, aligned with the logo.
 
 While writing, a live preview that reloads on every save:
 
@@ -467,7 +484,7 @@ quarto preview docs
 ```
 
 `bin/site` refuses an em or en dash before rendering. On every push to main, the `site` workflow
-renders the same way on Windows and deploys the site to GitHub Pages, whose source is "GitHub
+renders the site (`bin/site --site`) on Windows and deploys `docs/_site/` to GitHub Pages, whose source is "GitHub
 Actions" in the repository's settings.
 
 ## Releases

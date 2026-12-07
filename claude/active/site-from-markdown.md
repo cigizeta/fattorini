@@ -1,5 +1,8 @@
 # The site, the EPUB and the PDF from Markdown, by Quarto (design, 2026-12-07)
 
+**Revised the same day:** the sections "The project" and "The look" below describe the first, book
+only design. What was built instead is under "As built", at the end; the rest stands.
+
 The developer writes the site's pages (docs-editing.md), and writing prose in HTML is clumsy. The
 pages move to Markdown, and every output is generated, never committed: **one source of truth**
 (the developer, 2026-12-07). From the same Markdown, three outputs: **the website, an EPUB and a
@@ -62,6 +65,38 @@ both the light and the dark background.
    Proposed: not yet; the site's downloads are enough until the pages are written.
 3. **Citations:** a `references.bib` as the companion book planned, or none. Proposed: none until a
    page needs one.
+
+## As built (2026-12-07)
+
+**Two profiles, not one book.** A book's HTML is a sidebar of chapters, which the developer did not
+want; the site became a Quarto website project and the book stayed for the EPUB and the PDF only.
+`_quarto.yml` holds the shared settings and makes `website` the default profile;
+`_quarto-website.yml` renders the site into `_site/`; `_quarto-book.yml` the EPUB and the PDF
+(Typst, the orange-book template, which requires an `author`) into `_book/`. Typst for a book was
+confirmed (open point 1). The book's chapter list is the one list of the pages; the homepage's
+contents follow it by hand.
+
+**The look, each point the developer's, 2026-12-07:**
+
+- A wiki, plain and usable; **light only**, in the logo's palette (the dark theme deleted).
+- **No search, no menu.** A hamburger was tried and dropped: a visitor cannot be counted on to open
+  it, so every target is visible. The green bar is **pinned** and holds only the logo and the name,
+  leading home.
+- **One layout at every width, mobile first:** nothing changes with the screen but the column's
+  width (Quarto's default, at most 800 px).
+- **The homepage:** the large logo, the two leads, then the contents, a heading for each chapter
+  and its pages. Its own links, Download, Source and Author, stand stacked at its top right, below
+  the bar, on the cream (`_links.html`, inserted on the homepage alone by `nav.lua`, on the site only): tried in the bar (crowded on
+  a phone) and in the footer ("the worst place") first. Only these carry Wikipedia's box-and-arrow
+  mark; links in the text stay plain.
+- **A page:** a small trail above the title, "Home > chapter > page", Home and the chapter as
+  ordinary links (`nav.lua`, which writes the title itself, Quarto's title block off). The
+  description is not shown. No previous and next links, no breadcrumb rule, no contents box: tried
+  after the Chess Programming Wiki and Quarto's guide, and dropped.
+- **Section headings:** no anchor symbol; `[Top]` at the right, the brackets muted, as Wikipedia's
+  `[edit]` (`top-links.lua`). A heading reached by a link stops below the pinned bar.
+- **The footer:** "Last revised" and the build's date (`bin/site` passes `revised`), right after
+  the text, under a line, left aligned, at the same inset as the logo (one variable for both).
 
 ## What the dropped converter leaves to undo
 

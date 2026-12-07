@@ -10,3 +10,114 @@ $border-color: #ddd4bf;
 $sidebar-bg: #fffdf7;
 
 /*-- scss:rules --*/
+// The footer right after the page's text. Quarto gives the content a minimum height of the
+// window's, which pushes the footer to the window's bottom edge; this takes it away.
+.quarto-container {
+  min-height: 0 !important;
+}
+// One inset from the window's left edge for both the bar's logo and the footer's text, so the two
+// stand aligned by construction: each takes it as its only left padding.
+$edge-inset: 1rem;
+.navbar {
+  padding-left: 0 !important;
+}
+.navbar .navbar-container {
+  padding-left: $edge-inset !important;
+}
+.navbar .navbar-logo {
+  margin-left: 0 !important;
+}
+.navbar .navbar-brand-container,
+.navbar .navbar-brand {
+  padding-left: 0 !important;
+}
+.nav-footer {
+  padding-left: $edge-inset !important;
+}
+.nav-footer .nav-footer-left {
+  padding-left: 0 !important;
+}
+// The top bar, one layout at every width: the logo and the name alone, on the left, leading home.
+.navbar .navbar-brand-container {
+  margin-left: 0 !important;
+  margin-right: auto !important;
+  height: 3rem;
+  display: flex;
+  align-items: center;
+}
+.navbar .navbar-brand {
+  padding-top: 0;
+  padding-bottom: 0;
+  display: flex;
+  align-items: center;
+}
+.navbar .navbar-logo {
+  height: 2.25rem;
+  max-height: 2.25rem;
+}
+// The links leaving the site (_links.html): below the bar, on the page's cream, at the right.
+.site-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+  padding: 0.5rem 1rem 0;
+  font-size: 0.9rem;
+}
+// A heading reached by a link (as index.html#overview) stops below the pinned bar, not under it.
+// Quarto puts the id on the <section> around the heading, not on the heading itself.
+[id] {
+  scroll-margin-top: 5rem;
+}
+// The "Top" link at the right end of each section heading (top-links.lua).
+h2:has(> .top-link) {
+  display: flex;
+  align-items: baseline;
+}
+// "[Top]" as Wikipedia's "[edit]": muted brackets, the word a link without an underline until
+// pointed at.
+.top-link {
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: rgba($body-color, 0.55);
+}
+.top-link a {
+  text-decoration: none;
+}
+.top-link a:hover {
+  text-decoration: underline;
+}
+// Above the title, the small muted trail; under it, the description (nav.lua).
+.trail {
+  font-size: 0.85rem;
+  color: rgba($body-color, 0.6);
+  margin-top: 1rem;
+}
+h1.page-title {
+  margin-top: 0.25rem;
+}
+// A line above the footer, and its text on the left, never centred.
+.nav-footer {
+  border-top: 1px solid $border-color !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+}
+.nav-footer .nav-footer-left {
+  text-align: left !important;
+  flex: 1 1 auto;
+}
+// The links to the project's own places (_links.html), and only they, carry a small box with an
+// arrow out of it, as on Wikipedia, drawn in the link's own colour; as an inline block it carries no
+// underline of its own. Links in the text stay plain (the developer, 2026-12-07).
+.site-links a::after {
+  content: "";
+  display: inline-block;
+  width: 0.65em;
+  height: 0.65em;
+  margin-left: 0.2em;
+  vertical-align: 0.15em;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1h5v5L9 4 6 7 5 6l3-3z'/%3E%3Cpath d='M1 2h4v1H2v7h7V7h1v4H1z'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1h5v5L9 4 6 7 5 6l3-3z'/%3E%3Cpath d='M1 2h4v1H2v7h7V7h1v4H1z'/%3E%3C/svg%3E") no-repeat center / contain;
+}

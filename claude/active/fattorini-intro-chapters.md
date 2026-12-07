@@ -1,5 +1,11 @@
 # Task: add the Introduction and Board chapters to the Fattorini docs
 
+**Superseded in part (the developer, 2026-12-07):** the Introduction became the **Overview**
+chapter, four pages (`docs/overview/`: chess-engine, choosing-a-move, improving,
+fattorini-in-brief), and no Board chapter was added. The developer writes every page
+(docs-editing.md); the per-page notes below are background, not text to use. The site's build and
+look are in site-from-markdown.md.
+
 ## Context
 
 `docs/` is the source of Fattorini's documentation site: a "mini Chess Programming Wiki"

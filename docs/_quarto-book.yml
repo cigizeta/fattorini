@@ -1,0 +1,74 @@
+# The EPUB and the PDF: a Quarto book over the same pages as the site, the PDF by Typst, never
+# LaTeX. Rendered with `--profile book` (`bin/site`).
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Fattorini"
+  # Required: Typst's book template prints it on the title page and fails without it.
+  author: "Calogero Zarba"
+  cover-image: logo/logo-light-large.svg
+  chapters:
+    - index.md
+    - part: "Overview"
+      chapters:
+        - overview/chess-engine.md
+        - overview/choosing-a-move.md
+        - overview/improving.md
+        - overview/fattorini-in-brief.md
+    - part: "Evaluation"
+      chapters:
+        - evaluation/pesto.md
+        - evaluation/accumulator.md
+        - evaluation/piece-square-inputs.md
+        - evaluation/king-relative-inputs.md
+        - evaluation/threat-inputs.md
+        - evaluation/factorization.md
+        - evaluation/clipped-relu.md
+        - evaluation/pairwise-products.md
+        - evaluation/hidden-layers.md
+        - evaluation/quantization.md
+        - evaluation/expected-score.md
+    - part: "Training"
+      chapters:
+        - training/lc0-data.md
+        - training/labels.md
+        - training/lambda-polyline.md
+        - training/loss-and-optimizer.md
+        - training/training-budget.md
+        - training/bounding-the-first-layer.md
+    - part: "Search"
+      chapters:
+        - search/terminal-positions.md
+        - search/alpha-beta.md
+        - search/iterative-deepening.md
+        - search/transposition-table.md
+        - search/quiescence-search.md
+        - search/static-exchange-evaluation.md
+        - search/move-ordering.md
+        - search/history-heuristics.md
+        - search/correction-history.md
+        - search/pruning.md
+        - search/null-move-pruning.md
+        - search/reductions-and-extensions.md
+        - search/lazy-smp.md
+        - search/endgame-tablebases.md
+        - search/time-management.md
+        - search/opening-books.md
+    - part: "Tuning"
+      chapters:
+        - tuning/spsa.md
+        - tuning/pawn-scale.md
+    - part: "Trials"
+      chapters:
+        - trials/testing-games.md
+        - trials/elo.md
+        - trials/sequential-testing.md
+        - trials/round-robin-and-gate.md
+
+format:
+  epub:
+    toc: true
+  typst:
+    toc: true

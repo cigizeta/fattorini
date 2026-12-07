@@ -1,4 +1,9 @@
-# Fattorini {.unnumbered}
+---
+pagetitle: Fattorini
+toc: false
+---
+
+![](logo/logo-light-large.svg){fig-alt="Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock" fig-align="center" width="240"}
 
 Fattorini is a chess engine named after Antonio Fattorini, an Italian
 immigrant to Yorkshire whose
@@ -9,3 +14,64 @@ limited compute budget.
 The pages below explain the techniques Fattorini uses:
 how its network judges a position, how that network is trained, how its search chooses a move,
 and how the engine is tuned and tested.
+
+## Overview
+
+- [What a chess engine is](overview/chess-engine.md)
+- [How an engine chooses a move](overview/choosing-a-move.md)
+- [How an engine improves](overview/improving.md)
+- [Fattorini in brief](overview/fattorini-in-brief.md)
+
+## Evaluation
+
+- [PeSTO](evaluation/pesto.md)
+- [The accumulator](evaluation/accumulator.md)
+- [Piece-square inputs](evaluation/piece-square-inputs.md)
+- [King-relative inputs](evaluation/king-relative-inputs.md)
+- [Threat inputs](evaluation/threat-inputs.md)
+- [Factorization](evaluation/factorization.md)
+- [Clipped and squared clipped ReLU](evaluation/clipped-relu.md)
+- [Pairwise products](evaluation/pairwise-products.md)
+- [Hidden layers](evaluation/hidden-layers.md)
+- [Quantization](evaluation/quantization.md)
+- [Expected score, expected value and centipawns](evaluation/expected-score.md)
+
+## Training
+
+- [Lc0's games as data](training/lc0-data.md)
+- [Labels](training/labels.md)
+- [The lambda polyline](training/lambda-polyline.md)
+- [Loss and optimizer](training/loss-and-optimizer.md)
+- [A fixed training budget](training/training-budget.md)
+- [Bounding the first layer](training/bounding-the-first-layer.md)
+
+## Search
+
+- [Terminal positions](search/terminal-positions.md)
+- [Alpha-beta](search/alpha-beta.md)
+- [Iterative deepening](search/iterative-deepening.md)
+- [The transposition table](search/transposition-table.md)
+- [Quiescence search](search/quiescence-search.md)
+- [Static exchange evaluation](search/static-exchange-evaluation.md)
+- [Move ordering](search/move-ordering.md)
+- [History heuristics](search/history-heuristics.md)
+- [Correction history](search/correction-history.md)
+- [Pruning](search/pruning.md)
+- [Null move pruning](search/null-move-pruning.md)
+- [Reductions and extensions](search/reductions-and-extensions.md)
+- [Lazy SMP](search/lazy-smp.md)
+- [Endgame tablebases](search/endgame-tablebases.md)
+- [Time management](search/time-management.md)
+- [Opening books](search/opening-books.md)
+
+## Tuning
+
+- [SPSA](tuning/spsa.md)
+- [The pawn scale](tuning/pawn-scale.md)
+
+## Trials
+
+- [Testing games](trials/testing-games.md)
+- [Elo](trials/elo.md)
+- [Sequential testing](trials/sequential-testing.md)
+- [Round robin and gate](trials/round-robin-and-gate.md)

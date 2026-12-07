@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Renders docs/ with Quarto into docs/_book/: the site, fattorini.epub and fattorini.pdf (by Typst,
-# never LaTeX). Nothing rendered is committed; GitHub Pages gets the site from the `site` workflow
-# on every push to main. Needs Quarto on the PATH (`winget install Posit.Quarto`). Extra arguments
-# go to `quarto render`, as `--to html` for the site alone.
+# Renders docs/ with Quarto: the site into docs/_site/ (the `website` profile), then the EPUB and
+# the PDF into docs/_book/ (the `book` profile, the PDF by Typst, never LaTeX). Nothing rendered is
+# committed; GitHub Pages gets the site from the `site` workflow on every push to main. Needs Quarto
+# on the PATH (`winget install Posit.Quarto`). `--site` renders the site alone.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,4 +14,8 @@ if grep -rn --include='*.md' -e $'—' -e $'–' docs; then
     exit 1
 fi
 
-exec quarto render docs "$@"
+# The footer's "Last revised" is the build's date, in UTC.
+quarto render docs --profile website -M "revised:$(date -u +%F)"
+if [ "${1:-}" != "--site" ]; then
+    quarto render docs --profile book
+fi

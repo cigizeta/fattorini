@@ -26,11 +26,11 @@ jobs:
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Render
         shell: bash
-        run: bin/site
+        run: bin/site --site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/_book
+          path: docs/_site
 
   deploy:
     needs: build

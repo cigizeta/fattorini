@@ -1,0 +1,34 @@
+# The site: a Quarto website, its top bar first the reading path (Overview, Techniques), then what
+# leads off the site (Download, Source, Author).
+project:
+  type: website
+  output-dir: _site
+
+website:
+  title: "Fattorini"
+  site-url: https://cigizeta.github.io/fattorini/
+  favicon: logo/logo-light-small.svg
+  # No search box (the developer, 2026-12-07).
+  search: false
+  navbar:
+    # Always visible: never hidden on scrolling down (the developer, 2026-12-07).
+    pinned: true
+    # The logo and the name alone, leading home; the links leaving the site are below the bar, on
+    # homepage alone (_links.html, inserted by nav.lua).
+    logo: logo/logo-light-small.svg
+  # The build's date, which bin/site passes as `revised`.
+  page-footer:
+    left: "Last revised {{< meta revised >}}."
+
+format:
+  html:
+    # The logo's light palette, cream, deep green and brass; light only (the developer, 2026-12-07).
+    theme: [cosmo, theme-light.scss]
+    toc: false
+    # No link symbol beside a heading (the developer, 2026-12-07).
+    anchor-sections: false
+    # The title written by nav.lua, under its trail, in place of Quarto's title block.
+    title-block-style: none
+    filters:
+      - nav.lua
+      - top-links.lua

@@ -4,6 +4,7 @@
 .fattorini
 
 # Quarto's render of docs/ (bin/site) and its cache: the Markdown is the only source of truth.
+/docs/_site/
 /docs/_book/
 /docs/.quarto/
 
