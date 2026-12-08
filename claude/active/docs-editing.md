@@ -2,10 +2,11 @@
 
 Every page of `docs/` is checked against the code before 2026.12.0 (TODO.md).
 
-**The developer is the writer (2026-12-07):** prose is not source code. Every page's body was
-emptied to its title and a TO BE FILLED mark, Claude's drafts left only in git's history. Claude
-reviews what the developer writes (accuracy against the code, the repository's rules) and does not
-write the pages' prose. The sections below date from when Claude wrote and the developer edited.
+**A collaborative effort (the developer, 2026-12-08):** the developer sets the content, as notes or
+rough prose; Claude puts it into a first form, fixes the English, and drafts on request; the
+developer decides what stays. Who typed a line does not matter. Claude still reviews against the
+code and the repository's rules, and edits a page only when asked. (This replaces the rule of
+2026-12-07, under which the developer alone wrote the prose.)
 
 ## How we work
 
@@ -34,8 +35,9 @@ In order of preference:
    that page to follow this one, never merely because the site covers the term.
 3. **The primary source,** where Wikipedia stops: the paper (DOI or arXiv), the original author's
    write-up, or the code that introduced the technique, pinned to a tag or a commit.
-4. **The Chess Programming Wiki only through the Wayback Machine** (a web.archive.org snapshot),
-   and only when nothing above exists: the site is next to defunct.
+4. **The Chess Programming Wiki,** linked directly (chessprogramming.org, hosted by Lichess; never
+   the Wayback Machine, the developer, 2026-12-08), when nothing above exists: it no longer
+   receives updates.
 5. **No forums or blogs,** unless the post is itself the primary source.
 
 Only a term's first occurrence on a page is linked. Links in the text stay plain: only the
@@ -54,6 +56,17 @@ What the old skeleton got wrong, so as not to repeat it:
   work). A heading states what a section says, never that the technique succeeds.
 - **"The idea"** headed the mechanism, while the idea was in the section before.
 - **A technique's limits had no place** and fell into a list of implementation pitfalls.
+
+## Scope (the developer, 2026-12-08)
+
+The book covers slightly more than Fattorini uses: a technique earns its page for its history
+(Texel tuning) or because a future version will use it. Such a page is not off-topic; one line
+says where Fattorini stands, so the reader does not look for it in the code.
+
+The Evaluation chapter opens on "Evaluation functions", introductory and historical (hand-crafted,
+NNUE, networks for MCTS, no details), then "Hand-crafted evaluation", then the NNUE pages, then
+networks for MCTS (one page for now, its split decided later). Texel tuning opens the Tuning
+chapter, before SPSA.
 
 ## Faults found
 

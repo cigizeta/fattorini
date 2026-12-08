@@ -1,5 +1,5 @@
 ---
-title: PeSTO
+title: Texel tuning
 description: TO BE FILLED
 ---
 

@@ -19,7 +19,8 @@ small-capitals label with its pages indented under it, no bullets (theme-light.s
 
 ### Evaluation
 
-- [PeSTO](evaluation/pesto.md)
+- [Evaluation functions](evaluation/evaluation-functions.md)
+- [Hand-crafted evaluation](evaluation/hand-crafted-evaluation.md)
 - [The accumulator](evaluation/accumulator.md)
 - [Piece-square inputs](evaluation/piece-square-inputs.md)
 - [King-relative inputs](evaluation/king-relative-inputs.md)
@@ -30,6 +31,7 @@ small-capitals label with its pages indented under it, no bullets (theme-light.s
 - [Hidden layers](evaluation/hidden-layers.md)
 - [Quantization](evaluation/quantization.md)
 - [Expected score, expected value and centipawns](evaluation/expected-score.md)
+- [Networks for MCTS](evaluation/networks-for-mcts.md)
 
 ### Training
 
@@ -61,6 +63,7 @@ small-capitals label with its pages indented under it, no bullets (theme-light.s
 
 ### Tuning
 
+- [Texel tuning](tuning/texel-tuning.md)
 - [SPSA](tuning/spsa.md)
 - [The pawn scale](tuning/pawn-scale.md)
 
