@@ -57,10 +57,12 @@ How it was measured:
 
 - **Time control:** CCRL Blitz's 2'+1" on an Intel i7-4770K, scaled to the machine by Stockfish 10's
   `bench`, 2,054 ms on that reference. Here it took 1,052 ms (the official `sf_10` popcnt build,
-  five runs on an idle machine, the bench run alone), so the clock was 1'+0.5". The anchors'
-  ratings come from CCRL 40/15, where 2026.11.0 is rated, though the games were played at the
-  shorter control: engines gain and lose a little relative strength between controls, one more
-  reason to read the figure as an estimate.
+  five runs on an idle machine, the bench run alone), so the clock was 1'+0.5".
+- **Why Blitz, against 40/15 ratings:** the anchors' ratings come from CCRL 40/15, where 2026.11.0
+  is rated, but the games were played at Blitz, because Fattorini is developed on a limited compute
+  budget: at 40/15 the 2,400 games would take about ten times as long. Engines gain and lose a
+  little relative strength between controls, so the figure is an estimate on 40/15's scale, not a
+  40/15 rating.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
   <GAMES AT ONCE> games at once, each pair on its own physical core, every pairing's games
