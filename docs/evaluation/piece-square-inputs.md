@@ -20,4 +20,4 @@ The accumulator therefore has 768 + 12 = 780 rows, and is written
 
 ## What the inputs cannot see
 
-Piece-square inputs have one limit: each feature describes only one piece on one square, never how two pieces interact. The next sections describe richer inputs that let the accumulator see some of these interactions, at the cost of more rows. King-relative inputs capture where each piece stands relative to the perspective's king. Threat inputs capture pairs of pieces attacking or defending each other.
+Piece-square inputs have one limit: each feature describes only one piece on one square, never how two pieces interact. The next chapters describe richer inputs that let the accumulator see some of these interactions, at the cost of more rows. King-relative inputs capture where each piece stands relative to the perspective's king. Threat inputs capture pairs of pieces attacking or defending each other.

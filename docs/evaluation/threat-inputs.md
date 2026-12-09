@@ -25,7 +25,7 @@ When two pieces of the same type attack each other, only one of the two attacks 
 
 Stockfish's selection is about speed. Each row a move changes costs the update a load from memory, and king moves and pawn moves change the most threats. The selection leaves 59,808 rows for each perspective.
 
-With the king-relative inputs of the previous section, the accumulator has 5,644 + 59,808 = 65,452 rows, and is written
+With the king-relative inputs of the previous chapter, the accumulator has 5,644 + 59,808 = 65,452 rows, and is written
 
 ```
 (65,452 +> D) * 2

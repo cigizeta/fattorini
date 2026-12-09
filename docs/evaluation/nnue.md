@@ -44,6 +44,6 @@ which reads, step by step, as the diagram above:
 - `-> H1 -> H2`: the hidden layers, of H1 and H2 numbers, each a matrix multiplication computed with scalar multiplications. Their number and widths are design choices, as D is.
 - `-> 1`: the score.
 
-## Integers
+## Quantization
 
-The network is trained with floating-point numbers, on a GPU. The engine runs it with small integers instead, which a CPU adds and multiplies many at a time, with [SIMD](https://en.wikipedia.org/wiki/Single_instruction,_multiple_data) instructions. Converting the weights from one to the other is quantization.
+The network is trained with floating-point numbers, on a GPU. The engine runs it with small integers instead, which a CPU adds and multiplies many at a time with [SIMD](https://en.wikipedia.org/wiki/Single_instruction,_multiple_data) instructions (single instruction, multiple data): one instruction applies the same operation to many numbers at once, and code written this way is called vectorized. Converting the weights from floating-point numbers to small integers is called quantization.

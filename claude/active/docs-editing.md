@@ -29,6 +29,8 @@ code and the repository's rules, and edits a page only when asked. (This replace
   pieces, not both pieces' color).
 - **Symbols in prose are plain letters** (the developer, 2026-12-09): N, D, 2 × D, never `D` or
   2D; code formatting only for notation quoted as such (`N +> D`, `* 2`).
+- **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
+  of chapters (one page each), each of sections (its headings).
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
   sources say. The accumulator is the first layer, a way to compute; the vector it computes is its
   output. Never "feature transformer".

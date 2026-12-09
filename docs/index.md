@@ -11,8 +11,8 @@ The pages below explain the techniques used by Fattorini, and are written for an
 
 ## Contents {.no-top}
 
-<!-- A printed book's contents: the introduction flush left as front matter, then each chapter a
-small-capitals label with its pages indented under it, no bullets (theme-light.scss). -->
+<!-- A printed book's contents: the introduction flush left as front matter, then each part a
+small-capitals label with its chapters indented under it, no bullets (theme-light.scss). -->
 ::: {.book-contents}
 
 [Introduction](introduction.md)

@@ -178,6 +178,14 @@ Each to confirm the first time it happens:
 
 - **X-rays and pins in the threats, and attacks on one's own pieces:** Fattorini's own experiments,
   on top of the final halfk architecture, one change against it. A design in `claude/active/` first.
+- **The whole head in integers, Stockfish's way (the developer, 2026-12-09):** today the first
+  hidden layer is `i8` and the later layers and the output `f32`, as Reckless does; Stockfish and
+  Gaia (jromang/gaiachess) are integer end to end. One duel against the current head, after this
+  release. Reckless and Gaia also both use pairwise products after the accumulator, not SCReLU.
+- **Every accumulator row in `i8`, Gaia's way (the developer, 2026-12-09):** Gaia stores its piece
+  rows in `i8` as well as its threat rows; ours are `i16`, threats alone `i8`. First check how
+  Reckless (piece rows `i16`, read 2026-12-09) and Stockfish store theirs, then one duel against
+  `i16` piece rows. The sums and outputs stay `i16`.
 - **Width 512 on psq** (psq-threats-screlu-512.md): its state is there.
 - **The transformer track, later** (rotor-transformer.md): not before the NNUEs are its baseline;
   MCTS, PUCT with certainty propagation, a policy head (lc0-policy.md, mcts-nnue.md).
