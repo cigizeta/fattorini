@@ -44,7 +44,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Activation](evaluation/activation.md)
 - [Hidden layers](evaluation/hidden-layers.md)
 - [Quantization](evaluation/quantization.md)
-- [Expected score, expected value, and centipawns](evaluation/expected-score.md)
+- [Expected score and centipawns](evaluation/expected-score.md)
 - [Networks for MCTS](evaluation/networks-for-mcts.md)
 
 ### Training
