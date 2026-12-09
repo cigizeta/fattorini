@@ -60,7 +60,7 @@ How it was measured:
   five runs on an idle machine, the bench run alone), so the clock was 1'+0.5".
 - **Why Blitz, against 40/15 ratings:** the anchors' ratings come from CCRL 40/15, where 2026.11.0
   is rated, but the games were played at Blitz, because Fattorini is developed on a limited compute
-  budget: at 40/15 the 2,400 games would take about ten times as long. Engines gain and lose a
+  budget: full 40/15 games would take too long. Engines gain and lose a
   little relative strength between controls, so the figure is an estimate on 40/15's scale, not a
   40/15 rating.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
