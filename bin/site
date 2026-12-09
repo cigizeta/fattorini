@@ -14,13 +14,22 @@ if grep -rn --include='*.md' --include='*.qmd' -e $'—' -e $'–' docs; then
     exit 1
 fi
 
-# The footer's "Last revised" is the build's date, in UTC.
-quarto render docs --profile website -M "revised:$(date -u +%F)"
+# The edition: the site, the PDF, and the EPUB each show the release's version, Cargo.toml's
+# (`[workspace.package]`), the one a release's tag must match; nothing types it twice.
+VERSION="$(awk '/^\[workspace\.package\]/ { in_package = 1; next } /^\[/ { in_package = 0 }
+    in_package && /^version *=/ { gsub(/[" ]/, "", $0); sub(/^version=/, "", $0); print; exit }' Cargo.toml)"
+if [ -z "$VERSION" ]; then
+    echo "site: no version in Cargo.toml's [workspace.package]" >&2
+    exit 1
+fi
+
+quarto render docs --profile website -M "version:$VERSION"
 if [ "${1:-}" != "--site" ]; then
-    # The EPUB's cover, a PNG rendered from logo/cover.svg (docs/cover.typ), never committed.
-    quarto typst compile docs/cover.typ docs/logo/cover.png --ppi 72
+    # The EPUB's cover, a PNG rendered from logo/cover.svg (docs/cover.typ), never committed; the
+    # version drawn over it.
+    quarto typst compile docs/cover.typ docs/logo/cover.png --ppi 72 --input "version=$VERSION"
     # No generated title page in the EPUB: its cover carries the title and the author. Passed on
     # the command line, which Quarto hands to Pandoc; in YAML Quarto drops the option silently.
     # Pandoc's Typst writer ignores it.
-    quarto render docs --profile book --epub-title-page=false
+    quarto render docs --profile book --epub-title-page=false -M "version:$VERSION"
 fi

@@ -16,9 +16,10 @@ website:
     # The logo and the name alone, leading home; the links leaving the site are below the bar, on
     # homepage alone (_links.html, inserted by nav.lua).
     logo: logo/logo-light-small.svg
-  # The build's date, which bin/site passes as `revised`.
+  # The edition: "Version 2026.12.0", as on the covers, the version bin/site passes (the
+  # developer, 2026-12-09; no "Last revised", meaningless once the site changes only at a release).
   page-footer:
-    left: "Last revised {{< meta revised >}}."
+    left: "Version {{< meta version >}}"
 
 format:
   html:

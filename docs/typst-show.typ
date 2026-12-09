@@ -37,7 +37,9 @@ $endif$
   // tall, centered on the page) and the page's foot: a region from the band's lower edge down to
   // the foot, half the page less 3.75cm tall. Not moved down over a bottom margin: measured on the
   // rendered cover, the region already ends at the page's foot.
-  cover: block(width: 100%, height: 100%, outset: (x: 3cm, top: 3cm, bottom: 2.5cm), fill: rgb("#f4efe2"), context align(bottom, block(width: 100%, height: page.height / 2 - 3.75cm, align(center + horizon, image("logo/logo-light-large.svg", width: 6cm, height: auto, alt: "Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock"))))),
+  // Under the logo, small, the edition: "Version 2026.12.0" (the developer, 2026-12-09),
+  // which bin/site passes as `version`.
+  cover: block(width: 100%, height: 100%, outset: (x: 3cm, top: 3cm, bottom: 2.5cm), fill: rgb("#f4efe2"), context align(bottom, block(width: 100%, height: page.height / 2 - 3.75cm, align(center + horizon, stack(spacing: 0.6cm, image("logo/logo-light-large.svg", width: 6cm, height: auto, alt: "Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock"), text(size: 0.9em, fill: rgb("#24382c"))[$if(version)$Version $version$$endif$]))))),
   cover-background: none,
   heading-style: 1,
   // The text at 12pt, not the template's 10pt, small on a line A4's 15cm wide (the developer,
