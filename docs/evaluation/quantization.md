@@ -2,7 +2,7 @@
 title: Quantization
 ---
 
-A network is trained with floating-point numbers. An engine runs it faster with small integers: vectorized code applies one instruction to a whole register of numbers, and a register holds more small integers than floating-point numbers, 16 or 32 against 8. Quantization converts the trained weights into small integers, at the cost of a little precision.
+A network is trained with floating-point numbers. An engine runs it faster with small integers: vectorized code applies one instruction to a whole register of numbers. A 256-bit register holds 8 floating-point numbers of 32 bits, 16 integers of 16 bits, or 32 integers of 8 bits. Quantization converts the trained weights into small integers, at the cost of a little precision.
 
 ## Scales
 
