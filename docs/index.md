@@ -3,11 +3,24 @@ pagetitle: Fattorini
 toc: false
 ---
 
+<!-- In the EPUB and PDF this page is the Preface (the developer, 2026-12-09): a heading for them
+only, else Quarto names the page after the site's "Contents" below. -->
+::: {.content-visible unless-format="html"}
+# Preface
+:::
+
+<!-- On the site only: the book has the logo on its cover (typst-show.typ, cover-image). -->
+::: {.content-visible when-format="html"}
 ![](logo/logo-light-large.svg){fig-alt="Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock" fig-align="center" width="240"}
+:::
 
 Fattorini is a chess engine named after Antonio Fattorini, an Italian immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons) is credited with making the first chess clock in 1883. Its evaluation networks are trained on a limited compute budget.
 
-The pages below explain the techniques used by Fattorini, and are written for anyone wishing to build an engine of their own.
+What follows explains the techniques used by Fattorini, and is written for anyone wishing to build an engine of their own.
+
+<!-- The site's contents only: the EPUB and PDF have their own, generated, and would list this one
+as a chapter of the book. -->
+:::: {.content-visible when-format="html"}
 
 ## Contents {.no-top}
 
@@ -75,3 +88,5 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Round robin and gate](trials/round-robin-and-gate.md)
 
 :::
+
+::::

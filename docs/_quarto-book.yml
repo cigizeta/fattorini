@@ -6,6 +6,7 @@ project:
 
 book:
   title: "Fattorini"
+  subtitle: "A chess engine, explained"
   # Required: Typst's book template prints it on the title page and fails without it.
   author: "Calogero Zarba"
   cover-image: logo/logo-light-large.svg
@@ -66,8 +67,22 @@ book:
         - trials/sequential-testing.md
         - trials/round-robin-and-gate.md
 
+# Chapters are not numbered, as on the site (the developer, 2026-12-09): the text names chapters,
+# never numbers them, and a chapter added later renumbers nothing. Parts too: unnumbered.typ
+# overrides orange-book's numbering, its parts' included.
 format:
   epub:
     toc: true
+    number-sections: false
   typst:
     toc: true
+    number-sections: false
+    # The template numbers chapters and parts regardless: overridden in the body (unnumbered.typ).
+    include-before-body: unnumbered.typ
+    # The contents come before the body: their part numerals removed from the header.
+    # The contents list parts and chapters only, not sections (the developer, 2026-12-09).
+    toc-depth: 1
+    include-in-header: unnumbered-contents.typ
+    # Chapter titles in a closed box: orange-book's heading-style 1, which only this partial passes.
+    template-partials:
+      - typst-show.typ

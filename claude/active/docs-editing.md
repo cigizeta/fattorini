@@ -54,6 +54,11 @@ Only a term's first occurrence in the book is linked, in the order of the conten
 2026-12-09; it was each page's first). Links in the text stay plain: only the
 homepage's own links (Download, Source, Author) carry the leaving-the-site mark.
 
+No chapter links to another (the developer, 2026-12-09): a link within the book is lost on
+paper, where the PDF's footnotes give only the addresses of links leaving it. A chapter that needs
+another names it in the text, as "the chapter on the accumulator". The homepage's contents, on
+the site only, are the one exception.
+
 ## No template
 
 The pages were drafted on one skeleton: a lead, "Why it works", "The idea", "Parameters and
