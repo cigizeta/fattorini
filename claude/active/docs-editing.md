@@ -24,6 +24,10 @@ code and the repository's rules, and edits a page only when asked. (This replace
 - **One paragraph, one line.** The Markdown is never wrapped or justified by hand: each paragraph
   is written on a single line, however long, and the editor wraps it. A list item likewise.
 - **Written for humans:** terse and dense, every word doing work.
+- **American English** (the developer, 2026-12-09): color, not colour.
+- **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
+  sources say. The accumulator is the first layer, a way to compute; the vector it computes is its
+  output. Never "feature transformer".
 
 ## Links (the developer, 2026-12-07)
 
@@ -75,5 +79,7 @@ chapter, before SPSA.
   something else).
 - **A past participle after a comma, read as a verb** ("every piece on the board, read from
   tables"). Seen once; a pattern if met again.
+- **A term the page never introduced** ("the table" on a page that never said whose table): name
+  the owner instead ("the accumulator"). A pattern, met twice on piece-square-inputs.md.
 - **Out of scope:** what a technique is to Fattorini's training belongs on the training pages, not
   on the page explaining the technique (PeSTO's role as the opponent every network must beat).

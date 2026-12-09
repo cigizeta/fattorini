@@ -44,8 +44,8 @@ Every NNUE architecture is written, in files and in conversation alike, as:
 - `* 2`, outside the parentheses: the same table for each perspective, the two accumulators joined
   before the head.
 - `->` is a dense layer, a true matrix multiplication.
-- `N[k]` gives the active count `k` when it matters to the point: it, not `N`, is what an
-  evaluation pays for.
+- No notation for the active count (the developer, 2026-12-09): it is an estimate, easy to get
+  wrong, while `N` is exact. Say it in words where it matters, as what an evaluation pays for.
 
 Never write `N -> 512` for the first layer: it reads as a matrix multiplication, which it is not.
 
