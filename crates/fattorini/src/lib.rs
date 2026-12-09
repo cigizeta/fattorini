@@ -7,10 +7,10 @@ pub mod eval;
 /// The training record of a position and the row encodings the network builds on, shared by the
 /// training binaries and the engine alike, so the two agree by construction.
 pub mod features;
-/// The label scale (`score`/`pawns_from_score` and the ceiling around them) plus the direct blend
-/// that builds on it. Here for the same reason as `features`: the engine clamps a
-/// network's pawns to exactly the ceiling the labels were built with, and one set of constants in
-/// one place is what keeps those two from drifting apart.
+/// The curves that read centipawns as scores (the logistic at Elo's S for networks, atan scales for
+/// teachers), the clamp on a network's evaluation, and the direct blend that builds the labels. Here
+/// for the same reason as `features`: the engine and the trainer read a network through one set of
+/// constants in one place, so the two cannot drift apart.
 pub mod labels;
 pub mod movegen;
 /// The network of the simplified engine, specified by a few keys: shared by trainer and engine.

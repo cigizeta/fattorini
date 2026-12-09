@@ -1,5 +1,11 @@
 # Rotor: Human-Level Playing Strength Through Inference-Time Tuning
 
+> **Archived 2026-12-09: stale.** Written under the project's old name. It rests on AB(lambda),
+> retired 2026-10-22 (see direct-blend.md), and on `labels::score` / `pawns_from_score` with a
+> 32-pawn ceiling, deleted in atan-for-teachers-only.md: networks are now read through the logistic
+> at Elo's S. The goal itself (human-strength levels by inference-time options) may return, from a
+> new design.
+
 ## Goal
 
 Create a tunable family of weaker Rotor levels that play naturally at a range of human ratings, without injecting deliberate blunders. Nothing is discarded: the final user sets alpha-beta depth, MCTS budget, MCTS temperature and PeSTO blend as engine options, and tunes them online. Explore whether different configurations also produce distinct playing styles.

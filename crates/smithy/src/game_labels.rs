@@ -633,7 +633,16 @@ impl RoundProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fattorini::labels::{score, Curve, NETWORK};
+    use fattorini::labels::{Curve, Scale, CEILING_PAWNS};
+
+    /// A teacher's scale for the tests: one pawn at 1/2, the ceiling at `CEILING_PAWNS`.
+    fn test_teacher() -> Scale {
+        Scale::with_one_pawn(0.5, CEILING_PAWNS)
+    }
+
+    fn score(pawns: f64) -> f64 {
+        test_teacher().score(pawns)
+    }
 
     #[test]
     fn round_progress_round_trips_every_field() {
@@ -680,7 +689,7 @@ mod tests {
         let game = replayed_game(BARE_KINGS_GAME);
         assert_eq!(self_play_game_positions(&game, 0).len(), 3, "before Kd2, before Kd7, and the final one");
 
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(*NETWORK));
+        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
         assert_eq!(labels.len(), 3);
         assert_eq!(labels[2], 1.0, "the final position, White to move after 1-0, is labelled with the result");
         assert!((labels[0] - score(1.50) as f32).abs() < 1e-6, "White's own +1.50 stays +1.50-worth for White");
@@ -698,7 +707,7 @@ mod tests {
         // ply with *opposite* signs. `lambda = 1.0` isolates it -- every label is the outcome alone,
         // with no score blended in -- over a bare-kings game where nothing about the position changes
         // except whose move it is. Before `labels::side_to_move_relative`, both labels had the same sign.
-        let labels = self_play_game_labels(&replayed_game(BARE_KINGS_GAME), 1.0, 0, &Curve::Atan(*NETWORK));
+        let labels = self_play_game_labels(&replayed_game(BARE_KINGS_GAME), 1.0, 0, &Curve::Atan(test_teacher()));
         assert_eq!(labels.len(), 3);
         assert!((labels[0] - 1.0).abs() < 1e-6, "White is to move and White won: {}", labels[0]);
         assert!((labels[1] + 1.0).abs() < 1e-6, "Black is to move and Black lost: {}", labels[1]);
@@ -816,7 +825,7 @@ mod tests {
         let game = replayed_game(
             "[Result \"1-0\"]\n[FEN \"4k3/8/8/8/8/8/8/4K3 w - - 0 1\"]\n[SetUp \"1\"]\n\n1. Kd2 {#3} Kd7 {-1.20}\n1-0\n",
         );
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(*NETWORK));
+        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
         assert_eq!(labels.len(), 3, "two searched positions and the final one");
         // White's own `#3` reconstructs to `MATE_SCORE` pawns, which is decisive regardless of
         // `lambda` -- a hard `1.0` by sign.
@@ -864,7 +873,7 @@ mod tests {
         assert_eq!(positions[0].side_to_move, Color::White, "the first emitted position is after 1. e4 e5");
         assert_eq!(positions[2].side_to_move, Color::White, "the final position, after 2... Nc6");
 
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(*NETWORK));
+        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
         assert!((labels[0] - score(0.20) as f32).abs() < 1e-6);
         assert!((labels[1] - score(-0.10) as f32).abs() < 1e-6, "Black's own -0.10, for Black");
         assert_eq!(labels[2], 0.0, "a draw labels the final position 0");
@@ -882,7 +891,7 @@ mod tests {
         );
         assert_eq!(game.best_moves, vec![Some("g1f3".to_string()), Some("d8h4".to_string()), None], "a score alone has none");
         assert_eq!(self_play_game_positions(&game, 0).len(), 4, "every best move is legal in its position");
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(*NETWORK));
+        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
         assert!((labels[0] - score(0.20) as f32).abs() < 1e-6, "the score reads as before");
         assert_eq!(labels[1], -1.0, "a mate with a move is still decisive");
     }
@@ -970,6 +979,6 @@ mod tests {
         let game = replayed_game("[Result \"0-1\"]\n\n1. f3 e5 2. g4 Qh4# { Book exit } 0-1\n\n");
         assert_eq!(game.position_count(), 1);
         assert_eq!(self_play_game_positions(&game, 0).len(), 1);
-        assert_eq!(self_play_game_labels(&game, 0.7, 0, &Curve::Atan(*NETWORK)), vec![-1.0], "White is mated: -1 for the side to move");
+        assert_eq!(self_play_game_labels(&game, 0.7, 0, &Curve::Atan(test_teacher())), vec![-1.0], "White is mated: -1 for the side to move");
     }
 }
