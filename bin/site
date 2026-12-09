@@ -9,7 +9,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 # The repository writes --, never an em or en dash; Quarto would publish one without a word.
-if grep -rn --include='*.md' -e $'—' -e $'–' docs; then
+if grep -rn --include='*.md' --include='*.qmd' -e $'—' -e $'–' docs; then
     echo "site: an em or en dash above; write -- instead" >&2
     exit 1
 fi

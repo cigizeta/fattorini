@@ -17,7 +17,7 @@ book:
       chapters:
         - evaluation/evaluation-functions.md
         - evaluation/hand-crafted-evaluation.md
-        - evaluation/nnue.md
+        - evaluation/nnue.qmd
         - evaluation/accumulator.md
         - evaluation/piece-square-inputs.md
         - evaluation/king-relative-inputs.md

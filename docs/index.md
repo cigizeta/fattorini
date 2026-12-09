@@ -21,7 +21,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 - [Evaluation functions](evaluation/evaluation-functions.md)
 - [Hand-crafted evaluation](evaluation/hand-crafted-evaluation.md)
-- [NNUE](evaluation/nnue.md)
+- [NNUE](evaluation/nnue.qmd)
 - [The accumulator](evaluation/accumulator.md)
 - [Piece-square inputs](evaluation/piece-square-inputs.md)
 - [King-relative inputs](evaluation/king-relative-inputs.md)
