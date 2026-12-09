@@ -23,8 +23,7 @@ book:
         - evaluation/king-relative-inputs.md
         - evaluation/threat-inputs.md
         - evaluation/factorization.md
-        - evaluation/clipped-relu.md
-        - evaluation/pairwise-products.md
+        - evaluation/activation.md
         - evaluation/hidden-layers.md
         - evaluation/quantization.md
         - evaluation/expected-score.md

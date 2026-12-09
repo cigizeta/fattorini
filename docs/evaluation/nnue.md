@@ -2,7 +2,7 @@
 title: NNUE
 ---
 
-An [NNUE](https://en.wikipedia.org/wiki/Efficiently_updatable_neural_network) is a small neural network with one unusual layer. Its first layer is wide but cheap, its other layers are narrow but ordinary, and the whole network is built so that one evaluation takes about a microsecond on a CPU.
+An NNUE is a small neural network with one unusual layer. Its first layer is wide but cheap, its other layers are narrow but ordinary, and the whole network is built so that one evaluation takes about a microsecond on a CPU.
 
 ## From the board to a score
 

@@ -2,7 +2,7 @@
 title: The accumulator
 ---
 
-The accumulator is the first layer of an [NNUE](https://en.wikipedia.org/wiki/Efficiently_updatable_neural_network), and what makes the network fast. The accumulator turns the position into a vector of a few hundred numbers using only additions and subtractions, without a single scalar multiplication.
+The accumulator is the first layer of an NNUE, and what makes the network fast. The accumulator turns the position into a vector of a few hundred numbers using only additions and subtractions, without a single scalar multiplication.
 
 ## A sum of rows
 

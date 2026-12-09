@@ -48,7 +48,8 @@ In order of preference:
    receives updates.
 5. **No forums or blogs,** unless the post is itself the primary source.
 
-Only a term's first occurrence on a page is linked. Links in the text stay plain: only the
+Only a term's first occurrence in the book is linked, in the order of the contents (the developer,
+2026-12-09; it was each page's first). Links in the text stay plain: only the
 homepage's own links (Download, Source, Author) carry the leaving-the-site mark.
 
 ## No template
