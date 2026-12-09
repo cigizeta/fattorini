@@ -1,5 +1,5 @@
 ---
-title: Expected score, expected value and centipawns
+title: Expected score, expected value, and centipawns
 description: TO BE FILLED
 ---
 

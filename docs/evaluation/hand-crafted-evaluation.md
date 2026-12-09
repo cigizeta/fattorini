@@ -2,7 +2,7 @@
 title: Hand-crafted evaluation
 ---
 
-A hand-crafted evaluation scores a position with terms that people write from chess knowledge. Each term measures one aspect of the position and carries weights, and the score is mostly their sum. Five terms recur in almost every engine: material, piece-square tables, mobility, pawn structure and king safety. All but king safety are linear: a count or a lookup, times a weight.
+A hand-crafted evaluation scores a position with terms that people write from chess knowledge. Each term measures one aspect of the position and carries weights, and the score is mostly their sum. Five terms recur in almost every engine: material, piece-square tables, mobility, pawn structure, and king safety. All but king safety are linear: a count or a lookup, times a weight.
 
 The weights are first set from chess understanding: a queen 900, a rook 500, a bishop or a knight 300, a pawn 100. Set by hand, though, they are never quite consistent with each other, and the engine plays the mistakes they imply, such as giving up a piece for pawns too readily. Engines therefore tune them on large sets of positions, most often by [Texel tuning](https://www.chessprogramming.org/Texel%27s_Tuning_Method).
 
@@ -24,7 +24,7 @@ Each piece counts the moves it can make, and the count indexes a table, one for 
 
 ## Pawn structure
 
-The evaluation looks for known pawn patterns and gives each a bonus or a penalty: bonuses for passed pawns and connected pawns; penalties for isolated, doubled and backward pawns. Since pawns move rarely, engines often keep these terms in a pawn hash table and reuse them.
+The evaluation looks for known pawn patterns and gives each a bonus or a penalty: bonuses for passed pawns and connected pawns; penalties for isolated, doubled, and backward pawns. Since pawns move rarely, engines often keep these terms in a pawn hash table and reuse them.
 
 ## King safety
 
@@ -38,8 +38,8 @@ A simpler alternative to king danger, king tropism, counts the distance of each 
 
 ## PeSTO
 
-Fattorini does not evaluate with a hand-crafted function when it plays, but it carries one: [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) ("Piece-Square Tables Only"), the evaluation Ronald Friederich tuned in his engine RofChade. PeSTO has only two of the five terms, tapered material and piece-square tables, with no mobility, pawn structure or king safety. Since it was tuned with nothing beside them, its tables absorb some of what the missing terms would say. Its values, such as a middlegame pawn of 82 and knight of 337, are clearly the output of a tuner, not of a person.
+Fattorini does not evaluate with a hand-crafted function when it plays, but it carries one: [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) ("Piece-Square Tables Only"), the evaluation Ronald Friederich tuned in his engine RofChade. PeSTO has only two of the five terms, tapered material and piece-square tables, with no mobility, pawn structure, or king safety. Since it was tuned with nothing beside them, its tables absorb some of what the missing terms would say. Its values, such as a middlegame pawn of 82 and knight of 337, are clearly the output of a tuner, not of a person.
 
-Its phase counts knights and bishops 1, rooks 2 and queens 4, so 24 at the start of the game and 0 with kings and pawns only, capped at 24 after an early promotion. Divided by 24, that is the phase between 0 and 1 above.
+Its phase counts knights and bishops 1, rooks 2, and queens 4, so 24 at the start of the game and 0 with kings and pawns only, capped at 24 after an early promotion. Divided by 24, that is the phase between 0 and 1 above.
 
 Fattorini uses PeSTO as a sanity check: every trained network must beat it. A future version will use it to bootstrap a network through self-play, instead of starting from random weights.

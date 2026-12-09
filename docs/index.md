@@ -31,7 +31,7 @@ small-capitals label with its pages indented under it, no bullets (theme-light.s
 - [Pairwise products](evaluation/pairwise-products.md)
 - [Hidden layers](evaluation/hidden-layers.md)
 - [Quantization](evaluation/quantization.md)
-- [Expected score, expected value and centipawns](evaluation/expected-score.md)
+- [Expected score, expected value, and centipawns](evaluation/expected-score.md)
 - [Networks for MCTS](evaluation/networks-for-mcts.md)
 
 ### Training
