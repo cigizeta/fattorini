@@ -1,0 +1,69 @@
+/* The EPUB's own style (_quarto-book.yml). */
+
+/* A chapter's title at the top of its page (the developer, 2026-12-09), not below the space the
+   default style puts above every h1; each chapter starts a page, so that space is only a gap.
+   Important: the default style may come after this one. */
+h1 {
+  margin-top: 0 !important;
+}
+/* Chapter titles as in the PDF (the developer, 2026-12-09): in a box with rounded corners, its
+   border the logo's deep green, so a chapter's title never looks like a section's. Sections stay
+   plain, smaller, in the same green. Readers may change the fonts; the box and the colors stay. */
+h1 {
+  border: 2px solid #2f4a3a;
+  border-radius: 0.5em;
+  padding: 0.4em 0.8em !important;
+  margin-bottom: 1.5em;
+  font-size: 1.8em;
+  line-height: 1.2;
+}
+h2 {
+  color: #2f4a3a;
+  font-size: 1.3em;
+  margin-top: 1.5em;
+}
+h3 {
+  color: #2f4a3a;
+  font-size: 1.1em;
+}
+
+/* A heading never alone at the foot of a page, apart from what it heads (the developer,
+   2026-12-09). Both spellings: older readers know only the second. */
+h1, h2, h3, h4 {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+/* A diagram (as NNUE's) at most two thirds of the screen's height, so it fits on the page with
+   its heading and the lines before it, instead of moving whole to the next page. */
+/* No scrollbar under a diagram: Quarto's own style gives every cell's output `overflow-x: scroll`,
+   a bar drawn even with nothing to scroll; the image fits the column anyway. */
+.cell-output-display {
+  overflow-x: visible !important;
+}
+
+/* A fixed height, not a cap: `height: auto` falls back to the PNG's own pixels, and the reader's
+   own image rule outranks a cap without `!important`. */
+.cell-output-display img {
+  height: 60vh !important;
+  width: auto !important;
+  max-width: 100% !important;
+}
+
+/* The cover never taller than the screen (the developer, 2026-12-09): a reader showing two pages
+   side by side gives the cover a column about as tall as it is wide, and fitted to that width the
+   portrait cover was cut off at the bottom, the logo lost. Pandoc's cover page holds the image in
+   #cover-image, as an <svg> wrapping it or as an <img>. Readers that ignore this crop as before. */
+#cover-image,
+#cover-image svg,
+#cover-image img {
+  max-height: 100vh;
+  max-width: 100%;
+  margin: 0 auto;
+}
+#cover-image svg,
+#cover-image img {
+  height: 100vh;
+  width: auto;
+  display: block;
+}

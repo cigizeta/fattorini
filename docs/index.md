@@ -5,12 +5,13 @@ toc: false
 
 <!-- In the EPUB and PDF this page is the Preface (the developer, 2026-12-09): a heading for them
 only, else Quarto names the page after the site's "Contents" below. -->
-::: {.content-visible unless-format="html"}
+::: {.content-visible unless-profile="website"}
 # Preface
 :::
 
-<!-- On the site only: the book has the logo on its cover (typst-show.typ, cover-image). -->
-::: {.content-visible when-format="html"}
+<!-- On the site only: the book has the logo on its cover (typst-show.typ, cover-image). By
+profile, not by format: Quarto counts the EPUB as an html format. -->
+::: {.content-visible when-profile="website"}
 ![](logo/logo-light-large.svg){fig-alt="Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock" fig-align="center" width="240"}
 :::
 
@@ -20,7 +21,7 @@ What follows explains the techniques used by Fattorini, and is written for anyon
 
 <!-- The site's contents only: the EPUB and PDF have their own, generated, and would list this one
 as a chapter of the book. -->
-:::: {.content-visible when-format="html"}
+:::: {.content-visible when-profile="website"}
 
 ## Contents {.no-top}
 

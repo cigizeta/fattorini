@@ -9,7 +9,9 @@ book:
   subtitle: "A chess engine, explained"
   # Required: Typst's book template prints it on the title page and fails without it.
   author: "Calogero Zarba"
-  cover-image: logo/logo-light-large.svg
+  # The EPUB's cover, title and author on it as on the PDF's: a PNG bin/site renders from
+  # logo/cover.svg, since e-readers crop an SVG cover.
+  cover-image: logo/cover.png
   chapters:
     - index.md
     # Outside any part: the ground the chapters stand on (the developer, 2026-12-07).
@@ -72,6 +74,9 @@ book:
 # overrides orange-book's numbering, its parts' included.
 format:
   epub:
+    # The cover fitted to the screen in two-page readers (epub.css).
+    css: epub.css
+    # No generated title page: bin/site passes --epub-title-page=false, which Quarto's YAML drops.
     toc: true
     number-sections: false
   typst:
