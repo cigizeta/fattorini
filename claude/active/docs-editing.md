@@ -25,6 +25,8 @@ code and the repository's rules, and edits a page only when asked. (This replace
   is written on a single line, however long, and the editor wraps it. A list item likewise.
 - **Written for humans:** terse and dense, every word doing work.
 - **American English** (the developer, 2026-12-09): color, not colour.
+- **Symbols in prose are plain letters** (the developer, 2026-12-09): N, D, 2 × D, never `D` or
+  2D; code formatting only for notation quoted as such (`N +> D`, `* 2`).
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
   sources say. The accumulator is the first layer, a way to compute; the vector it computes is its
   output. Never "feature transformer".

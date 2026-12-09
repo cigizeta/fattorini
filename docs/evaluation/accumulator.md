@@ -12,13 +12,13 @@ Thus, the input vector is (1, N): one entry for each possible feature, 1 if the 
 
 In a traditional neural network, this input vector would be multiplied by an (N, D) matrix of weights learned in training (D is the layer's width, a design choice such as 512), obtaining a (1, D) result, to which a bias is added. Computing that product takes N × D scalar multiplications, one for each entry of the matrix.
 
-Instead, an NNUE does not compute the multiplication in the naive way: it exploits the many zeros. The same product can be computed by summing the rows of the matrix that correspond to the active features. That sum, plus the bias, is the accumulator's output, a vector of `D` numbers. Fattorini writes the layer as
+Instead, an NNUE does not compute the multiplication in the naive way: it exploits the many zeros. The same product can be computed by summing the rows of the matrix that correspond to the active features. That sum, plus the bias, is the accumulator's output, a vector of D numbers. Fattorini writes the layer as
 
 ```
 N +> D
 ```
 
-where `+>` stands for this sum: a table of `N` rows, of which the active ones are summed into `D` numbers. `N` costs memory, not time: an evaluation pays only for the rows it adds.
+where `+>` stands for this sum: of the accumulator's N rows, the active ones are summed into D numbers. N costs memory, not time: an evaluation pays only for the rows it adds.
 
 ## Updated move by move
 
@@ -28,10 +28,10 @@ Search keeps a stack of outputs, one for each position on the line it is explori
 
 ## Two perspectives
 
-The accumulator is applied twice, once for each side, each time describing the board as that side sees it: the same table, read with the colors swapped and the board flipped for Black. Before the next layer, the two outputs are concatenated into one vector of 2D numbers, the side to move's first. Fattorini writes this as
+The accumulator is applied twice, from two perspectives, one for White and one for Black. The perspective for Black is flipped, so that a black knight on f6 looks as if it were on f3. Before the next layer, the two outputs are concatenated into one vector of 2 × D numbers, the side to move's first. Fattorini writes this as
 
 ```
 (N +> D) * 2 -> ...
 ```
 
-where `* 2`, outside the parentheses, means the same table summed twice, once for each side, and `->` is the next layer. The network then always evaluates from the side to move's point of view, and learns one set of weights for both colors.
+where `* 2`, outside the parentheses, means the same accumulator applied to both perspectives, and `->` is the next layer. The network then always evaluates from the side to move's point of view, and learns one set of weights for both colors.
