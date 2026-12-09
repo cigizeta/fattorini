@@ -30,7 +30,6 @@ book:
         - evaluation/hidden-layers.md
         - evaluation/quantization.md
         - evaluation/expected-score.md
-        - evaluation/networks-for-mcts.md
     - part: "Training"
       chapters:
         - training/lc0-data.md

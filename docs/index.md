@@ -45,7 +45,6 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Hidden layers](evaluation/hidden-layers.md)
 - [Quantization](evaluation/quantization.md)
 - [Expected score and centipawns](evaluation/expected-score.md)
-- [Networks for MCTS](evaluation/networks-for-mcts.md)
 
 ### Training
 

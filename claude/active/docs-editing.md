@@ -80,8 +80,9 @@ The book covers slightly more than Fattorini uses: a technique earns its page fo
 says where Fattorini stands, so the reader does not look for it in the code.
 
 The Evaluation chapter opens on "Evaluation functions", introductory and historical (hand-crafted,
-NNUE, networks for MCTS, no details), then "Hand-crafted evaluation", then the NNUE pages, then
-networks for MCTS (one page for now, its split decided later). Texel tuning opens the Tuning
+NNUE, networks for MCTS, no details), then "Hand-crafted evaluation", then the NNUE pages.
+Networks for MCTS get no page of their own until Fattorini implements MCTS (the developer,
+2026-12-09): the introduction covers them. Texel tuning opens the Tuning
 chapter, before SPSA.
 
 ## Faults found
