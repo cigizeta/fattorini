@@ -81,7 +81,6 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Testing games](trials/testing-games.md)
 - [Elo](trials/elo.md)
 - [Sequential testing](trials/sequential-testing.md)
-- [Round robin and gate](trials/round-robin-and-gate.md)
 
 :::
 

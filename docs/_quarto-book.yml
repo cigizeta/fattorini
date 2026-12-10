@@ -62,7 +62,6 @@ book:
         - trials/testing-games.md
         - trials/elo.md
         - trials/sequential-testing.md
-        - trials/round-robin-and-gate.md
 
 # Chapters are not numbered, as on the site (the developer, 2026-12-09): the text names chapters,
 # never numbers them, and a chapter added later renumbers nothing. Parts too: unnumbered.typ
