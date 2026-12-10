@@ -1,5 +1,5 @@
 ---
-title: Bounding the first layer
+title: Learning from Lc0
 description: TO BE FILLED
 ---
 

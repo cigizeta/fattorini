@@ -32,12 +32,11 @@ book:
         - evaluation/expected-score.md
     - part: "Training"
       chapters:
-        - training/lc0-data.md
+        - training/bootstrapping-from-pesto.md
+        - training/learning-from-lc0.md
         - training/labels.md
-        - training/lambda-polyline.md
         - training/loss-and-optimizer.md
-        - training/training-budget.md
-        - training/bounding-the-first-layer.md
+        - training/training-attempt.md
     - part: "Search"
       chapters:
         - search/terminal-positions.md

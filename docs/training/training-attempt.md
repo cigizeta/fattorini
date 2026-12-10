@@ -1,5 +1,5 @@
 ---
-title: The lambda polyline
+title: The training attempt
 description: TO BE FILLED
 ---
 

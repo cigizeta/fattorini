@@ -48,12 +48,11 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 ### Training
 
-- [Lc0's games as data](training/lc0-data.md)
+- [Bootstrapping from PeSTO](training/bootstrapping-from-pesto.md)
+- [Learning from Lc0](training/learning-from-lc0.md)
 - [Labels](training/labels.md)
-- [The lambda polyline](training/lambda-polyline.md)
 - [Loss and optimizer](training/loss-and-optimizer.md)
-- [A fixed training budget](training/training-budget.md)
-- [Bounding the first layer](training/bounding-the-first-layer.md)
+- [The training attempt](training/training-attempt.md)
 
 ### Search
 
