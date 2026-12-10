@@ -53,7 +53,6 @@ book:
         - search/lazy-smp.md
         - search/endgame-tablebases.md
         - search/time-management.md
-        - search/opening-books.md
     - part: "Tuning"
       chapters:
         - tuning/texel-tuning.md

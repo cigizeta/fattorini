@@ -70,7 +70,6 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Lazy SMP](search/lazy-smp.md)
 - [Endgame tablebases](search/endgame-tablebases.md)
 - [Time management](search/time-management.md)
-- [Opening books](search/opening-books.md)
 
 ### Tuning
 

@@ -102,7 +102,8 @@ samply needs xperf from the Windows Performance Toolkit and an administrator Git
    before fragment 1 (about 5 hours) and fragment 2 (about a day).
 3. `book-polyglot stockfish`, checked by eye in a GUI; lichess-bot pointed at it when the
    developer chooses.
-4. Later: "Inside Fattorini"'s "Opening books" page, after reading Lincke's and Fishburn's papers.
+4. Later: a book chapter on opening books, after reading Lincke's and Fishburn's papers. Dropped
+   from `docs/` on 2026-12-10 (the developer): a hidden feature, not yet ready.
 5. **A second book, Lc0's** (lc0-book.md, designing): its probes wait for the machine with a GPU to
    be free of training; then its implementation plan.
 6. The old book code (book.rs, book_scores.rs, the arena's `score` chore, the page's Books screen)
