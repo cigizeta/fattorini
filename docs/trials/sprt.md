@@ -1,5 +1,5 @@
 ---
-title: Sequential testing
+title: SPRT
 description: TO BE FILLED
 ---
 

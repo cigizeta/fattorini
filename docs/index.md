@@ -78,9 +78,9 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 ### Trials
 
-- [Testing games](trials/testing-games.md)
-- [Elo](trials/elo.md)
-- [Sequential testing](trials/sequential-testing.md)
+- [Matches](trials/matches.md)
+- [Duels](trials/duels.md)
+- [SPRT](trials/sprt.md)
 
 :::
 

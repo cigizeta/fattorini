@@ -1,5 +1,5 @@
 ---
-title: Testing games
+title: Duels
 description: TO BE FILLED
 ---
 
