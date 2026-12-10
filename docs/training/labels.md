@@ -2,7 +2,7 @@
 title: Labels
 ---
 
-A network learns to predict a number for each position: its label. In Fattorini, as in Lc0, the label is an expected payoff for the side to move, from -1 to 1. A game offers two estimates of it: the evaluation the teacher's search gave the position, and the payoff the game actually ended with. Neither is the truth, and the label blends the two.
+A network learns to predict a number for each position: its label. In Fattorini, as in Lc0, the label is an expected payoff for the side to move, from -1 to 1. A game offers two estimates of it: the expected payoff Q the teacher gave the position, and the payoff the game actually ended with. Neither is the truth, and the label blends the two.
 
 ## Reading a teacher
 
@@ -15,7 +15,7 @@ Q = 2 × E - 1
 
 ## The two estimates
 
-The teacher's evaluation is precise but biased: the search saw only so far, and its evaluation function errs in its own consistent ways. A network trained on evaluations alone learns those errors, and can be no better than its teacher.
+The teacher's Q is precise but biased: the search saw only so far, and its evaluation function errs in its own consistent ways. A network trained on Q alone learns those errors, and can be no better than its teacher.
 
 The game's payoff is unbiased but noisy: it is the truth about one game, decided by every move played after the position, mistakes included. A position played from a fair start may be won, drawn, or lost, and a network trained on payoffs alone needs many games to average the noise away.
 
@@ -27,7 +27,7 @@ Write z for the game's payoff. The label is a weighted mean of Q and z, with a w
 label = λ × Q + (1 - λ) × z
 ```
 
-At λ = 1 the network learns its teacher's Q; at λ = 0, the game's payoff. Lc0 trains its own networks on the same blend.
+At λ = 1 the network learns its teacher's Q; at λ = 0, the game's payoff. Most engines train their networks on this blend.
 
 A proven result is not blended. A forced mate the search found, or a position a tablebase solves, has a known game-theoretic value, and its label is that value, +1, 0, or -1: mixing a certainty with an estimate only adds noise.
 
@@ -39,7 +39,7 @@ The best λ is the one whose blend lands closest to the truth. Suppose Q and z a
 λ = (Var(z) - Cov(Q, z)) / (Var(Q) + Var(z) - 2 × Cov(Q, z))
 ```
 
-The best λ is not the same throughout a game. Early, the payoff is far off, many moves and mistakes away, while near the end it is close; and the teacher's evaluation, too, grows more reliable as positions simplify. So λ is measured separately by progress, the fraction of the game's searched positions played before the position, in ten buckets, and a position's λ is read off a polyline through the ten values. Each value is clamped to [0, 1]: above 1 the teacher's Q is squeezed toward 0, which no blend corrects.
+The best λ is not the same throughout a game. Early, the payoff is far off, many moves and mistakes away, while near the end it is close; and the teacher's Q, too, grows more reliable as positions simplify. So λ is measured separately by progress, the fraction of the game's searched positions played before the position, in ten buckets, and a position's λ is read off a polyline through the ten values. Each value is clamped to [0, 1]: above 1 the teacher's Q is squeezed toward 0, which no blend corrects.
 
 The shape depends on the teacher. A weak, overconfident teacher, as PeSTO, gets a λ that falls toward the payoff as the game goes on; an accurate teacher, as Lc0, gets a λ that rises to 1, its late Q as good as the payoff and less noisy.
 
@@ -55,4 +55,4 @@ Lc0's Q is stored in the self-play format as centipawns, written through Lc0's o
 
 A tablebase labels every position with six pieces or fewer, under the fifty-move rule, whatever the search or the game said.
 
-The polyline is measured once per corpus, on every position of its training set, and kept beside it. Positions whose evaluation is already a certainty, a mate or a tablebase win or loss that the game confirmed, are left out of the measurement.
+The polyline is measured once per corpus, on every position of its training set, and kept beside it. Positions whose Q is already a certainty, a mate or a tablebase win or loss that the game confirmed, are left out of the measurement.
