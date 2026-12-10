@@ -136,13 +136,13 @@ the release binary if needed, `cd`s to the repository root, and sets what the bi
 `bin/smithy` also requires this repository's `.fattorini` venv to be active and sets libtorch's library
 paths. Only tests (`cargo test ...`) are given as cargo commands.
 
-## docs/ is the developer's book (the developer, 2026-12-07)
+## docs/ is a collaborative book (the developer, 2026-12-08)
 
-`docs/` is prose the developer writes, not source code. **Claude never edits `docs/` while
-changing source code**, not even to keep a page in step with the code: a page the change makes
-wrong is named to the developer, never fixed. Just before a release, the two revise `docs/`
-together: the developer writes, Claude reviews (one criticism at a time, suggestions rather than
-edits) and edits only where asked. The rules of the writing are in `docs-editing.md`, under `claude/`.
+`docs/` is written together: the developer sets the content, as notes or rough prose; Claude puts
+it into a first form, fixes the English, drafts on request, and reviews against the code and the
+repository's rules; the developer decides what stays. Who typed a line does not matter. **Claude
+edits `docs/` only when asked:** a page that a source change makes wrong is named to the developer,
+never fixed in passing. The rules of the writing are in `docs-editing.md`, under `claude/`.
 
 ## Licensing
 
