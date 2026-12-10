@@ -52,7 +52,6 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Learning from Lc0](training/learning-from-lc0.md)
 - [Labels](training/labels.md)
 - [Loss and optimizer](training/loss-and-optimizer.md)
-- [The training attempt](training/training-attempt.md)
 
 ### Search
 

@@ -36,7 +36,6 @@ book:
         - training/learning-from-lc0.md
         - training/labels.md
         - training/loss-and-optimizer.md
-        - training/training-attempt.md
     - part: "Search"
       chapters:
         - search/terminal-positions.md
