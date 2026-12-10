@@ -34,8 +34,19 @@ code and the repository's rules, and edits a page only when asked. (This replace
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
   sources say. The accumulator is the first layer, a way to compute; the vector it computes is its
   output. Never "feature transformer". Training is an attempt, never a run (the developer,
-  2026-12-10): "run" in the code is a leftover. A move is one side's, as Nf3, and counts are in
-  moves; never "ply" (the developer, 2026-12-10).
+  2026-12-10): "run" in the code is a leftover. A move is a thing, a ply is a unit (the developer,
+  2026-12-10): a move is what a side plays (Nf3), what move generation generates and search
+  makes; a ply counts them, one side's step down the game or the tree ("six plies", "depth 9").
+  Counts are in plies, except those chess itself defines in pairs (move numbers, the fifty-move
+  rule), named as chess names them. The Search part makes this clear to the reader, where depth
+  first appears.
+- **Payoff and expected score** (the developer, 2026-12-10), each from its own literature: a
+  game's payoff is +1, 0, or -1 for a side (game theory, zero-sum); the expected payoff runs from
+  -1 to 1 (Lc0's Q is one); the expected score runs from 0 to 1, as Elo uses it, and equals
+  (expected payoff + 1) / 2. A position's game-theoretic value is its payoff under optimal play,
+  as a tablebase or a mate proves it. "Value" alone is not a term: a plain number. An evaluation
+  function returns an evaluation, in centipawns, and so does an alpha-beta search; "score" alone
+  is not a term.
 
 ## Links (the developer, 2026-12-07)
 

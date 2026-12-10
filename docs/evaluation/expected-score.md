@@ -1,12 +1,14 @@
 ---
-title: Expected score and centipawns
+title: Expected score, payoff, and centipawns
 ---
 
-An evaluation says who stands better, and by how much. There are two common ways to say it.
+An evaluation says who stands better, and by how much. There are three common ways to say it.
 
-## Two ways to say who stands better
+## Three ways to say who stands better
 
 The expected score is the result a side can expect from a position: a win counts one, a draw one half, and a loss zero, so the expected score lies between zero and one. It is the measure of the [Elo rating system](https://en.wikipedia.org/wiki/Elo_rating_system), and of every match between two engines.
+
+The expected payoff counts the same results differently: a win one, a draw zero, and a loss minus one, as game theory counts the payoff of a [zero-sum game](https://en.wikipedia.org/wiki/Zero-sum_game), so the expected payoff lies between minus one and one. It says the same as the expected score, on another scale: the expected payoff is twice the expected score, minus one. It is the measure of engines that search with MCTS, such as Lc0.
 
 Centipawns are hundredths of a pawn: an evaluation of +1.00 says that the side to move stands as well as if it had an extra pawn. They are the unit chess players read, and the unit the search works in.
 
@@ -42,4 +44,4 @@ E = 1 / (1 + 10 ** (-100 / 400))
 
 The choice of S is a convention, not a measurement. A different value of S would give an equally good network, only with its evaluations in a different unit. Elo's unit was chosen because it gives centipawns a meaning chess players already know. Playing strength does not depend on it: the search's parameters measured in centipawns, such as its pruning margins, are tuned afterwards, in whatever unit the network speaks.
 
-No finite evaluation gives an expected score of one: a won position is worth a very large evaluation, never an infinite one. The engine clamps a network's evaluation to 128 pawns, above the largest material advantage chess allows (103 pawns: nine queens, two rooks, two bishops, and two knights against a bare king) and far below the scores of a forced mate or a tablebase result, so that no evaluation is mistaken for a proven one.
+No finite evaluation gives an expected score of one: a won position is worth a very large evaluation, never an infinite one. The engine clamps a network's evaluation to 128 pawns, above the largest material advantage chess allows (103 pawns: nine queens, two rooks, two bishops, and two knights against a bare king) and far below the evaluations of a forced mate or a tablebase result, so that no evaluation is mistaken for a proven one.

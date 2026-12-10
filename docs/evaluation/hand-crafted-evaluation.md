@@ -2,13 +2,13 @@
 title: Hand-crafted evaluation
 ---
 
-A hand-crafted evaluation scores a position with terms that people write from chess knowledge. Each term measures one aspect of the position and carries weights, and the score is mostly their sum. Five terms recur in almost every engine: material, piece-square tables, mobility, pawn structure, and king safety. All but king safety are linear: a count or a lookup, times a weight.
+A hand-crafted evaluation evaluates a position with terms that people write from chess knowledge. Each term measures one aspect of the position and carries weights, and the evaluation is mostly their sum. Five terms recur in almost every engine: material, piece-square tables, mobility, pawn structure, and king safety. All but king safety are linear: a count or a lookup, times a weight.
 
 The weights are first set from chess understanding: a queen 900, a rook 500, a bishop or a knight 300, a pawn 100. Set by hand, though, they are never quite consistent with each other, and the engine plays the mistakes they imply, such as giving up a piece for pawns too readily. Engines therefore tune them on large sets of positions, most often by [Texel tuning](https://www.chessprogramming.org/Texel%27s_Tuning_Method).
 
 ## Tapered evaluation
 
-A piece is not worth the same in every stage of the game: the king hides in the middlegame and must come out in the endgame, and a passed pawn grows in value as the pieces come off. So most terms come in two versions, one for the middlegame and one for the endgame, and a tapered evaluation blends them by the game phase. The phase is a number between 0 and 1 computed from the material still on the board: closer to 1 in the middlegame, and closer to 0 in the endgame. The final score of a term is therefore a linear combination of two values, one for the middlegame and the other for the endgame.
+A piece is not worth the same in every stage of the game: the king hides in the middlegame and must come out in the endgame, and a passed pawn grows in value as the pieces come off. So most terms come in two versions, one for the middlegame and one for the endgame, and a tapered evaluation blends them by the game phase. The phase is a number between 0 and 1 computed from the material still on the board: closer to 1 in the middlegame, and closer to 0 in the endgame. The final weight of a term is therefore a linear combination of two values, one for the middlegame and the other for the endgame.
 
 ## Material
 
@@ -20,7 +20,7 @@ A piece is worth more on some squares than on others: a knight in the center mor
 
 ## Mobility
 
-Each piece counts the moves it can make, and the count indexes a table, one for each piece type, whose entry is added to the score. Engines often leave out moves to squares attacked by enemy pawns, counting only the safe ones.
+Each piece counts the moves it can make, and the count indexes a table, one for each piece type, whose entry is added to the evaluation. Engines often leave out moves to squares attacked by enemy pawns, counting only the safe ones.
 
 ## Pawn structure
 

@@ -2,7 +2,7 @@
 title: Hidden layers
 ---
 
-After the activation, a few small dense layers turn the accumulator's outputs into a score. Each is a matrix multiplication followed by a bias, computed with scalar multiplications; each but the last is followed by a clipped ReLU. The last gives one number: the score.
+After the activation, a few small dense layers turn the accumulator's outputs into an evaluation. Each is a matrix multiplication followed by a bias, computed with scalar multiplications; each but the last is followed by a clipped ReLU. The last gives one number: the evaluation.
 
 ## Small by design
 
@@ -18,7 +18,7 @@ Fattorini uses king-relative inputs, with two hidden layers of 16 and 32 values:
 (N +> D) * 2 -> 16 -> 32 -> 1
 ```
 
-Networks with piece-square inputs often have no hidden layer at all, the activation's output going straight to the score:
+Networks with piece-square inputs often have no hidden layer at all, the activation's output going straight to the evaluation:
 
 ```
 (N +> D) * 2 -> 1
