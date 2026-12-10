@@ -67,7 +67,6 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Pruning](search/pruning.md)
 - [Null move pruning](search/null-move-pruning.md)
 - [Reductions and extensions](search/reductions-and-extensions.md)
-- [The pawn scale](search/pawn-scale.md)
 - [Lazy SMP](search/lazy-smp.md)
 - [Endgame tablebases](search/endgame-tablebases.md)
 - [Time management](search/time-management.md)

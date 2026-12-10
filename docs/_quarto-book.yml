@@ -50,7 +50,6 @@ book:
         - search/pruning.md
         - search/null-move-pruning.md
         - search/reductions-and-extensions.md
-        - search/pawn-scale.md
         - search/lazy-smp.md
         - search/endgame-tablebases.md
         - search/time-management.md

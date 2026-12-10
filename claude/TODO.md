@@ -196,6 +196,14 @@ Each to confirm the first time it happens:
 
 ## Search
 
+- **Initial search parameters chosen again, for the 2027 search redesign (the developer,
+  2026-12-10):** a sensible set, as independent of centipawns as possible, so that an untuned
+  network (a round robin's candidates) searches sensibly without translation; then the pawn scale
+  removed for good (`network/pawn_scale.rs`, `SearchParameters::translated` and their callers).
+  Reread expected-score-margins.md first. Not in 2026.12.0, whose book no longer explains the pawn
+  scale.
+- **With generational or continuous training, Stockfish's way:** a new network starts from the
+  tuned parameters of the one it replaces (nnue-pytorch's `run_games.py` changes only `EvalFile`).
 - **`blend` as two weights tuned by SPSA**, when SPSA tunes search code.
 - **Singular extensions and capture history, retried with a network on both sides:** one duel each.
 - **A `[from][to]` history table** beside or instead of `[piece][to]`, decided by a match.
