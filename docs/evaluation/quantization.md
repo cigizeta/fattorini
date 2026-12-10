@@ -6,12 +6,12 @@ A network is trained with floating-point numbers. An engine runs it faster with 
 
 ## Scales
 
-A floating-point weight is quantized by multiplying it by a scale and rounding the result to an integer. The scale is chosen as large as possible, for precision, but small enough that every value the network computes still fits its integer type. The clipped ReLU makes this possible: every value it gives lies between zero and one, so its integer range is known in advance.
+A floating-point weight is quantized by multiplying it by a scale and rounding the result to an integer. The scale is chosen as large as possible, for precision, but small enough that every value the network computes still fits its integer type. The clipped ReLU makes this possible: every value it gives lies between 0 and 1, so its integer range is known in advance.
 
 ## Layer by layer
 
 - **The accumulator:** its rows, bias, and outputs are integers, the outputs at least as wide as the rows, since a sum of many rows needs room to grow. Its scale must keep every sum of active rows within the outputs' range, for every position the engine may meet.
-- **The activation:** each value is first clipped to the range from zero to the integer that stands for one. It is then squared, or multiplied by the value paired with it, and the product scaled back down into the smaller integers the next layer reads.
+- **The activation:** each value is first clipped to the range from 0 to the integer that stands for 1. It is then squared, or multiplied by the value paired with it, and the product scaled back down into the smaller integers the next layer reads.
 - **The first hidden layer:** its weights are small integers, multiplied by the outputs of the activation. This is where the integers matter most, since this layer does nearly all the scalar multiplications.
 - **The later layers:** the integers become floating-point numbers again at some point, by dividing by their scale. Either right after the first hidden layer, with the later layers in floating point, which cost little in layers this small; or only at the very end, with every layer quantized.
 

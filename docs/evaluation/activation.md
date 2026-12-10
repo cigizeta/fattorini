@@ -2,23 +2,23 @@
 title: Activation
 ---
 
-Between two layers, every value goes through an activation function. An NNUE's activation functions are all built on the [rectifier](https://en.wikipedia.org/wiki/Rectifier_(neural_networks)), or ReLU, the most common activation function in neural networks, which keeps a positive value and turns a negative one into zero.
+Between two layers, every value goes through an activation function. An NNUE's activation functions are all built on the [rectifier](https://en.wikipedia.org/wiki/Rectifier_(neural_networks)), or ReLU, the most common activation function in neural networks, which keeps a positive value and turns a negative one into 0.
 
 ## Clipped ReLU
 
-A clipped ReLU, or CReLU, also caps the value at one: below zero it gives zero, above one it gives one, and in between it keeps the value.
+A clipped ReLU, or CReLU, also caps the value at 1: below 0 it gives 0, above 1 it gives 1, and in between it keeps the value.
 
-The cap is needed to enable fast inference with quantization: every value lies between zero and one, so the engine can store it as a small integer.
+The cap is needed to enable fast inference with quantization: every value lies between 0 and 1, so the engine can store it as a small integer.
 
 ## Squared clipped ReLU
 
-A squared clipped ReLU, or SCReLU, clips each value as a CReLU does, then squares it. The result still lies between zero and one, but it grows slowly near zero and fast near one, a curve where a CReLU has a straight line.
+A squared clipped ReLU, or SCReLU, clips each value as a CReLU does, then squares it. The result still lies between 0 and 1, but it grows slowly near 0 and fast near 1, a curve where a CReLU has a straight line.
 
 ## Pairwise products
 
 For pairwise products, each perspective's D values are split into two halves, and each value of the first half is multiplied by the value in the same place in the second half. The products are then D/2 for each perspective, D in all: the next layer reads D values instead of 2 × D, so it costs half as much.
 
-The values are clipped before they are multiplied, as a CReLU does, so that the products lie between zero and one.
+The values are clipped before they are multiplied, as a CReLU does, so that the products lie between 0 and 1.
 
 ## In Fattorini
 

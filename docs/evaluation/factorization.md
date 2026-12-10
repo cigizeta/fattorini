@@ -13,7 +13,7 @@ Each kind of input can have its own factors:
 - **King-relative inputs:** one factor for each piece on each square, whatever the bucket of the perspective's king. The factor learns from every position where the piece stands on that square, before the residual for a rare bucket learns anything of its own.
 - **Threat inputs:** one factor for each pair of squares and pair of colors, whatever the types of the two pieces. The factor learns from every position where the attack is made, before the residual for a rare pair of types learns anything of its own.
 
-Factors start at random values, like every other weight; residuals start at zero. This way, each row starts as exactly its factor, and its residual learns only how the row differs.
+Factors start at random values, like every other weight; residuals start at 0. This way, each row starts as exactly its factor, and its residual learns only how the row differs.
 
 ## Folded at export
 
