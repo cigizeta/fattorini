@@ -634,7 +634,7 @@ mod tests {
     /// The polyline's labels, as training reads them, at a polyline of 0.7 throughout.
     fn labelling() -> crate::buckets::Labelling {
         let polyline = crate::polyline::Polyline::new([0.7; 10]);
-        crate::buckets::Labelling::new(&[crate::buckets::LabelSet::Polyline], Some(polyline)).unwrap()
+        crate::buckets::Labelling::new(polyline)
     }
 
     /// A budget of 2 epochs over 40 rows in batches of 8, rounds of 2 steps: 5 steps an epoch, 10 in

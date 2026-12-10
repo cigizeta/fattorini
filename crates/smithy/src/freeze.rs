@@ -2,7 +2,7 @@
 //! training, never recomputed.
 //!
 //! The test games share nothing with the training games, so no game is ever on both sides. The
-//! freezer reads every test game, labels each position at every lambda asked for, and keeps exactly
+//! freezer reads every test game, labels each position at the polyline's lambda, and keeps exactly
 //! the run's `test_positions` of them with Algorithm R (Vitter 1985) under a fixed seed, drawn from
 //! the positions the run's training keeps (`game_labels::KEPT`, recorded in the manifest). K vs K
 //! (`cache::is_bare_kings`) and every position not kept are read and counted, but the reservoir never
@@ -12,21 +12,20 @@
 //! manifest.txt                 the seed, how it was labelled, the segments read, their games and
 //!                              positions, the rows
 //! test.positions               cache.rs position records, one zstd stream
-//! lambda-0.95/test.labels      one f32 per position, in the same order
-//! lambda-0.95/manifest.txt     the positions' manifest again: this label set is complete
-//! lambda-polyline/             a polyline arm's labels, each position at its own lambda, and
-//!     polyline.txt             the ten values it was labelled at: another polyline is refused
+//! lambda-polyline/test.labels  one f32 per position, in the same order, each at its own lambda
+//! lambda-polyline/polyline.txt the ten values it was labelled at: another polyline is refused
+//! lambda-polyline/manifest.txt the positions' manifest again: the labels are complete
 //! ```
 //!
 //! **Frozen means frozen.** Once `manifest.txt` exists, the positions are never rebuilt, and test
 //! segments added to the directory afterwards are never read. Each manifest is written last, as the
 //! mark that what it describes is complete.
 //!
-//! **Adding label sets.** A label set the frozen set lacks (the polyline's on a set first frozen
-//! before it, a check's constants beside it) gets it added: the segments the
-//! manifest names are read again, in its order, under the same seed. Which position fills which slot
-//! depends only on its index in that stream and on the seed, never on the position itself, so the
-//! same slots come out and every new label lands beside its position by construction.
+//! **Adding the labels.** A frozen set without its labels (deleted, as a polyline measured again
+//! requires) gets them added: the segments the manifest names are read again, in its order, under
+//! the same seed. Which position fills which slot depends only on its index in that stream and on the
+//! seed, never on the position itself, so the same slots come out and every new label lands beside
+//! its position by construction.
 //!
 //! Sets frozen by the old `smithy freeze` were written in independent zstd frames; concatenated
 //! frames are one valid zstd stream, so they read here unchanged.
@@ -40,9 +39,9 @@ use fattorini::pipeline::data_root;
 use fattorini::pipeline::segments::SEGMENT_SUFFIX;
 use fattorini::tablebase::SyzygyTablebase;
 
-use super::buckets::{blend, label_sets_text, LabelSet, Labelling};
+use super::buckets::Labelling;
 use super::cache::{is_bare_kings, read_label, read_position, write_label, write_position, CacheHeader, CacheRecord, LabelHeader, Progress};
-use super::game_labels::{self_play_game_kept, self_play_game_labels, self_play_game_tablebase, SelfPlaySegmentReader, KEPT, TABLEBASE_LABELS};
+use super::game_labels::{self_play_game_ends, self_play_game_kept, self_play_game_tablebase, SelfPlaySegmentReader, KEPT, TABLEBASE_LABELS};
 use super::pgn_stream::{splitmix64, StreamFile};
 
 /// Fixed, never process-seeded: a label set added later must draw the same slots as the first freeze.
@@ -53,8 +52,8 @@ const FREEZE_SEED: u64 = 20261017;
 const COMPRESSION_LEVEL: i32 = 19;
 
 /// Freezes the test set in `dir`, `rows` positions drawn from the searched positions of the segments
-/// of `games_dir` that `files` lists, with a label set for each of `lambdas`; or adds the label sets
-/// an already frozen one lacks. `files` is called only for a first freeze: a frozen set reads the
+/// of `games_dir` that `files` lists, labelled at `labelling`'s polyline; or adds the labels an
+/// already frozen one lacks. `files` is called only for a first freeze: a frozen set reads the
 /// segments its manifest names. Every score read through `curve`, the teacher's (Lc0's curve for
 /// Lc0's corpus, `labels::LOGISTIC` for PeSTO and our networks), recorded in the manifest with how
 /// the labels were made (`labels_kind`): a set labelled under another curve is refused, to be deleted
@@ -107,21 +106,19 @@ fn ensure_labelled(
             return Err(format!("{dir} was labelled {}, not {labels}: delete it, and the next training freezes it again", manifest.labels));
         }
         check_polyline(dir, labelling)?;
-        let missing = missing(dir, labelling);
-        if missing.is_empty() {
+        if labels_frozen(dir) {
             return Ok(());
         }
-        let missing = Labelling::new(&missing, labelling.polyline().copied())?;
-        log::info!("frozen test set {dir}: adding the labels of lambda {} from {games_dir}", label_sets_text(missing.arms()));
+        log::info!("frozen test set {dir}: adding its labels from {games_dir}");
         // At the frozen size, whatever a run asks: its labels sit beside every frozen position.
-        let sample = draw(games_dir, &manifest.segments, manifest.positions, manifest.rows, false, &missing, curve, tablebase);
+        let sample = draw(games_dir, &manifest.segments, manifest.positions, manifest.rows, false, labelling, curve, tablebase);
         if (sample.games, sample.searched()) != (manifest.games, manifest.positions) {
             return Err(format!(
                 "the frozen segments of {games_dir} now hold {} games and {} searched positions, but {} and {} were frozen into {dir}",
                 sample.games, sample.searched(), manifest.games, manifest.positions
             ));
         }
-        write_label_sets(dir, &missing, &sample.labels, &manifest);
+        write_labels(dir, labelling, &sample.labels, &manifest);
         return Ok(());
     }
 
@@ -159,50 +156,36 @@ fn ensure_labelled(
     let manifest = Manifest { seed: FREEZE_SEED, keep: KEPT.to_string(), labels, games: sample.games, positions, rows, segments };
     std::fs::create_dir_all(dir).map_err(|error| format!("failed to create {dir}: {error}"))?;
     write_positions(dir, sample.positions.as_deref().expect("a first freeze samples positions"));
-    write_label_sets(dir, labelling, &sample.labels, &manifest);
+    write_labels(dir, labelling, &sample.labels, &manifest);
     write_manifest(&manifest_path(dir), &manifest);
-    log::info!(
-        "froze {rows} of {kept} {KEPT} positions from {} games into {dir}, labelled at lambda {}",
-        manifest.games,
-        label_sets_text(labelling.arms())
-    );
+    log::info!("froze {rows} of {kept} {KEPT} positions from {} games into {dir}, labelled at the polyline", manifest.games);
     Ok(())
 }
 
-/// Whether `dir` holds a set frozen at `rows` with a label set for each of `labelling`'s arms, a
-/// polyline one at its polyline: `ensure` would write nothing.
+/// Whether `dir` holds a set frozen at `rows` with its labels at `labelling`'s polyline: `ensure`
+/// would write nothing.
 pub(crate) fn is_complete(dir: &str, rows: u64, labelling: &Labelling) -> bool {
-    matches!(read_manifest(dir, rows), Ok(Some(_))) && missing(dir, labelling).is_empty() && check_polyline(dir, labelling).is_ok()
+    matches!(read_manifest(dir, rows), Ok(Some(_))) && labels_frozen(dir) && check_polyline(dir, labelling).is_ok()
 }
 
-/// The frozen test set of `dir`, `rows` positions, each carrying its label for every one of
-/// `labelling`'s arms in their order: all of it, or a seeded subset of it for a run asking fewer
-/// (`subset`). An error when it is not frozen, was frozen smaller, lacks an arm's label set, or holds
-/// a polyline label set of another polyline.
+/// The frozen test set of `dir`, `rows` positions, each with its label: all of it, or a seeded subset
+/// of it for a run asking fewer (`subset`). An error when it is not frozen, was frozen smaller, lacks
+/// its labels, or was labelled at another polyline than `labelling`'s.
 pub(crate) fn read(dir: &str, rows: u64, labelling: &Labelling) -> Result<Vec<CacheRecord>, String> {
     let Some(manifest) = read_manifest(dir, rows)? else {
         return Err(format!("{dir} holds no frozen test set: the server freezes it when it trains"));
     };
     let kept = subset(manifest.rows, rows);
-    let missing = missing(dir, labelling);
-    if !missing.is_empty() {
-        return Err(format!("the frozen test set {dir} lacks lambda {}", label_sets_text(&missing)));
+    if !labels_frozen(dir) {
+        return Err(format!("the frozen test set {dir} lacks its labels"));
     }
     check_polyline(dir, labelling)?;
     let mut positions = open_decoder(&positions_path(dir));
     CacheHeader::read(&mut positions);
-    let mut labels: Vec<_> = labelling
-        .arms()
-        .iter()
-        .map(|&arm| {
-            let path = labels_path(dir, arm);
-            let mut reader = open_decoder(&path);
-            let header = LabelHeader::read(&mut reader);
-            let lambda = header_lambda(arm);
-            assert_eq!(header.lambda, lambda, "{path} holds the labels of lambda {}, not {lambda}", header.lambda);
-            reader
-        })
-        .collect();
+    let path = labels_path(dir);
+    let mut labels = open_decoder(&path);
+    let header = LabelHeader::read(&mut labels);
+    assert_eq!(header.lambda, POLYLINE_HEADER_LAMBDA, "{path} holds the labels of lambda {}, not the polyline's", header.lambda);
     let mut records = Vec::with_capacity(rows as usize);
     // No bar: on the page the only bar of a training is its rounds' (the developer, 2026-11-30). A
     // bar here sat just above the round's and read as part of it. The read takes seconds; the log
@@ -210,9 +193,9 @@ pub(crate) fn read(dir: &str, rows: u64, labelling: &Labelling) -> Result<Vec<Ca
     let started = std::time::Instant::now();
     for keep in kept {
         let canonical = read_position(&mut positions);
-        let labels = labels.iter_mut().map(read_label).collect();
+        let label = read_label(&mut labels);
         if keep {
-            records.push(CacheRecord { canonical, labels, progress: Progress::UNKNOWN });
+            records.push(CacheRecord { canonical, label, progress: Progress::UNKNOWN });
         }
     }
     log::info!(
@@ -256,55 +239,47 @@ fn positions_path(dir: &str) -> String {
     format!("{dir}/test.positions")
 }
 
-/// A label set's directory, `lambda-0.95` or `lambda-polyline` (`LabelSet::dir_name`).
-fn labels_dir(dir: &str, arm: LabelSet) -> String {
-    format!("{dir}/{}", arm.dir_name())
+/// The labels' directory: named when sets held several, one per lambda, and kept so, so that sets
+/// frozen then still read.
+fn labels_dir(dir: &str) -> String {
+    format!("{dir}/lambda-polyline")
 }
 
-fn labels_path(dir: &str, arm: LabelSet) -> String {
-    format!("{}/test.labels", labels_dir(dir, arm))
+fn labels_path(dir: &str) -> String {
+    format!("{}/test.labels", labels_dir(dir))
 }
 
-fn labels_manifest_path(dir: &str, arm: LabelSet) -> String {
-    format!("{}/manifest.txt", labels_dir(dir, arm))
+fn labels_manifest_path(dir: &str) -> String {
+    format!("{}/manifest.txt", labels_dir(dir))
 }
 
-/// The polyline a polyline label set was labelled at (`Polyline::values_text`), beside its labels.
+/// The polyline the labels were made at (`Polyline::values_text`), beside them.
 fn polyline_path(dir: &str) -> String {
-    format!("{}/polyline.txt", labels_dir(dir, LabelSet::Polyline))
+    format!("{}/polyline.txt", labels_dir(dir))
 }
 
-/// A label file's header lambda: a constant's own, and for the polyline a value no constant takes.
+/// The label file's header lambda: the polyline has no single one, so a value no lambda takes.
 const POLYLINE_HEADER_LAMBDA: f64 = -1.0;
 
-fn header_lambda(arm: LabelSet) -> f64 {
-    arm.constant().unwrap_or(POLYLINE_HEADER_LAMBDA)
-}
-
-/// The arms of `labelling` whose label set `dir` lacks.
-fn missing(dir: &str, labelling: &Labelling) -> Vec<LabelSet> {
-    labelling.arms().iter().copied().filter(|&arm| !label_set_frozen(dir, arm)).collect()
-}
-
-/// An error when `dir` holds a polyline label set frozen at another polyline than `labelling`'s: a
-/// polyline measured again, whose set must be deleted to be frozen at the new one.
+/// An error when `dir` holds labels made at another polyline than `labelling`'s: a polyline measured
+/// again, whose labels must be deleted to be made again at the new one.
 fn check_polyline(dir: &str, labelling: &Labelling) -> Result<(), String> {
-    let (Some(polyline), true) = (labelling.polyline(), label_set_frozen(dir, LabelSet::Polyline)) else {
+    if !labels_frozen(dir) {
         return Ok(());
-    };
+    }
     let path = polyline_path(dir);
     let frozen = std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
-    if frozen.replace("\r\n", "\n") != polyline.values_text() {
+    if frozen.replace("\r\n", "\n") != labelling.polyline().values_text() {
         return Err(format!(
             "{} was labelled at another polyline than the one measured now: delete it, and the next training labels it again",
-            labels_dir(dir, LabelSet::Polyline)
+            labels_dir(dir)
         ));
     }
     Ok(())
 }
 
 /// The positions the set of `dir` was frozen at, `None` when it is not frozen: for a reader that takes
-/// the set whole (`material.rs`), whatever run froze it.
+/// the set whole (`batch_rows.rs`), whatever attempt froze it.
 pub(crate) fn frozen_rows(dir: &str) -> Result<Option<u64>, String> {
     Ok(read_manifest(dir, 0)?.map(|manifest| manifest.rows))
 }
@@ -356,9 +331,9 @@ fn subset(frozen: u64, rows: u64) -> Vec<bool> {
     kept
 }
 
-/// Whether `arm`'s label set of `dir` is complete.
-fn label_set_frozen(dir: &str, arm: LabelSet) -> bool {
-    std::path::Path::new(&labels_manifest_path(dir, arm)).exists()
+/// Whether the labels of `dir` are complete.
+fn labels_frozen(dir: &str) -> bool {
+    std::path::Path::new(&labels_manifest_path(dir)).exists()
 }
 
 /// What a freeze records, and what a label pass added later checks itself against.
@@ -472,8 +447,8 @@ fn place<T>(slots: &mut Vec<T>, slot: usize, item: T) {
 struct Sample {
     /// The kept positions, in slot order, when the pass sampled them.
     positions: Option<Vec<CanonicalPosition>>,
-    /// The kept positions' labels, one list per lambda, in slot order.
-    labels: Vec<Vec<f32>>,
+    /// The kept positions' labels, in slot order.
+    labels: Vec<f32>,
     games: u64,
     /// Every position read, K vs K and each game's final one included.
     positions_read: u64,
@@ -490,10 +465,9 @@ impl Sample {
 }
 
 /// Reads `segments` of `games_dir` in order, drawing `capacity` of their searched positions with
-/// `FREEZE_SEED`, their labels for each of `labelling`'s arms (a polyline arm's blended at the
-/// polyline's lambda for the position's progress), and, with `with_positions`, the positions
-/// themselves. `expected` sizes the progress bar. A position `tablebase` answers takes its answer at
-/// every arm, as in the scatter (`self_play_game_tablebase`).
+/// `FREEZE_SEED`, their labels (each blended at the polyline's lambda for the position's progress),
+/// and, with `with_positions`, the positions themselves. `expected` sizes the progress bar. A
+/// position `tablebase` answers takes its answer, as in the scatter (`self_play_game_tablebase`).
 ///
 /// K vs K, and each game's final position, is skipped before the reservoir, so it never takes a slot
 /// or an index. Every pass skips the same positions, so a label pass added later still draws the same
@@ -511,7 +485,7 @@ fn draw(
 ) -> Sample {
     let mut reservoir = Reservoir::new(capacity, FREEZE_SEED);
     let mut positions: Vec<CanonicalPosition> = Vec::new();
-    let mut labels: Vec<Vec<f32>> = vec![Vec::new(); labelling.arms().len()];
+    let mut labels: Vec<f32> = Vec::new();
     let mut games = 0u64;
     let mut skipped = 0u64;
     let progress = progress::bar(expected, progress::Unit::Count("positions"), "reading test games");
@@ -522,33 +496,17 @@ fn draw(
             let count = collected.position_count();
             // Every pass needs the positions now, to know which are K vs K.
             let (game_positions, keeps) = self_play_game_kept(&collected, game_index);
-            let mut game_labels: Vec<Vec<f32>> = labelling
-                .arms()
-                .iter()
-                .map(|&arm| match arm {
-                    LabelSet::Constant(lambda) => self_play_game_labels(&collected, lambda, game_index, curve),
-                    // The direct blend is linear in lambda, so each searched position's label is the
-                    // blend of its two ends at its own lambda; the final position, never kept, gets 0.
-                    LabelSet::Polyline => {
-                        let at_zero = self_play_game_labels(&collected, 0.0, game_index, curve);
-                        let at_one = self_play_game_labels(&collected, 1.0, game_index, curve);
-                        let n = collected.scores_pawns().len();
-                        (0..at_zero.len())
-                            .map(|ply| {
-                                if ply >= n {
-                                    return 0.0;
-                                }
-                                let progress = Progress { i: ply as u16, n: n as u16 };
-                                blend(at_zero[ply], at_one[ply], labelling.lambda(arm, progress))
-                            })
-                            .collect()
-                    }
-                })
+            // The direct blend is linear in lambda, so each searched position's label is the blend of
+            // its two ends at its own lambda; the final position, never kept, gets 0.
+            let (teacher, result) = self_play_game_ends(&collected, game_index, curve);
+            let n = collected.scores_pawns().len();
+            let mut game_labels: Vec<f32> = (0..teacher.len())
+                .map(|ply| if ply < n { labelling.label(teacher[ply], result[ply], Progress { i: ply as u16, n: n as u16 }) } else { 0.0 })
                 .collect();
             if let Some(tablebase) = tablebase {
                 for (ply, label) in self_play_game_tablebase(&collected, tablebase, game_index).into_iter().enumerate() {
                     if let Some(label) = label {
-                        game_labels.iter_mut().for_each(|set| set[ply] = label);
+                        game_labels[ply] = label;
                     }
                 }
             }
@@ -561,9 +519,7 @@ fn draw(
                 if with_positions {
                     place(&mut positions, slot, game_positions[ply].clone());
                 }
-                for (set, game_set) in labels.iter_mut().zip(&game_labels) {
-                    place(set, slot, game_set[ply]);
-                }
+                place(&mut labels, slot, game_labels[ply]);
             }
             games += 1;
             progress.inc(count as u64);
@@ -609,26 +565,22 @@ fn write_positions(dir: &str, positions: &[CanonicalPosition]) {
     finish_file(&path, encoder);
 }
 
-/// Writes one label file per arm, each followed by its manifest; the polyline's set also records its
-/// polyline, before the manifest that marks it complete.
-fn write_label_sets(dir: &str, labelling: &Labelling, labels: &[Vec<f32>], manifest: &Manifest) {
-    for (&arm, set) in labelling.arms().iter().zip(labels) {
-        assert_eq!(set.len() as u64, manifest.rows, "label set {} has {} labels for {} positions", arm.text(), set.len(), manifest.rows);
-        let set_dir = labels_dir(dir, arm);
-        std::fs::create_dir_all(&set_dir).unwrap_or_else(|error| panic!("failed to create {set_dir}: {error}"));
-        let path = labels_path(dir, arm);
-        let mut encoder = create_encoder(&path);
-        LabelHeader { lambda: header_lambda(arm) }.write(&mut encoder);
-        for &label in set {
-            write_label(&mut encoder, label);
-        }
-        finish_file(&path, encoder);
-        if let (LabelSet::Polyline, Some(polyline)) = (arm, labelling.polyline()) {
-            let path = polyline_path(dir);
-            std::fs::write(&path, polyline.values_text()).unwrap_or_else(|error| panic!("failed to write {path}: {error}"));
-        }
-        write_manifest(&labels_manifest_path(dir, arm), manifest);
+/// Writes the label file, then the polyline it was made at, then its manifest, which marks it
+/// complete.
+fn write_labels(dir: &str, labelling: &Labelling, labels: &[f32], manifest: &Manifest) {
+    assert_eq!(labels.len() as u64, manifest.rows, "{} labels for {} positions", labels.len(), manifest.rows);
+    let labels_dir = labels_dir(dir);
+    std::fs::create_dir_all(&labels_dir).unwrap_or_else(|error| panic!("failed to create {labels_dir}: {error}"));
+    let path = labels_path(dir);
+    let mut encoder = create_encoder(&path);
+    LabelHeader { lambda: POLYLINE_HEADER_LAMBDA }.write(&mut encoder);
+    for &label in labels {
+        write_label(&mut encoder, label);
     }
+    finish_file(&path, encoder);
+    let path = polyline_path(dir);
+    std::fs::write(&path, labelling.polyline().values_text()).unwrap_or_else(|error| panic!("failed to write {path}: {error}"));
+    write_manifest(&labels_manifest_path(dir), manifest);
 }
 
 #[cfg(test)]
@@ -735,35 +687,34 @@ mod tests {
     }
 
     #[test]
-    fn a_label_set_is_named_after_its_lambda() {
-        assert_eq!(labels_path("data/lc0/frozen", LabelSet::Constant(0.25)), "data/lc0/frozen/lambda-0.25/test.labels");
-        assert_eq!(labels_path("data/lc0/frozen", LabelSet::Polyline), "data/lc0/frozen/lambda-polyline/test.labels");
+    fn the_labels_keep_the_directory_sets_were_frozen_with() {
+        assert_eq!(labels_path("data/lc0/frozen"), "data/lc0/frozen/lambda-polyline/test.labels");
     }
 
-    /// Constant label sets at `lambdas`.
-    fn at(lambdas: &[f64]) -> Labelling {
-        let arms: Vec<LabelSet> = lambdas.iter().map(|&lambda| LabelSet::Constant(lambda)).collect();
-        Labelling::new(&arms, None).unwrap()
+    /// Every position at one `lambda`: a flat polyline.
+    fn at(lambda: f64) -> Labelling {
+        Labelling::new(Polyline::new([lambda; crate::polyline::BUCKETS]))
     }
 
-    /// A polyline label set frozen beside a constant one holds, at each slot, the blend of the
-    /// constant ends at the polyline's lambda for that position; a polyline measured again is
-    /// refused until its set is deleted, while the constant set still reads.
+    /// The labels hold, at each slot, the blend of the two ends at the polyline's lambda for that
+    /// position; a polyline measured again is refused until the labels are deleted.
     #[test]
-    fn a_polyline_label_set_is_frozen_beside_constants_and_a_new_polyline_refused() {
+    fn the_labels_are_frozen_at_the_polyline_and_a_new_polyline_refused() {
         let games_dir = fixture_dir("polyline-games");
         let dir = format!("{}/frozen", fixture_dir("polyline-set"));
         let files = write_segments(&games_dir, &[(GAMES.repeat(20), 100), (GAMES.repeat(20), 100)]);
         let polyline = Polyline::new([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]);
-        let both = Labelling::new(&[LabelSet::Constant(0.5), LabelSet::Polyline], Some(polyline)).unwrap();
-        ensure(&dir, &games_dir, || Ok(files.clone()), 50, &both, &LC0_CURVE).unwrap();
-        assert!(is_complete(&dir, 50, &both));
-        let records = read(&dir, 50, &both).unwrap();
+        let labelling = Labelling::new(polyline);
+        ensure(&dir, &games_dir, || Ok(files.clone()), 50, &labelling, &LC0_CURVE).unwrap();
+        assert!(is_complete(&dir, 50, &labelling));
+        let records = read(&dir, 50, &labelling).unwrap();
 
-        // The hand blend, from the two ends drawn into the same slots, with each slot's progress:
-        // the segments read in order, the game's searched positions alone.
+        // The hand blend, from the two ends drawn into the same slots (a flat polyline at 0 gives the
+        // teacher's label exactly, at 1 the result's), with each slot's progress: the segments read
+        // in order, the game's searched positions alone.
         let segments = vec!["gamma-1".to_string(), "gamma-2".to_string()];
-        let ends = sample(&games_dir, &segments, 280, 50, false, &at(&[0.0, 1.0]), &LC0_CURVE);
+        let teacher = sample(&games_dir, &segments, 280, 50, false, &at(0.0), &LC0_CURVE);
+        let result = sample(&games_dir, &segments, 280, 50, false, &at(1.0), &LC0_CURVE);
         let mut progress: Vec<Progress> = Vec::new();
         let mut reservoir = Reservoir::new(50, FREEZE_SEED);
         for segment in &segments {
@@ -783,20 +734,16 @@ mod tests {
             }
         }
         for (slot, record) in records.iter().enumerate() {
-            let (zero, one) = (ends.labels[0][slot], ends.labels[1][slot]);
             let lambda = polyline.at(usize::from(progress[slot].i), usize::from(progress[slot].n));
-            // The constant set is labelled directly at 0.5, so equal to the blend within an f32.
-            assert!((record.labels[0] - blend(zero, one, 0.5)).abs() < 1e-6, "slot {slot}");
-            assert_eq!(record.labels[1], blend(zero, one, lambda), "slot {slot}");
+            assert_eq!(record.label, crate::buckets::blend(teacher.labels[slot], result.labels[slot], lambda), "slot {slot}");
         }
 
         let never = || -> Result<Vec<StreamFile>, String> { panic!("a frozen set lists no files") };
-        let other = Labelling::new(&[LabelSet::Polyline], Some(Polyline::new([0.5; 10]))).unwrap();
+        let other = at(0.5);
         assert!(!is_complete(&dir, 50, &other));
         let refused = ensure(&dir, &games_dir, never, 50, &other, &LC0_CURVE).expect_err("another polyline");
         assert!(refused.contains("delete it"), "{refused}");
         assert!(read(&dir, 50, &other).is_err());
-        assert_eq!(read(&dir, 50, &at(&[0.5])).unwrap().len(), 50, "the constant set still reads");
         std::fs::remove_dir_all(&games_dir).ok();
         std::fs::remove_dir_all(std::path::Path::new(&dir).parent().unwrap()).ok();
     }
@@ -839,14 +786,14 @@ mod tests {
         let segments = vec!["gamma-1".to_string(), "gamma-2".to_string()];
         write_segments(&dir, &[(GAMES.repeat(20), 140), (GAMES.repeat(20), 140)]);
         // 2 segments x 20 x (3 + 4) positions = 280, 200 of them searched, drawn into 50 slots.
-        let first = sample(&dir, &segments, 280, 50, true, &at(&[0.5, 1.0]), &LC0_CURVE);
+        let first = sample(&dir, &segments, 280, 50, true, &at(0.5), &LC0_CURVE);
         assert_eq!((first.games, first.positions_read, first.positions_kept), (80, 280, 200));
         assert_eq!(first.positions.as_ref().map(Vec::len), Some(50));
-        assert_eq!(first.labels.iter().map(Vec::len).collect::<Vec<_>>(), vec![50, 50]);
+        assert_eq!(first.labels.len(), 50);
 
-        let later = sample(&dir, &segments, 280, 50, false, &at(&[1.0]), &LC0_CURVE);
+        let later = sample(&dir, &segments, 280, 50, false, &at(0.5), &LC0_CURVE);
         assert!(later.positions.is_none());
-        assert_eq!(later.labels[0], first.labels[1], "the same slots hold the same positions' labels");
+        assert_eq!(later.labels, first.labels, "the same slots hold the same positions' labels");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -857,7 +804,7 @@ mod tests {
         write_segments(&dir, &[(GAMES.repeat(20), 140), (BARE_KINGS_GAMES.repeat(20), 140)]);
         // 140 positions with the rook, then 140 of bare kings: all 280 read, as the .meta count them,
         // but the reservoir holds only the first segment's searched ones, 100.
-        let sample = sample(&dir, &segments, 280, 500, true, &at(&[1.0]), &LC0_CURVE);
+        let sample = sample(&dir, &segments, 280, 500, true, &at(1.0), &LC0_CURVE);
         assert_eq!((sample.games, sample.positions_read, sample.positions_kept), (80, 280, 100));
         let kept = sample.positions.expect("a first freeze samples positions");
         assert_eq!(kept.len(), 100);
@@ -865,39 +812,41 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A freeze writes its files, reads back what it drew, adds a lambda later beside the same
-    /// positions, and never reads its games again once frozen.
+    /// A freeze writes its files and reads back what it drew; labels deleted, as a new polyline
+    /// requires, are made again beside the same positions; and its games are never listed again
+    /// once frozen.
     #[test]
-    fn a_frozen_set_reads_back_and_grows_lambdas_without_redrawing() {
+    fn a_frozen_set_reads_back_and_its_labels_are_made_again_without_redrawing() {
         let games_dir = fixture_dir("frozen-games");
         let dir = format!("{}/frozen", fixture_dir("frozen-set"));
         // 280 positions, 200 searched: listed as their `.meta` less one final position a game.
         let files = write_segments(&games_dir, &[(GAMES.repeat(20), 100), (GAMES.repeat(20), 100)]);
 
-        assert!(read(&dir, 50, &at(&[0.5])).is_err(), "nothing is frozen yet");
-        ensure(&dir, &games_dir, || Ok(files.clone()), 50, &at(&[0.5]), &LC0_CURVE).unwrap();
-        let first = read(&dir, 50, &at(&[0.5])).unwrap();
+        assert!(read(&dir, 50, &at(0.5)).is_err(), "nothing is frozen yet");
+        ensure(&dir, &games_dir, || Ok(files.clone()), 50, &at(0.5), &LC0_CURVE).unwrap();
+        let first = read(&dir, 50, &at(0.5)).unwrap();
         assert_eq!(first.len(), 50);
-        assert!(read(&dir, 50, &at(&[1.0])).is_err(), "lambda 1.0 is not frozen yet");
 
         // Frozen means frozen: the files are never listed again.
         let never = || -> Result<Vec<StreamFile>, String> { panic!("a frozen set lists no files") };
-        ensure(&dir, &games_dir, never, 50, &at(&[0.5, 1.0]), &LC0_CURVE).unwrap();
-        let both = read(&dir, 50, &at(&[0.5, 1.0])).unwrap();
-        let drawn = sample(&games_dir, &["gamma-1".to_string(), "gamma-2".to_string()], 280, 50, false, &at(&[1.0]), &LC0_CURVE);
-        for ((record, before), &later) in both.iter().zip(&first).zip(&drawn.labels[0]) {
+        std::fs::remove_dir_all(labels_dir(&dir)).unwrap();
+        assert!(read(&dir, 50, &at(1.0)).is_err(), "the labels are gone");
+        ensure(&dir, &games_dir, never, 50, &at(1.0), &LC0_CURVE).unwrap();
+        let again = read(&dir, 50, &at(1.0)).unwrap();
+        let drawn = sample(&games_dir, &["gamma-1".to_string(), "gamma-2".to_string()], 280, 50, false, &at(1.0), &LC0_CURVE);
+        for ((record, before), &label) in again.iter().zip(&first).zip(&drawn.labels) {
             assert_eq!(record.canonical.pieces, before.canonical.pieces);
-            assert_eq!(record.labels, vec![before.labels[0], later]);
+            assert_eq!(record.label, label);
         }
-        assert!(ensure(&dir, &games_dir, never, 60, &at(&[0.5]), &LC0_CURVE).is_err(), "frozen smaller");
+        assert!(ensure(&dir, &games_dir, never, 60, &at(1.0), &LC0_CURVE).is_err(), "frozen smaller");
 
         // A run asking fewer reads the same seeded subset every time, in the frozen order.
-        ensure(&dir, &games_dir, never, 20, &at(&[0.5]), &LC0_CURVE).unwrap();
-        let fewer = read(&dir, 20, &at(&[0.5, 1.0])).unwrap();
+        ensure(&dir, &games_dir, never, 20, &at(1.0), &LC0_CURVE).unwrap();
+        let fewer = read(&dir, 20, &at(1.0)).unwrap();
         assert_eq!(fewer.len(), 20);
-        let kept: Vec<&CacheRecord> = both.iter().zip(subset(50, 20)).filter(|(_, keep)| *keep).map(|(record, _)| record).collect();
+        let kept: Vec<&CacheRecord> = again.iter().zip(subset(50, 20)).filter(|(_, keep)| *keep).map(|(record, _)| record).collect();
         for (record, expected) in fewer.iter().zip(kept) {
-            assert_eq!((&record.canonical.pieces, &record.labels), (&expected.canonical.pieces, &expected.labels));
+            assert_eq!((&record.canonical.pieces, record.label), (&expected.canonical.pieces, expected.label));
         }
         std::fs::remove_dir_all(&games_dir).ok();
         std::fs::remove_dir_all(std::path::Path::new(&dir).parent().unwrap()).ok();
@@ -907,7 +856,7 @@ mod tests {
     fn a_set_frozen_before_the_tables_labelled_it_is_refused() {
         let dir = fixture_dir("no-labels-manifest");
         std::fs::write(manifest_path(&dir), "seed\t20261017\nkeep\tsearched\ngames\t1\npositions\t3\nrows\t1\nsegment\tgamma-1\n").unwrap();
-        let Err(refused) = read(&dir, 1, &at(&[0.5])) else { panic!("an old set is refused") };
+        let Err(refused) = read(&dir, 1, &at(0.5)) else { panic!("an old set is refused") };
         assert!(refused.contains("before the tables"), "{refused}");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -916,7 +865,7 @@ mod tests {
     fn a_set_frozen_before_the_final_position_was_left_out_is_refused() {
         let dir = fixture_dir("old-manifest");
         std::fs::write(manifest_path(&dir), "seed\t20261017\ngames\t1\npositions\t3\nrows\t1\nsegment\tgamma-1\n").unwrap();
-        let Err(refused) = read(&dir, 1, &at(&[0.5])) else { panic!("an old set is refused") };
+        let Err(refused) = read(&dir, 1, &at(0.5)) else { panic!("an old set is refused") };
         assert!(refused.contains("delete it"), "{refused}");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -926,12 +875,12 @@ mod tests {
         let games_dir = fixture_dir("quiet-games");
         let dir = format!("{}/frozen", fixture_dir("quiet-set"));
         let files = write_segments(&games_dir, &[(GAMES.repeat(20), 100), (GAMES.repeat(20), 100)]);
-        ensure(&dir, &games_dir, || Ok(files), 50, &at(&[0.5]), &LC0_CURVE).unwrap();
+        ensure(&dir, &games_dir, || Ok(files), 50, &at(0.5), &LC0_CURVE).unwrap();
         // As the quiet filter's sets were frozen, before it was removed.
         let manifest = std::fs::read_to_string(manifest_path(&dir)).unwrap().replace(&format!("keep\t{KEPT}"), "keep\tquiet");
         std::fs::write(manifest_path(&dir), manifest).unwrap();
         let never = || -> Result<Vec<StreamFile>, String> { panic!("a frozen set lists no files") };
-        let refused = ensure(&dir, &games_dir, never, 50, &at(&[0.5, 1.0]), &LC0_CURVE).expect_err("another set's directory");
+        let refused = ensure(&dir, &games_dir, never, 50, &at(0.5), &LC0_CURVE).expect_err("another set's directory");
         assert!(refused.contains("quiet"), "{refused}");
         std::fs::remove_dir_all(&games_dir).ok();
         std::fs::remove_dir_all(std::path::Path::new(&dir).parent().unwrap()).ok();
@@ -943,7 +892,7 @@ mod tests {
         let dir = format!("{}/frozen", fixture_dir("full-count-set"));
         // The `.meta` positions themselves, final ones included: not what a listing holds.
         let files = write_segments(&games_dir, &[(GAMES.repeat(20), 140), (GAMES.repeat(20), 140)]);
-        let refused = ensure(&dir, &games_dir, || Ok(files), 50, &at(&[0.5]), &LC0_CURVE).expect_err("a full count");
+        let refused = ensure(&dir, &games_dir, || Ok(files), 50, &at(0.5), &LC0_CURVE).expect_err("a full count");
         assert!(refused.contains("200 searched positions, but their .meta say 280"), "{refused}");
         std::fs::remove_dir_all(&games_dir).ok();
         std::fs::remove_dir_all(std::path::Path::new(&dir).parent().unwrap()).ok();
@@ -955,7 +904,7 @@ mod tests {
         let dir = format!("{}/frozen", fixture_dir("too-few-set"));
         // 200 searched positions, enough for 150, but 100 of them bare kings: only 100 kept.
         let files = write_segments(&games_dir, &[(GAMES.repeat(20), 100), (BARE_KINGS_GAMES.repeat(20), 100)]);
-        let refused = ensure(&dir, &games_dir, || Ok(files), 150, &at(&[0.5]), &LC0_CURVE).expect_err("too few");
+        let refused = ensure(&dir, &games_dir, || Ok(files), 150, &at(0.5), &LC0_CURVE).expect_err("too few");
         assert!(refused.contains("more test games"), "{refused}");
         assert!(!std::path::Path::new(&manifest_path(&dir)).exists(), "nothing frozen");
         std::fs::remove_dir_all(&games_dir).ok();

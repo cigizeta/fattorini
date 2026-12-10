@@ -17,7 +17,7 @@
 //! polyline; the test set with the polyline set every training reads, since `freeze::read` refuses a
 //! set it lacks rather than writing one.
 
-use super::buckets::{BucketStream, LabelSet, Labelling};
+use super::buckets::{BucketStream, Labelling};
 use super::cache::CacheRecord;
 use super::pgn_stream::splitmix64;
 use super::train_stream::TrainStream;
@@ -85,7 +85,8 @@ fn measure(config: &str, batches: usize, source: &Source) -> Result<String, Stri
     let mut count = |records: &[CacheRecord]| tally.add(&network_batch::host_batch(records, architecture).features);
     let from = match source {
         Source::Buckets(buckets) => {
-            let labelling = Labelling::new(&[LabelSet::Constant(0.0)], None)?;
+            // Rows are counted, labels never read: any polyline will do.
+            let labelling = Labelling::new(polyline::Polyline::new([0.0; polyline::BUCKETS]));
             let mut stream = BucketStream::open(buckets, labelling, 0)?;
             for _ in 0..batches {
                 count(&stream.next_batch(batch_size));
@@ -109,15 +110,14 @@ fn measure(config: &str, batches: usize, source: &Source) -> Result<String, Stri
     Ok(format!("{path}, {:?}, batches of {batch_size}, from {from}\n{}", config.architecture, tally.report()))
 }
 
-/// Lc0's frozen test set on the remote, whole, labelled at the shared polyline (as `material.rs`
-/// finds them): read only.
+/// Lc0's frozen test set on the remote, whole, labelled at the shared polyline: read only.
 fn test_set() -> Result<(String, Vec<CacheRecord>), String> {
     let root = preprocessing_config::LC0_ROOT;
     let frozen = remote::remote_path(&format!("{root}/frozen"));
     let polyline_path = remote::remote_path(&format!("{root}/polyline.txt"));
     let rows = freeze::frozen_rows(&frozen)?.ok_or_else(|| format!("{frozen} holds no frozen test set"))?;
     let polyline = polyline::read(&polyline_path).ok_or_else(|| format!("{polyline_path}: no polyline"))?;
-    let labelling = Labelling::new(&[LabelSet::Polyline], Some(polyline))?;
+    let labelling = Labelling::new(polyline);
     println!("reading {frozen}, {rows} positions");
     Ok((frozen.clone(), freeze::read(&frozen, rows, &labelling)?))
 }

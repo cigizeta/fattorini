@@ -205,12 +205,12 @@ fn read_pieces(reader: &mut impl Read) -> Vec<u16> {
 /// than duplicating its fields, so `batch.rs` can hand `&record.canonical` straight to it, no adapter
 /// step.
 ///
-/// `labels` holds one label for training, the polyline's; several elsewhere: a bucket's two ends,
-/// lambda 0 and 1, blended when read, or one per label set of a frozen test set (`material`).
+/// `label` is the polyline's: the blend of the teacher's label and the result's at the position's own
+/// lambda (`buckets::Labelling`).
 #[derive(Clone)]
 pub struct CacheRecord {
     pub canonical: CanonicalPosition,
-    pub labels: Vec<f32>,
+    pub label: f32,
     /// Where the position stands in its game, for a label blended by progress: set by the PGN stream
     /// and kept in the buckets; zero (`Progress::UNKNOWN`) wherever nothing needs it.
     pub progress: Progress,
@@ -229,17 +229,15 @@ impl Progress {
 }
 
 impl CacheRecord {
-    /// A record with one label.
+    /// A record of unknown progress.
     #[cfg(test)]
     pub fn new(canonical: CanonicalPosition, label: f32) -> CacheRecord {
-        CacheRecord { canonical, labels: vec![label], progress: Progress::UNKNOWN }
+        CacheRecord { canonical, label, progress: Progress::UNKNOWN }
     }
 
-    /// The label of a one-label record, as training reads it. Panics on a record of several (the
-    /// buckets' two ends, a frozen set's several label sets), whose readers say which they mean.
+    /// Its label, as training reads it.
     pub fn label(&self) -> f32 {
-        assert_eq!(self.labels.len(), 1, "a record of {} labels has no single label", self.labels.len());
-        self.labels[0]
+        self.label
     }
 }
 

@@ -426,6 +426,14 @@ pub(crate) fn self_play_game_labels(collected: &CollectedSelfPlayGame, lambda: f
         .collect()
 }
 
+/// One game's two ends of the blend, one of each per training position as `self_play_game_labels`:
+/// the teacher's label alone, then the result's alone (a decisive score, a mate or the tables, is the
+/// same at both). The direct blend is linear between them, so the label at any lambda is their
+/// blend (`buckets::blend`): what the buckets store, and the freezer blends at the polyline's lambda.
+pub(crate) fn self_play_game_ends(collected: &CollectedSelfPlayGame, game_index: u64, curve: &Curve) -> (Vec<f32>, Vec<f32>) {
+    (self_play_game_labels(collected, 0.0, game_index, curve), self_play_game_labels(collected, 1.0, game_index, curve))
+}
+
 /// What a training set or a test set keeps of a game, as a frozen set's manifest and a bucket
 /// directory's state record it: every searched position, all but the final one. No move is played
 /// from the final position, so no search ever labelled it, and its label is the result alone; the

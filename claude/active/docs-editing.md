@@ -29,6 +29,9 @@ code and the repository's rules, and edits a page only when asked. (This replace
   pieces, not both pieces' color).
 - **Symbols in prose are plain letters** (the developer, 2026-12-09): N, D, 2 × D, never `D` or
   2D; code formatting only for notation quoted as such (`N +> D`, `* 2`).
+- **Numbers as values are digits** (the developer, 2026-12-10): a value, a bound, or a payoff is
+  written -1, 0, 1, 1/2, never "minus one", "zero", "one half". Counting words stay words ("one
+  feature for each piece", "two hidden layers"), and so do names (zero-sum game).
 - **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
   of chapters (one page each), each of sections (its headings).
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other

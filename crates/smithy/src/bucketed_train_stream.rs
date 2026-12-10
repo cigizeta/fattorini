@@ -98,7 +98,7 @@ impl TrainStream for BucketedTrainStream {
 mod tests {
     use super::*;
     use crate::pgn_stream::StreamFile;
-    use crate::buckets::LabelSet;
+    use crate::polyline::{Polyline, BUCKETS};
     use std::sync::atomic::AtomicBool;
 
     /// Three games: a rook alone beside the kings (2 searched positions), a rook and a knight (3), and
@@ -132,17 +132,17 @@ mod tests {
     }
 
     fn labelling() -> Labelling {
-        Labelling::new(&[LabelSet::Constant(0.5)], None).unwrap()
+        Labelling::new(Polyline::new([0.5; BUCKETS]))
     }
 
     /// A batch as a comparable key: its positions' bytes and its labels' bits.
-    fn key(batch: &[CacheRecord]) -> Vec<(Vec<u8>, Vec<u32>)> {
+    fn key(batch: &[CacheRecord]) -> Vec<(Vec<u8>, u32)> {
         batch
             .iter()
             .map(|record| {
                 let mut bytes = Vec::new();
                 crate::cache::write_position(&mut bytes, &record.canonical);
-                (bytes, record.labels.iter().map(|label| label.to_bits()).collect())
+                (bytes, record.label.to_bits())
             })
             .collect()
     }

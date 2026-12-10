@@ -75,7 +75,7 @@ use super::grouped_test_set::GroupedTestSet;
 use super::net_config::{self, NetConfig};
 use super::{transformer_batch, transformer_network};
 use super::pgn_stream::StreamFile;
-use super::buckets::{self, BucketStream, LabelSet, Labelling, Prepared};
+use super::buckets::{self, BucketStream, Labelling, Prepared};
 use super::pgn_train_stream;
 use super::train_stream::BatchSource;
 use super::budget::Budget;
@@ -3803,7 +3803,7 @@ impl Attempt<'_> {
         } else {
             (scattered, None)
         };
-        let labelling = Labelling::new(&[LabelSet::Polyline], Some(polyline))?;
+        let labelling = Labelling::new(polyline);
         test.freeze(&labelling, &curve)?;
         log::info!(
             "training: the polyline on {} positions, {} training set files",
@@ -4410,7 +4410,7 @@ impl TestSet {
         freeze::ensure(&self.frozen, &self.games, files, self.frozen_rows, labelling, curve)
     }
 
-    /// The frozen set, labelled for each of `labelling`'s arms.
+    /// The frozen set, labelled at `labelling`'s polyline.
     fn read(&self, labelling: &Labelling) -> Result<RecordsSource, String> {
         Ok(RecordsSource(freeze::read(&self.frozen, self.rows, labelling)?))
     }

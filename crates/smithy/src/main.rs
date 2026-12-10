@@ -29,7 +29,6 @@ mod book_scores;
 mod budget;
 mod candidates;
 mod census;
-mod material;
 mod checkpoint_store;
 mod freeze;
 mod history;
@@ -83,8 +82,6 @@ fn main() {
         Some(lc0::rewrite::REWRITE_COMMAND) => lc0::rewrite::run(&rest),
         // Where the kings stand in Lc0's test set and corpus, a check run by hand: in no usage line.
         Some(census::COMMAND) => census::run(&rest),
-        // What material is worth to Lc0, the results, the labels and a network: run by hand.
-        Some(material::COMMAND) => material::run(&rest),
         // How many of the transform's rows a training batch touches, a check run by hand.
         Some(batch_rows::COMMAND) => batch_rows::run(&rest),
         // A running attempt's latest round as a `.nnue`, for the engine's speed work: run by hand.

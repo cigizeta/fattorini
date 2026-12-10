@@ -23,11 +23,23 @@ use std::thread::JoinHandle;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use super::cache::{CacheRecord, Progress};
+use super::cache::Progress;
+use fattorini::features::CanonicalPosition;
 use fattorini::labels::Curve;
 use fattorini::tablebase::SyzygyTablebase;
 
-use super::game_labels::{self_play_game_kept, self_play_game_labels, self_play_game_tablebase, ReadWait, SelfPlaySegmentReader, Stopped};
+use super::game_labels::{self_play_game_ends, self_play_game_kept, self_play_game_tablebase, ReadWait, SelfPlaySegmentReader, Stopped};
+
+/// One searched position as the stream sends it: the two ends of its blend, the teacher's label and
+/// the result's (`self_play_game_ends`), and its progress in its game, the polyline's argument. What
+/// the buckets store, blended as a batch loads.
+#[derive(Clone)]
+pub(crate) struct EndsRecord {
+    pub canonical: CanonicalPosition,
+    pub teacher: f32,
+    pub result: f32,
+    pub progress: Progress,
+}
 
 /// SplitMix64's output function: a well-mixed 64-bit hash of `value`, so that consecutive indices
 /// give independent-looking draws. Not a seeded library RNG: its output is fixed by this code alone,
@@ -56,9 +68,6 @@ pub(crate) struct Tally {
 /// How the stream reads its files.
 #[derive(Clone, Debug)]
 pub(crate) struct StreamOptions {
-    /// The direct blend's lambdas: every record carries one label per lambda, in this order (the
-    /// buckets read lambdas 0 and 1, the two ends the polyline blends).
-    pub lambdas: Vec<f64>,
     /// Worker threads, at least 1.
     pub threads: usize,
     /// Files open at once across every worker, at least `threads`; each worker owns an equal share.
@@ -67,9 +76,8 @@ pub(crate) struct StreamOptions {
     /// out neighbouring, near-identical plies of one game.
     pub keep_probability: f64,
     pub seed: u64,
-    /// When set, every position the tables answer is labelled by them at every lambda
-    /// (`self_play_game_tablebase`): the NNUE forges' scatter. `None` for the transformer's stream
-    /// and the tests.
+    /// When set, every position the tables answer is labelled by them at both ends
+    /// (`self_play_game_tablebase`): the NNUE forges' scatter. `None` for the tests.
     pub tablebase: Option<Arc<SyzygyTablebase>>,
     /// What every score is read through, the teacher's (`labels::Curve`): Lc0's curve for Lc0's
     /// corpus, `labels::LOGISTIC` for PeSTO and our networks.
@@ -86,8 +94,8 @@ const GAMES_IN_FLIGHT_PER_WORKER: usize = 4;
 
 /// The positions of one pass over its files.
 pub(crate) struct PgnStream {
-    receiver: Option<Receiver<Vec<CacheRecord>>>,
-    pending: std::vec::IntoIter<CacheRecord>,
+    receiver: Option<Receiver<Vec<EndsRecord>>>,
+    pending: std::vec::IntoIter<EndsRecord>,
     handles: Vec<JoinHandle<Tally>>,
 }
 
@@ -95,7 +103,6 @@ impl PgnStream {
     /// Starts the workers over `files`, read in this order as files free up.
     pub fn start(files: Vec<StreamFile>, options: StreamOptions) -> PgnStream {
         assert!(options.threads > 0, "a stream needs at least one worker");
-        assert!(!options.lambdas.is_empty(), "a stream labels at least one lambda");
         assert!(options.open_files >= options.threads, "every worker needs at least one open file");
         assert!(
             options.keep_probability > 0.0 && options.keep_probability <= 1.0,
@@ -122,7 +129,7 @@ impl PgnStream {
     }
 
     /// The next position, or `None` once every file is drained.
-    pub fn next(&mut self) -> Option<CacheRecord> {
+    pub fn next(&mut self) -> Option<EndsRecord> {
         loop {
             if let Some(labelled) = self.pending.next() {
                 return Some(labelled);
@@ -199,7 +206,7 @@ fn pick(open: &[OpenFile], rng: &mut StdRng) -> usize {
 /// Returns once its files and the list are drained, or as soon as a send fails.
 fn worker(
     files: &[StreamFile], next_file: &AtomicUsize, slots: usize, options: &StreamOptions, seed: u64,
-    sender: &SyncSender<Vec<CacheRecord>>,
+    sender: &SyncSender<Vec<EndsRecord>>,
 ) -> Tally {
     let mut rng = StdRng::seed_from_u64(seed);
     let wait = read_wait(options);
@@ -234,24 +241,24 @@ fn worker(
         let count = collected.position_count() as u64;
         file.left = file.left.saturating_sub(count);
         let (positions, keeps) = self_play_game_kept(&collected, game_index);
-        let mut labels: Vec<Vec<f32>> =
-            options.lambdas.iter().map(|&lambda| self_play_game_labels(&collected, lambda, game_index, &options.curve)).collect();
+        let (mut teacher, mut result) = self_play_game_ends(&collected, game_index, &options.curve);
         if let Some(tablebase) = &options.tablebase {
             for (ply, label) in self_play_game_tablebase(&collected, tablebase, game_index).into_iter().enumerate() {
                 if let Some(label) = label {
-                    labels.iter_mut().for_each(|set| set[ply] = label);
+                    (teacher[ply], result[ply]) = (label, label);
                 }
             }
         }
         // A kept position is a searched one, so its ply is below the searched count.
         let n = u16::try_from(collected.scores_pawns().len()).expect("a game of fewer than 65536 searched positions");
-        let kept: Vec<CacheRecord> = positions
+        let kept: Vec<EndsRecord> = positions
             .into_iter()
             .enumerate()
             .filter(|&(ply, _)| keeps[ply] && rng.random_range(0..1u64 << 53) < threshold)
-            .map(|(ply, canonical)| CacheRecord {
+            .map(|(ply, canonical)| EndsRecord {
                 canonical,
-                labels: labels.iter().map(|set| set[ply]).collect(),
+                teacher: teacher[ply],
+                result: result[ply],
                 progress: Progress { i: ply as u16, n },
             })
             .collect();
@@ -306,7 +313,6 @@ mod tests {
 
     fn options(threads: usize, open_files: usize, keep_probability: f64) -> StreamOptions {
         StreamOptions {
-            lambdas: vec![0.7, 1.0],
             threads,
             open_files,
             keep_probability,
@@ -342,23 +348,21 @@ mod tests {
         let mut stream = PgnStream::start(files, options(3, 4, 1.0));
         let mut labels: Vec<(f32, f32)> = Vec::new();
         while let Some(record) = stream.next() {
-            assert_eq!(record.labels.len(), 2, "one label per lambda");
-            labels.push((record.labels[0], record.labels[1]));
+            labels.push((record.teacher, record.result));
         }
         assert_eq!(stream.finish(), Tally { games: 48, positions: read });
         assert_eq!(labels.len() as u64, expected);
 
-        // The same multiset of label pairs as the games labelled one by one, each lambda in its
-        // column, each game's final position left out.
+        // The same multiset of pairs of ends as the games labelled one by one, each game's final
+        // position left out.
         let mut reader_labels = Vec::new();
         for index in 0..7 {
             let path = format!("{dir}/gamma-{index}.pgn.zst");
             let mut reader = SelfPlaySegmentReader::open(&path);
             while let Some((game_index, collected)) = reader.next_game(&path) {
                 let keeps = self_play_game_kept(&collected, game_index).1;
-                let first = self_play_game_labels(&collected, 0.7, game_index, &Curve::Atan(fattorini::labels::LC0_FILES));
-                let second = self_play_game_labels(&collected, 1.0, game_index, &Curve::Atan(fattorini::labels::LC0_FILES));
-                reader_labels.extend(first.into_iter().zip(second).zip(keeps).filter(|&(_, keep)| keep).map(|(pair, _)| pair));
+                let (teacher, result) = self_play_game_ends(&collected, game_index, &Curve::Atan(fattorini::labels::LC0_FILES));
+                reader_labels.extend(teacher.into_iter().zip(result).zip(keeps).filter(|&(_, keep)| keep).map(|(pair, _)| pair));
             }
         }
         let order = |a: &(f32, f32), b: &(f32, f32)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));

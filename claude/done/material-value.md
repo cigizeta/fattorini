@@ -1,7 +1,9 @@
 # Why the networks value material so little
 
-**Status:** agreed 2026-11-20 and written (`crates/smithy/src/material.rs`); to test, then run on
-the release's network.
+**Status:** agreed 2026-11-20 and written (`crates/smithy/src/material.rs`); no result was
+recorded. **Removed 2026-12-10** (the developer), with the constant label sets
+(lambda-convention.md): to rebuild it, compute Q alone and the result alone directly from the
+games, not from frozen label sets at lambda 0 and 1.
 
 ## Why
 
