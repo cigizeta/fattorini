@@ -116,10 +116,10 @@ the PeSTO evaluation over the board, and from there on it teaches the next gener
 ### Lambda by progress
 
 Each label blends two opinions about a position: `s`, the teacher's search score, and `z`, the game's
-result, with a weight lambda on the result:
+result, with a weight lambda on the teacher, as Stockfish's trainer has it:
 
 ```text
-label = (1 - lambda) * s + lambda * z
+label = lambda * s + (1 - lambda) * z
 ```
 
 How much should the result count? It depends on how far through the game the position is, and on
@@ -132,7 +132,7 @@ trust each in inverse proportion to how noisy it is. Neither error can be seen d
 search's noise. That gives the best weight:
 
 ```text
-lambda* = (Var(s) - Cov(s, z)) / (Var(s) + Var(z) - 2 * Cov(s, z))
+lambda* = (Var(z) - Cov(s, z)) / (Var(s) + Var(z) - 2 * Cov(s, z))
 ```
 
 It is measured in ten stages of the game, by progress from the first position to the last, and
@@ -141,10 +141,10 @@ each position takes its lambda from a line through the ten, never below 0 or abo
 The shape belongs to the teacher:
 
 - **A weak teacher,** such as PeSTO, stays about equally wrong all game, while the result gets more
-  certain as the game ends. Lambda rises from 0.11 to 0.97: early the search is trusted, late the
+  certain as the game ends. Lambda falls from 0.89 to 0.03: early the search is trusted, late the
   result.
-- **A strong teacher,** such as Leela Chess Zero, is already accurate. Lambda stays near 0.03, and
-  from mid-game it is 0: the formula finds no noise left to correct, the scores being right about who
+- **A strong teacher,** such as Leela Chess Zero, is already accurate. Lambda stays near 0.97, and
+  from mid-game it is 1: the formula finds no noise left to correct, the scores being right about who
   is winning and only a little timid about how much.
 
 So as Fattorini's own networks improve, their lambda is measured afresh each generation and should

@@ -2,25 +2,26 @@
 //! corpus's own games.
 //!
 //! Each searched position gives a pair from its side to move: `s`, the teacher's score read through
-//! the teacher's curve (its label at lambda 0), and `z`, the game's result (its label at lambda 1).
-//! With `s = v + e_s` and `z = v + e_z`, the errors independent of each other and of the true value
-//! v, the blend `(1 - lambda) s + lambda z` closest to v is at the inverse-variance weight; since
+//! the teacher's curve (its label at lambda 1), and `z`, the game's result (its label at lambda 0).
+//! Lambda is the teacher's weight, as Stockfish's trainer has it. With `s = v + e_s` and
+//! `z = v + e_z`, the errors independent of each other and of the true value v, the blend
+//! `lambda s + (1 - lambda) z` closest to v is at the inverse-variance weight; since
 //! `Cov(s, z) = Var(v)`,
 //!
 //! ```text
-//! lambda* = (Var(s) - Cov(s, z)) / (Var(s) + Var(z) - 2 Cov(s, z))
+//! lambda* = (Var(z) - Cov(s, z)) / (Var(s) + Var(z) - 2 Cov(s, z))
 //! ```
 //!
 //! valid where `s` is not squeezed toward 0 (the slope of z on s, `Cov / Var(s)`, at most 1).
 //!
 //! **By progress:** the i-th of a game's n searched positions, counted from the book exit, has
 //! progress `p = i / n`, in ten half-open buckets, bucket `(10 i) / n` in integers so a boundary goes
-//! to the upper bucket with no rounding. Each bucket's lambda* is clamped to [0, 1]: below 0 the
-//! teacher's s is squeezed, which no blend corrects, so s alone; above 1, z alone. No monotone rule:
-//! a weak, over-confident teacher (PeSTO) rises toward the result, an accurate one cautious late
-//! (Lc0) falls to 0. A position's lambda is the polyline through the ten, linear between bucket
+//! to the upper bucket with no rounding. Each bucket's lambda* is clamped to [0, 1]: above 1 the
+//! teacher's s is squeezed, which no blend corrects, so s alone; below 0, z alone. No monotone rule:
+//! a weak, over-confident teacher (PeSTO) falls toward the result, an accurate one cautious late
+//! (Lc0) rises to 1. A position's lambda is the polyline through the ten, linear between bucket
 //! centres (0.05, 0.15, ..., 0.95), flat beyond the end centres: never outside [0, 1], continuous.
-//! Lc0's late zeros are sound: toward a game's end s grows as reliable as z (simpler positions, the
+//! Lc0's late ones are sound: toward a game's end s grows as reliable as z (simpler positions, the
 //! tables), so s already carries what z would add, with less noise.
 //!
 //! **Measured from the scattered buckets,** which hold s, z and each position's progress: every
@@ -92,7 +93,7 @@ impl Moments {
     fn lambda(&self) -> Option<f64> {
         let (var_s, var_z, cov) = self.spreads()?;
         let total = var_s + var_z - 2.0 * cov;
-        (var_s > 0.0 && total > 0.0).then(|| (var_s - cov) / total)
+        (var_s > 0.0 && total > 0.0).then(|| (var_z - cov) / total)
     }
 }
 
@@ -163,7 +164,7 @@ fn is_certainty(s: f32, z: f32) -> bool {
 
 /// The polyline of the buckets `dir`, read by `threads` a bucket at a time, and the positions it was
 /// measured on, `bar` counting every record read; `None` when stopped, checked between buckets. A
-/// bucket of progress with too few pairs to measure takes lambda 0, s alone.
+/// bucket of progress with too few pairs to measure takes lambda 1, s alone.
 pub(crate) fn measure(dir: &str, threads: usize, stop: &AtomicBool, bar: &progress::Bar) -> Option<(Polyline, u64)> {
     let next = AtomicUsize::new(0);
     let total = Mutex::new([Moments::default(); BUCKETS]);
@@ -197,7 +198,7 @@ pub(crate) fn measure(dir: &str, threads: usize, stop: &AtomicBool, bar: &progre
     }
     let sums = total.into_inner().expect("the sums' lock");
     let positions = sums.iter().map(|moments| moments.n).sum();
-    Some((Polyline::new(sums.map(|moments| moments.lambda().unwrap_or(0.0))), positions))
+    Some((Polyline::new(sums.map(|moments| moments.lambda().unwrap_or(1.0))), positions))
 }
 
 /// The polyline kept at `path` (`polyline.txt`), or measured on the buckets `dir` and kept there
@@ -246,7 +247,7 @@ mod tests {
     use super::*;
 
     /// Independent noises give the inverse-variance weight: v over four values, e_s of variance
-    /// 0.01, e_z of 0.04, so lambda* = 0.01 / 0.05 = 0.2.
+    /// 0.01, e_z of 0.04, so s's weight lambda* = 0.04 / 0.05 = 0.8.
     #[test]
     fn independent_noises_give_the_inverse_variance_weight() {
         let mut moments = Moments::default();
@@ -257,19 +258,19 @@ mod tests {
                 }
             }
         }
-        assert!((moments.lambda().unwrap() - 0.2).abs() < 1e-12);
+        assert!((moments.lambda().unwrap() - 0.8).abs() < 1e-12);
     }
 
-    /// A squeezed s, `s = c v`: lambda* negative though s has an error, which the clamp turns into 0.
+    /// A squeezed s, `s = c v`: lambda* above 1 though s has an error, which the clamp turns into 1.
     #[test]
-    fn a_squeezed_score_gives_a_negative_lambda() {
+    fn a_squeezed_score_gives_a_lambda_above_one() {
         let mut moments = Moments::default();
         for v in [-0.6, -0.2, 0.2, 0.6] {
             for noise in [-0.3, 0.3] {
                 moments.add(0.8 * v, v + noise);
             }
         }
-        assert!(moments.lambda().unwrap() < 0.0);
+        assert!(moments.lambda().unwrap() > 1.0);
     }
 
     #[test]

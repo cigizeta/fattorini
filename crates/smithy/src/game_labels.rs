@@ -431,7 +431,7 @@ pub(crate) fn self_play_game_labels(collected: &CollectedSelfPlayGame, lambda: f
 /// same at both). The direct blend is linear between them, so the label at any lambda is their
 /// blend (`buckets::blend`): what the buckets store, and the freezer blends at the polyline's lambda.
 pub(crate) fn self_play_game_ends(collected: &CollectedSelfPlayGame, game_index: u64, curve: &Curve) -> (Vec<f32>, Vec<f32>) {
-    (self_play_game_labels(collected, 0.0, game_index, curve), self_play_game_labels(collected, 1.0, game_index, curve))
+    (self_play_game_labels(collected, 1.0, game_index, curve), self_play_game_labels(collected, 0.0, game_index, curve))
 }
 
 /// What a training set or a test set keeps of a game, as a frozen set's manifest and a bucket
@@ -690,14 +690,14 @@ mod tests {
 
     #[test]
     fn a_score_comment_round_trips_back_to_its_own_mover() {
-        // Exercises both halves of the frame conversion. At `lambda = 0` the result contributes
+        // Exercises both halves of the frame conversion. At `lambda = 1` the result contributes
         // nothing, so the two conversions compose into the identity: a comment is written in the
         // mover's own frame, turned White-relative for the blend, and turned back for the mover it
         // describes, landing on exactly `score(comment)` for both plies -- the negative one included.
         let game = replayed_game(BARE_KINGS_GAME);
         assert_eq!(self_play_game_positions(&game, 0).len(), 3, "before Kd2, before Kd7, and the final one");
 
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
+        let labels = self_play_game_labels(&game, 1.0, 0, &Curve::Atan(test_teacher()));
         assert_eq!(labels.len(), 3);
         assert_eq!(labels[2], 1.0, "the final position, White to move after 1-0, is labelled with the result");
         assert!((labels[0] - score(1.50) as f32).abs() < 1e-6, "White's own +1.50 stays +1.50-worth for White");
@@ -712,10 +712,10 @@ mod tests {
     fn one_outcome_reaches_alternating_plies_with_opposite_signs() {
         // The property whose absence cost three epochs of training: every feature the networks read is
         // side-to-move relative, so one game result has to reach a White-to-move ply and a Black-to-move
-        // ply with *opposite* signs. `lambda = 1.0` isolates it -- every label is the outcome alone,
+        // ply with *opposite* signs. `lambda = 0.0` isolates it -- every label is the outcome alone,
         // with no score blended in -- over a bare-kings game where nothing about the position changes
         // except whose move it is. Before `labels::side_to_move_relative`, both labels had the same sign.
-        let labels = self_play_game_labels(&replayed_game(BARE_KINGS_GAME), 1.0, 0, &Curve::Atan(test_teacher()));
+        let labels = self_play_game_labels(&replayed_game(BARE_KINGS_GAME), 0.0, 0, &Curve::Atan(test_teacher()));
         assert_eq!(labels.len(), 3);
         assert!((labels[0] - 1.0).abs() < 1e-6, "White is to move and White won: {}", labels[0]);
         assert!((labels[1] + 1.0).abs() < 1e-6, "Black is to move and Black lost: {}", labels[1]);
@@ -833,12 +833,12 @@ mod tests {
         let game = replayed_game(
             "[Result \"1-0\"]\n[FEN \"4k3/8/8/8/8/8/8/4K3 w - - 0 1\"]\n[SetUp \"1\"]\n\n1. Kd2 {#3} Kd7 {-1.20}\n1-0\n",
         );
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
+        let labels = self_play_game_labels(&game, 1.0, 0, &Curve::Atan(test_teacher()));
         assert_eq!(labels.len(), 3, "two searched positions and the final one");
         // White's own `#3` reconstructs to `MATE_SCORE` pawns, which is decisive regardless of
         // `lambda` -- a hard `1.0` by sign.
         assert!((labels[0] - 1.0).abs() < 1e-6, "White's own #3 should read as a win for White, exactly 1.0");
-        // lambda = 0.0, so this non-decisive label is exactly `score(pawns)`, and Black is to move, so
+        // lambda = 1.0, so this non-decisive label is exactly `score(pawns)`, and Black is to move, so
         // the two conversions compose to the identity.
         assert!((labels[1] - score(-1.20) as f32).abs() < 1e-6, "Black's own -1.20 should come back to Black as -1.20");
     }
@@ -881,13 +881,13 @@ mod tests {
         assert_eq!(positions[0].side_to_move, Color::White, "the first emitted position is after 1. e4 e5");
         assert_eq!(positions[2].side_to_move, Color::White, "the final position, after 2... Nc6");
 
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
+        let labels = self_play_game_labels(&game, 1.0, 0, &Curve::Atan(test_teacher()));
         assert!((labels[0] - score(0.20) as f32).abs() < 1e-6);
         assert!((labels[1] - score(-0.10) as f32).abs() < 1e-6, "Black's own -0.10, for Black");
         assert_eq!(labels[2], 0.0, "a draw labels the final position 0");
         // Read through a teacher's scale, the same comment says what its games made of it.
         let teacher = fattorini::labels::Scale::with_one_pawn(0.62, 128.0);
-        let calibrated = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(teacher));
+        let calibrated = self_play_game_labels(&game, 1.0, 0, &Curve::Atan(teacher));
         assert!((calibrated[0] - teacher.score(0.20) as f32).abs() < 1e-6);
         assert!(calibrated[0] > labels[0], "a teacher whose pawn is worth more reads its +0.20 higher");
     }
@@ -899,7 +899,7 @@ mod tests {
         );
         assert_eq!(game.best_moves, vec![Some("g1f3".to_string()), Some("d8h4".to_string()), None], "a score alone has none");
         assert_eq!(self_play_game_positions(&game, 0).len(), 4, "every best move is legal in its position");
-        let labels = self_play_game_labels(&game, 0.0, 0, &Curve::Atan(test_teacher()));
+        let labels = self_play_game_labels(&game, 1.0, 0, &Curve::Atan(test_teacher()));
         assert!((labels[0] - score(0.20) as f32).abs() < 1e-6, "the score reads as before");
         assert_eq!(labels[1], -1.0, "a mate with a move is still decisive");
     }

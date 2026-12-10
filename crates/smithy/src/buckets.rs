@@ -345,9 +345,9 @@ pub(crate) fn ensure_piece_counts(dir: &str, threads: usize, stop: &AtomicBool, 
 }
 
 /// The direct blend at `lambda`, from its two ends, the teacher's label and the result's: lambda is
-/// the result's weight.
+/// the teacher's weight, as Stockfish's (`labels::compute_labels_direct`).
 pub(crate) fn blend(teacher: f32, result: f32, lambda: f64) -> f32 {
-    ((1.0 - lambda) * f64::from(teacher) + lambda * f64::from(result)) as f32
+    (lambda * f64::from(teacher) + (1.0 - lambda) * f64::from(result)) as f32
 }
 
 /// `files` scattered into `dir` without the tables, which a test machine may lack, through Lc0's
@@ -967,9 +967,9 @@ mod tests {
         let epoch = BucketStream::open(&buckets, Labelling::new(polyline), 0).unwrap().next_batch(25);
         let as_key = |record: &CacheRecord, label: f32| (key(record).0, record.progress.i, record.progress.n, (f64::from(label) * 1e5).round() as i64);
         // The two ends, read in the same order, so position by position.
-        let mut expected: Vec<_> = direct(&files, 0.0)
+        let mut expected: Vec<_> = direct(&files, 1.0)
             .iter()
-            .zip(direct(&files, 1.0))
+            .zip(direct(&files, 0.0))
             .map(|(teacher, result)| {
                 let (i, n) = (usize::from(teacher.progress.i), usize::from(teacher.progress.n));
                 assert!(i < n, "a searched position's progress, {i} of {n}");

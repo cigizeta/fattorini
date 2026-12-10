@@ -709,12 +709,12 @@ mod tests {
         assert!(is_complete(&dir, 50, &labelling));
         let records = read(&dir, 50, &labelling).unwrap();
 
-        // The hand blend, from the two ends drawn into the same slots (a flat polyline at 0 gives the
-        // teacher's label exactly, at 1 the result's), with each slot's progress: the segments read
+        // The hand blend, from the two ends drawn into the same slots (a flat polyline at 1 gives the
+        // teacher's label exactly, at 0 the result's), with each slot's progress: the segments read
         // in order, the game's searched positions alone.
         let segments = vec!["gamma-1".to_string(), "gamma-2".to_string()];
-        let teacher = sample(&games_dir, &segments, 280, 50, false, &at(0.0), &LC0_CURVE);
-        let result = sample(&games_dir, &segments, 280, 50, false, &at(1.0), &LC0_CURVE);
+        let teacher = sample(&games_dir, &segments, 280, 50, false, &at(1.0), &LC0_CURVE);
+        let result = sample(&games_dir, &segments, 280, 50, false, &at(0.0), &LC0_CURVE);
         let mut progress: Vec<Progress> = Vec::new();
         let mut reservoir = Reservoir::new(50, FREEZE_SEED);
         for segment in &segments {

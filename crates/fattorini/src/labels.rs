@@ -173,8 +173,8 @@ pub fn is_decisive(cp: i32) -> bool {
 }
 
 /// The direct blend, Lc0's own (`qMix` in lczero-training's `tfprocess.py`), and the only labelling:
-/// every ply's label is its own score blended with the game's result alone, `(1 - lambda) *
-/// score(scores[t]) + lambda * outcome`, onto the bounded scale `[-1, 1]` the network's raw output is
+/// every ply's label is its own score blended with the game's result alone, `lambda *
+/// score(scores[t]) + (1 - lambda) * outcome`, onto the bounded scale `[-1, 1]` the network's raw output is
 /// trained to match. No ply's label depends on another ply's score, so a temperature move's drop
 /// reaches no ply before it. AB(lambda), which blended each label with the next one back from the
 /// game's end, and its cut at costly non-best moves, were retired on 2026-10-22.
@@ -189,8 +189,9 @@ pub fn is_decisive(cp: i32) -> bool {
 ///
 /// A decisive score (`is_decisive`, a forced mate or a tablebase result straight from the search, not
 /// an estimate) takes exactly `1.0`/`-1.0` by sign, unblended: diluting a certainty with an estimate
-/// would only make it noisier. At `lambda = 0` every other label is the ply's own score; at
-/// `lambda = 1`, the result. Clamped to `[-1, 1]`, which only absorbs floating-point rounding.
+/// would only make it noisier. At `lambda = 1` every other label is the ply's own score; at
+/// `lambda = 0`, the result: lambda is the teacher's weight, as Stockfish's trainer has it
+/// (nnue-pytorch, `model/config.py`: "1.0=train on evaluations, 0.0=train on game results"). Clamped to `[-1, 1]`, which only absorbs floating-point rounding.
 /// White-relative in and out (`side_to_move_relative` turns each to its mover). Panics on an empty
 /// `scores`.
 pub fn compute_labels_direct(scores: &[i32], outcome: f64, lambda: f64, curve: &Curve) -> Vec<f64> {
@@ -202,7 +203,7 @@ pub fn compute_labels_direct(scores: &[i32], outcome: f64, lambda: f64, curve: &
             let raw = if is_decisive(cp) {
                 if cp > 0 { 1.0 } else { -1.0 }
             } else {
-                lambda * outcome + (1.0 - lambda) * curve.score(cp as f64 / 100.0)
+                lambda * curve.score(cp as f64 / 100.0) + (1.0 - lambda) * outcome
             };
             raw.clamp(-1.0, 1.0)
         })
@@ -236,7 +237,7 @@ pub fn outcome_label(outcome: f64) -> f64 {
 /// the first; taking it from the position makes the label and the features unable to disagree.
 ///
 /// Composing this with `compute_labels_direct` is exactly the blend done in the mover's own frame --
-/// `S_t = lambda * outcome_t + (1 - lambda) * score_t`, both the mover's -- since the clamp is
+/// `S_t = lambda * score_t + (1 - lambda) * outcome_t`, both the mover's -- since the clamp is
 /// symmetric and so commutes with the negation, and the decisive branch takes its sign from the same
 /// White-relative score. The test below asserts that equivalence directly rather than leaving it as a
 /// claim.
@@ -267,8 +268,8 @@ mod tests {
     #[test]
     fn flipping_each_ply_equals_blending_in_the_mover_s_own_frame() {
         // The equivalence the pipeline rests on: blending in the White frame and flipping each label
-        // by its own side to move is the same thing as `S_t = lambda * outcome_t + (1 - lambda) *
-        // score_t`, both the mover's. Asserted rather than argued.
+        // by its own side to move is the same thing as `S_t = lambda * score_t + (1 - lambda) *
+        // outcome_t`, both the mover's. Asserted rather than argued.
         let lambda = 0.7;
         // One decisive ply among the ordinary ones, at an odd (Black-to-move) index, so the equivalence
         // is checked through both branches rather than only the blend.
@@ -292,7 +293,7 @@ mod tests {
             let raw = if is_decisive(white_score) {
                 if stm_score > 0.0 { 1.0 } else { -1.0 }
             } else {
-                lambda * stm_outcome + (1.0 - lambda) * score(stm_score / 100.0)
+                lambda * score(stm_score / 100.0) + (1.0 - lambda) * stm_outcome
             };
             let expected = raw.clamp(-1.0, 1.0);
             assert!((flipped[t] - expected).abs() < 1e-12, "ply {t}: flipped {} against {expected}", flipped[t]);
@@ -410,14 +411,14 @@ mod tests {
         assert_eq!(teacher().pawns(0.0), 0.0);
     }
 
-    /// At lambda 0 every label is its ply's own score, the last included: the result never reaches it.
+    /// At lambda 1 every label is its ply's own score, the last included: the result never reaches it.
     #[test]
-    fn the_direct_blend_at_zero_is_each_ply_s_own_score() {
-        let labels = compute_labels_direct(&[100, -200, 50], 1.0, 0.0, &Curve::Atan(teacher()));
+    fn the_direct_blend_at_one_is_each_ply_s_own_score() {
+        let labels = compute_labels_direct(&[100, -200, 50], 1.0, 1.0, &Curve::Atan(teacher()));
         assert_eq!(labels, vec![score(1.0), score(-2.0), score(0.5)]);
         let teacher = Scale::with_one_pawn(0.62, 128.0);
-        assert_eq!(compute_labels_direct(&[100], 1.0, 0.0, &Curve::Atan(teacher)), vec![teacher.score(1.0)], "read through the teacher's scale");
-        assert_eq!(compute_labels_direct(&[100], 1.0, 0.0, &LOGISTIC), vec![LOGISTIC.score(1.0)], "read through the logistic");
+        assert_eq!(compute_labels_direct(&[100], 1.0, 1.0, &Curve::Atan(teacher)), vec![teacher.score(1.0)], "read through the teacher's scale");
+        assert_eq!(compute_labels_direct(&[100], 1.0, 1.0, &LOGISTIC), vec![LOGISTIC.score(1.0)], "read through the logistic");
     }
 
     #[test]
@@ -445,13 +446,13 @@ mod tests {
     /// score changes ply 2's label alone.
     #[test]
     fn the_direct_blend_takes_each_ply_s_score_and_the_result_alone() {
-        let labels = compute_labels_direct(&[200, -100, 50], 1.0, 0.25, &Curve::Atan(teacher()));
-        assert_eq!(labels[0], 0.25 * 1.0 + 0.75 * score(2.0));
-        assert_eq!(labels[1], 0.25 * 1.0 + 0.75 * score(-1.0));
-        assert_eq!(labels[2], 0.25 * 1.0 + 0.75 * score(0.5));
-        let changed = compute_labels_direct(&[200, -100, 900], 1.0, 0.25, &Curve::Atan(teacher()));
+        let labels = compute_labels_direct(&[200, -100, 50], 1.0, 0.75, &Curve::Atan(teacher()));
+        assert_eq!(labels[0], 0.75 * score(2.0) + 0.25 * 1.0);
+        assert_eq!(labels[1], 0.75 * score(-1.0) + 0.25 * 1.0);
+        assert_eq!(labels[2], 0.75 * score(0.5) + 0.25 * 1.0);
+        let changed = compute_labels_direct(&[200, -100, 900], 1.0, 0.75, &Curve::Atan(teacher()));
         assert_eq!(changed[..2], labels[..2], "a later score reaches no earlier ply");
-        assert_eq!(compute_labels_direct(&[200, -100, 50], 0.0, 1.0, &Curve::Atan(teacher())), vec![-1.0; 3], "at 1 every label is the result");
+        assert_eq!(compute_labels_direct(&[200, -100, 50], 0.0, 0.0, &Curve::Atan(teacher())), vec![-1.0; 3], "at 0 every label is the result");
     }
 
     /// A decisive ply takes its own hard label, which no other ply takes from it.

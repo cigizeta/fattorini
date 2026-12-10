@@ -1,7 +1,20 @@
 # Lambda: Stockfish's convention (the developer, 2026-12-10)
 
-**Status:** first commit written 2026-12-10 (constants removed, material.rs removed), awaiting
-`cargo test -p smithy`; the flip (second commit) not started.
+**Status:** first commit in (2026-12-10, tests passed). The flip, the second commit, written
+2026-12-10: `labels::compute_labels_direct`, `buckets::blend`, `game_labels::self_play_game_ends`,
+`polyline::Moments::lambda` (and its fallback, now 1), their tests, README's lambda section.
+Awaiting `cargo test`, then the developer's manual conversion of every `polyline.txt`.
+
+**Conversion, 2026-12-10:** Drive's files converted (checked: Lc0's first value 0.988356), and the
+local `data/` of the machine they were converted from. **Left: the training machine's own `data/`,**
+once, after pulling the flip and before any training there. Not Drive again: a second run turns
+the values back. In Git Bash, at the repository root:
+
+```
+find data -name polyline.txt -exec sh -c 'awk -F"\t" "\$1 ~ /^[0-9]\$/ { printf \"%s\t%.6f\n\", \$1, 1 - \$2; next } { print }" "$1" > "$1.new" && mv "$1.new" "$1"' _ {} \;
+```
+
+Check: an Lc0 attempt's `gen-1/polyline.txt` then starts near 0.97, never near 0.03.
 
 ## The decision
 
