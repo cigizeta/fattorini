@@ -8,6 +8,24 @@ threat rows); 768 wide, about 201 MB and 55 MB. Estimated from the file format, 
 decisions below stand for when the light network exists; its size sets how the page loads it. Until then the homepage keeps its three text links: they become
 buttons only together with the Play page.
 
+**The Play page's engine plays like a human (the developer, 2026-12-10):** nobody enjoys playing a
+super-human engine. Not a handicapped Fattorini (human-rotor.md's direction, which plays like a weak
+engine, not like a person). How to build one is an open problem (the developer, 2026-12-10).
+Training on human games by rating (Maia) predicts about half of the moves played, but plays the
+mode of many players, stronger and more consistent than any one of them; it models no calculation,
+so its mistakes are not human ones; it sees no game as a whole (fatigue, time trouble); and
+matching moves measures imitation, not whether its opponent feels a person across the board. No
+design yet, nor a way to measure success; the Play page waits on both.
+
+**Styles (the developer, 2026-12-10):** the engine plays in a style the visitor picks, as aggressive
+or strategic, much as an LLM has styles. An LLM's style comes from conditioning (a prompt),
+fine-tuning on a corpus, or preference tuning by a judge; chess has each: a style input beside the
+position, games selected by player or by a classifier, and a judge (a style classifier, or an
+evaluation biased toward king attack or sharp positions). A style, unlike "human", can be checked:
+a classifier tells whether the engine's games read as aggressive. Open: how each style is defined,
+by quantities one can count (sacrifices, pawn storms, pieces aimed at the king for aggressive; the
+harder strategic, closed structures and quiet improving moves).
+
 The homepage's three text links (Download, Source, Author, in `docs/_links.html`) become four
 buttons: Download, Source, Author, and Play. Play opens a page of the site where a visitor plays
 Fattorini in the browser, the engine compiled to wasm.
