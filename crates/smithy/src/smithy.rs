@@ -393,13 +393,94 @@ fn scaled_share(files: Vec<StreamFile>, s: u64) -> Vec<StreamFile> {
         .collect()
 }
 
-/// A new attempt's number: past every attempt here and every attempt on the remote.
-fn next_attempt_number(local: &[u32], remote: &[u32]) -> u32 {
-    local.iter().chain(remote).max().map_or(1, |last| last + 1)
+/// A new attempt's first candidate number: past every attempt on the remote, the attempts' source of
+/// truth. This machine's directories do not count: one the remote does not hold is a stale copy.
+fn next_attempt_number(remote: &[u32]) -> u32 {
+    remote.iter().max().map_or(1, |last| last + 1)
 }
 
 /// An attempt's frozen copy of its config.
 const ATTEMPT_CONFIG: &str = "config.yaml";
+
+/// An attempt's id: 128 random bits as hex, drawn once as it claims its number on the remote
+/// (`claim_attempt`) and never changed, so that a copy here and the remote's are known to be one
+/// attempt, not two that took one number on two machines before the remote synced between them.
+/// Random, not a hash of the attempt: its files change along it, and two attempts of one config at
+/// one scale start alike. Attempts made before it were given theirs by hand.
+const ATTEMPT_ID: &str = "id.txt";
+
+/// The id in attempt directory `dir`, trimmed; `None` when it has none.
+fn read_attempt_id(dir: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{dir}/{ATTEMPT_ID}")).ok().map(|text| text.trim().to_string()).filter(|id| !id.is_empty())
+}
+
+/// Whether attempt directories `local` and `remote` are copies of one attempt, their ids equal:
+/// checked before any copy between them, a refusal leaving both untouched. A missing id is refused
+/// too, every attempt having one.
+fn check_same_attempt(local: &str, remote: &str) -> Result<(), String> {
+    match (read_attempt_id(local), read_attempt_id(remote)) {
+        (Some(here), Some(there)) if here == there => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
+            "{local} and {remote} are two attempts under one name, their {ATTEMPT_ID} differing: nothing copied between them"
+        )),
+        (here, _) => {
+            let missing = if here.is_none() { local } else { remote };
+            Err(format!("{missing}/{ATTEMPT_ID} is missing: nothing copied between {local} and {remote}, which may be two attempts"))
+        }
+    }
+}
+
+/// Claims a new attempt's number on the remote, before anything else is written for it: the first
+/// candidate past `remote_numbers` (`next_attempt_number`), its directory made there by
+/// `create_dir`, which fails when another smithy made it first, the next number tried then; a new
+/// id and `frozen`, its frozen config, written into it; then its directory here made from the
+/// remote's. One already here under the claimed number is another attempt's stale copy, which the
+/// remote no longer holds: refused, to delete by hand, never quietly, and the claim undone.
+/// `remote_parent` is the config's directory on the remote, `local_of` and `remote_of` attempt n's
+/// directory here and there. Its number.
+///
+/// The remote syncs between machines with a delay: two smithies claiming within it both succeed,
+/// and the ids then refuse the second one's copies (`check_same_attempt`), never mixed.
+fn claim_attempt(
+    remote_numbers: &[u32], remote_parent: &str, local_of: &dyn Fn(u32) -> String, remote_of: &dyn Fn(u32) -> String,
+    frozen: &str,
+) -> Result<u32, String> {
+    std::fs::create_dir_all(remote_parent).map_err(|error| format!("{remote_parent}: {error}"))?;
+    let mut number = next_attempt_number(remote_numbers);
+    let remote = loop {
+        let dir = remote_of(number);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(format!("{dir}: {error}")),
+        }
+    };
+    let undo = |message: String| {
+        std::fs::remove_dir_all(&remote).ok();
+        message
+    };
+    // The same form as the arena's token: 32 hex digits from the thread's generator.
+    let id = new_token();
+    for (name, text) in [(ATTEMPT_ID, format!("{id}\n")), (ATTEMPT_CONFIG, frozen.to_string())] {
+        let path = format!("{remote}/{name}");
+        std::fs::write(&path, text).map_err(|error| undo(format!("{path}: {error}")))?;
+    }
+    let local = local_of(number);
+    if Path::new(&local).exists() {
+        return Err(undo(format!(
+            "{local} is a stale copy of an attempt the remote no longer holds, under number {number}, just claimed anew: \
+             delete it by hand, then start the new attempt again"
+        )));
+    }
+    let made = std::fs::create_dir_all(&local)
+        .map_err(|error| format!("{local}: {error}"))
+        .and_then(|()| [ATTEMPT_ID, ATTEMPT_CONFIG].iter().try_for_each(|name| copy(&format!("{remote}/{name}"), &format!("{local}/{name}"))));
+    if let Err(message) = made {
+        std::fs::remove_dir_all(&local).ok();
+        return Err(undo(message));
+    }
+    Ok(number)
+}
 
 /// The config attempt `attempt` trains by: the copy frozen into its directory as it started, so
 /// editing `configs/` changes only new attempts; `configs/`' own for an attempt moved there by hand
@@ -438,19 +519,25 @@ fn known_attempts(config: &str) -> Vec<u32> {
     numbers
 }
 
-/// Copies `configs/<config>.yaml` into attempt `attempt`'s directory, the attempt's own from then on,
-/// with `scale:` appended for a scaled attempt; a copy already there is kept.
+/// Copies `configs/<config>.yaml` into attempt `attempt`'s directory, the attempt's own from then on
+/// (`frozen_config_text`); a copy already there is kept, as a new attempt's is, frozen at its claim.
 fn freeze_attempt_config(attempt: &str, config: &str, scale: Option<u64>) -> Result<(), String> {
     let frozen = format!("{}/{ATTEMPT_CONFIG}", attempt_dir(attempt));
     if Path::new(&frozen).is_file() {
         return Ok(());
     }
+    let text = frozen_config_text(config, scale)?;
+    std::fs::write(&frozen, text).map_err(|error| format!("{frozen}: {error}"))
+}
+
+/// `configs/<config>.yaml`'s text as an attempt freezes it: `scale:` appended for a scaled attempt.
+fn frozen_config_text(config: &str, scale: Option<u64>) -> Result<String, String> {
     let source = preprocessing_config::net_config_path(config);
     let mut text = std::fs::read_to_string(&source).map_err(|error| format!("{source}: {error}"))?;
     if let Some(s) = scale {
         text.push_str(&format!("\n# A scaled attempt, chosen at New attempt: its volumes and work 1/{s} of a full attempt's.\nscale: {s}\n"));
     }
-    std::fs::write(&frozen, text).map_err(|error| format!("{frozen}: {error}"))
+    Ok(text)
 }
 
 // -- The attempt's state ----------------------------------------------------------------------------
@@ -3621,9 +3708,10 @@ impl Attempt<'_> {
         if !tree::exists(&self.dirs.root) {
             return Ok(());
         }
+        let remote_root = remote_attempt_dir(&self.name);
+        check_same_attempt(&self.dirs.root, &remote_root)?;
         let generation_dir = players::generation_dir_name(generation);
         let keep = |relative: &str| tree::in_open_generation(relative, &generation_dir, lease::FILE);
-        let remote_root = remote_attempt_dir(&self.name);
         let (files, bytes) = tree::copy(&self.dirs.root, &remote_root, &keep, false)?;
         if files > 0 {
             log::info!("{}: {} files, {} bytes copied to the remote", self.name, progress::grouped(files), progress::grouped(bytes));
@@ -3642,6 +3730,8 @@ impl Attempt<'_> {
     /// at most a phase. A closed generation's are moved whole by the mover instead.
     fn mirror_living(&self, generation: u32) -> Result<(), String> {
         let root = &self.dirs.root;
+        // Never over another attempt's files under the same name.
+        check_same_attempt(root, &remote_attempt_dir(&self.name))?;
         let mut files: Vec<String> =
             ["state.txt", "generations.tsv", "chores.txt", ATTEMPT_CONFIG, "corpus.txt"].iter().map(|name| format!("{root}/{name}")).collect();
         files.push(self.dirs.round_robin(generation));
@@ -4547,8 +4637,13 @@ fn boundary_of(text: &str) -> u64 {
 /// past this machine's (`boundary_of`), or this machine has none, the remote's top-level files and its
 /// open generation copied down over the local ones, all of them, since the local ones are an older
 /// copy's. Closed generations stay on the remote, the mover's. Nothing when the remote has no state.
+/// A copy here must be the remote's attempt (`check_same_attempt`), refused otherwise; none here, the
+/// remote's is copied down whole, its id with it.
 fn sync_down(attempt: &str) -> Result<(), String> {
     let (local, remote_dir) = (attempt_dir(attempt), remote_attempt_dir(attempt));
+    if Path::new(&local).is_dir() {
+        check_same_attempt(&local, &remote_dir)?;
+    }
     let Ok(remote_text) = std::fs::read_to_string(format!("{remote_dir}/state.txt")) else {
         return Ok(());
     };
@@ -5446,10 +5541,18 @@ fn forge(status: &Status, name: &str, attempt: &str, scale: Option<u64>) -> Resu
     }
     // The arenas read every network from the remote, and the attempt's files go there.
     remote::check_mounted().map_err(|error| error.to_string())?;
-    // An attempt started in another smithy may be on the remote alone, and a new one never takes its number.
-    let (attempts, remote_attempts) = (attempts_of(name), players::attempts_in(&remote::remote_path(&players::config_dir(name))));
+    // An attempt started in another smithy may be on the remote alone, and a new one never takes its
+    // number: the remote, the attempts' source of truth, numbers it, and it is claimed there at once.
+    let remote_config_dir = remote::remote_path(&players::config_dir(name));
+    let (attempts, remote_attempts) = (attempts_of(name), players::attempts_in(&remote_config_dir));
     let number = match attempt {
-        "new" => next_attempt_number(&attempts, &remote_attempts),
+        "new" => claim_attempt(
+            &remote_attempts,
+            &remote_config_dir,
+            &|number| attempt_dir(&players::attempt_name(name, number)),
+            &|number| remote_attempt_dir(&players::attempt_name(name, number)),
+            &frozen_config_text(name, scale)?,
+        )?,
         number => number
             .parse::<u32>()
             .ok()
@@ -5787,11 +5890,106 @@ mod tests {
     }
 
     #[test]
-    fn a_new_run_is_numbered_past_every_run_here_and_on_the_remote() {
-        assert_eq!(next_attempt_number(&[], &[]), 1);
-        assert_eq!(next_attempt_number(&[1, 2], &[1]), 3);
+    fn a_new_run_is_numbered_past_every_run_on_the_remote() {
+        assert_eq!(next_attempt_number(&[]), 1);
+        assert_eq!(next_attempt_number(&[1]), 2);
         // Attempt 3 lives on the remote alone, its local directory gone: a new attempt must not take its number.
-        assert_eq!(next_attempt_number(&[1, 2], &[1, 2, 3]), 4);
+        assert_eq!(next_attempt_number(&[1, 2, 3]), 4);
+    }
+
+    /// A scratch remote and local config directory: `(remote parent, local parent)`, and attempt n's
+    /// directory under each.
+    fn claim_dirs(name: &str) -> (String, String) {
+        let root = scratch(name);
+        (format!("{root}/remote/data/networks/c"), format!("{root}/local/data/networks/c"))
+    }
+
+    fn claim(remote: &str, local: &str) -> Result<u32, String> {
+        claim_attempt(
+            &players::attempts_in(remote),
+            remote,
+            &|number| format!("{local}/attempt-{number}"),
+            &|number| format!("{remote}/attempt-{number}"),
+            "frozen: config\n",
+        )
+    }
+
+    #[test]
+    fn a_new_attempt_claims_its_number_on_the_remote_and_is_copied_down() {
+        let (remote, local) = claim_dirs("claim");
+        std::fs::create_dir_all(format!("{remote}/attempt-1")).unwrap();
+        assert_eq!(claim(&remote, &local), Ok(2));
+        let id = read_attempt_id(&format!("{remote}/attempt-2")).expect("an id on the remote");
+        assert_eq!(id.len(), 32);
+        assert_eq!(read_attempt_id(&format!("{local}/attempt-2")), Some(id), "the same id here");
+        for dir in [&remote, &local] {
+            assert_eq!(std::fs::read_to_string(format!("{dir}/attempt-2/{ATTEMPT_CONFIG}")).unwrap(), "frozen: config\n");
+        }
+        // The next claim draws another id.
+        assert_eq!(claim(&remote, &local), Ok(3));
+        assert_ne!(read_attempt_id(&format!("{remote}/attempt-3")), read_attempt_id(&format!("{remote}/attempt-2")));
+    }
+
+    #[test]
+    fn a_number_taken_between_the_listing_and_the_claim_moves_the_claim_on() {
+        let (remote, local) = claim_dirs("claim-race");
+        std::fs::create_dir_all(format!("{remote}/attempt-1")).unwrap();
+        // Listed as holding attempt 1 alone; attempt 2 made meanwhile by another smithy.
+        let listed = players::attempts_in(&remote);
+        std::fs::create_dir_all(format!("{remote}/attempt-2")).unwrap();
+        let number = claim_attempt(
+            &listed,
+            &remote,
+            &|number| format!("{local}/attempt-{number}"),
+            &|number| format!("{remote}/attempt-{number}"),
+            "frozen: config\n",
+        );
+        assert_eq!(number, Ok(3));
+        assert!(!Path::new(&format!("{remote}/attempt-2/{ATTEMPT_ID}")).exists(), "the other smithy's left alone");
+    }
+
+    #[test]
+    fn a_stale_local_copy_under_the_claimed_number_is_refused_and_the_claim_undone() {
+        let (remote, local) = claim_dirs("claim-stale");
+        for number in [1, 2] {
+            std::fs::create_dir_all(format!("{remote}/attempt-{number}")).unwrap();
+        }
+        // Local attempt 3, which the remote does not hold, does not count in the numbering.
+        std::fs::create_dir_all(format!("{local}/attempt-3")).unwrap();
+        std::fs::write(format!("{local}/attempt-3/state.txt"), "generation\t1\n").unwrap();
+        let refused = claim(&remote, &local).unwrap_err();
+        assert!(refused.contains("attempt-3") && refused.contains("stale"), "{refused}");
+        assert!(!Path::new(&format!("{remote}/attempt-3")).exists(), "the claim undone");
+        assert!(Path::new(&format!("{local}/attempt-3/state.txt")).is_file(), "nothing deleted here");
+    }
+
+    #[test]
+    fn a_remote_refusing_the_claim_leaves_no_local_attempt() {
+        let (remote, local) = claim_dirs("claim-refused");
+        // The remote's config directory is a file: nothing can be made under it.
+        std::fs::create_dir_all(Path::new(&remote).parent().unwrap()).unwrap();
+        std::fs::write(&remote, "").unwrap();
+        assert!(claim(&remote, &local).is_err());
+        assert!(!Path::new(&local).exists());
+    }
+
+    #[test]
+    fn copies_of_one_attempt_are_told_by_their_ids() {
+        let root = scratch("same-attempt");
+        let (here, there) = (format!("{root}/here"), format!("{root}/there"));
+        for dir in [&here, &there] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        assert!(check_same_attempt(&here, &there).is_err(), "no id on either side");
+        std::fs::write(format!("{there}/{ATTEMPT_ID}"), "0123abcd\n").unwrap();
+        let missing = check_same_attempt(&here, &there).unwrap_err();
+        assert!(missing.contains(&format!("{here}/{ATTEMPT_ID}")), "{missing}");
+        // A hand-written id's trailing newline is no difference.
+        std::fs::write(format!("{here}/{ATTEMPT_ID}"), "0123abcd").unwrap();
+        assert_eq!(check_same_attempt(&here, &there), Ok(()));
+        std::fs::write(format!("{here}/{ATTEMPT_ID}"), "ffff0000\n").unwrap();
+        assert!(check_same_attempt(&here, &there).unwrap_err().contains("two attempts"));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

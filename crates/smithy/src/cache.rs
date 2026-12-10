@@ -212,7 +212,9 @@ pub struct CacheRecord {
     pub canonical: CanonicalPosition,
     pub label: f32,
     /// Where the position stands in its game, for a label blended by progress: set by the PGN stream
-    /// and kept in the buckets; zero (`Progress::UNKNOWN`) wherever nothing needs it.
+    /// and kept in the buckets; zero (`Progress::UNKNOWN`) wherever nothing needs it. Training reads
+    /// only the label, already blended from it at load; the tests read it to check that blend.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub progress: Progress,
 }
 
