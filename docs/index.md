@@ -31,6 +31,16 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 [Introduction](introduction.md)
 
+### Playing chess
+
+- [Board representation](playing-chess/board-representation.md)
+- [Attacks](playing-chess/attacks.md)
+- [Move generation](playing-chess/move-generation.md)
+- [Making and unmaking moves](playing-chess/making-moves.md)
+- [Zobrist hashing](playing-chess/zobrist-hashing.md)
+- [Perft](playing-chess/perft.md)
+- [The Universal Chess Interface](playing-chess/uci.md)
+
 ### Evaluation
 
 - [Evaluation functions](evaluation/evaluation-functions.md)
@@ -62,10 +72,10 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Quiescence search](search/quiescence-search.md)
 - [Static exchange evaluation](search/static-exchange-evaluation.md)
 - [Move ordering](search/move-ordering.md)
-- [History heuristics](search/history-heuristics.md)
+- [Move history](search/move-history.md)
 - [Correction history](search/correction-history.md)
+- [The null move](search/null-move.md)
 - [Pruning](search/pruning.md)
-- [Null move pruning](search/null-move-pruning.md)
 - [Reductions and extensions](search/reductions-and-extensions.md)
 - [Lazy SMP](search/lazy-smp.md)
 - [Endgame tablebases](search/endgame-tablebases.md)

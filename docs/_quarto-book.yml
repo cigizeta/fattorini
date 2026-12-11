@@ -16,6 +16,15 @@ book:
     - index.md
     # Outside any part: the ground the chapters stand on (the developer, 2026-12-07).
     - introduction.md
+    - part: "Playing chess"
+      chapters:
+        - playing-chess/board-representation.md
+        - playing-chess/attacks.md
+        - playing-chess/move-generation.md
+        - playing-chess/making-moves.md
+        - playing-chess/zobrist-hashing.md
+        - playing-chess/perft.md
+        - playing-chess/uci.md
     - part: "Evaluation"
       chapters:
         - evaluation/evaluation-functions.md
@@ -45,10 +54,10 @@ book:
         - search/quiescence-search.md
         - search/static-exchange-evaluation.md
         - search/move-ordering.md
-        - search/history-heuristics.md
+        - search/move-history.md
         - search/correction-history.md
+        - search/null-move.md
         - search/pruning.md
-        - search/null-move-pruning.md
         - search/reductions-and-extensions.md
         - search/lazy-smp.md
         - search/endgame-tablebases.md

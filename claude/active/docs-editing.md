@@ -116,5 +116,8 @@ chapter, before SPSA.
   bootstrapping-from-pesto.md. Even there, a value is given only when there is a reason behind it
   (a search depth, a margin); arbitrary sizes that change at any time (a corpus's positions, a
   named opening book) are left out (the developer, 2026-12-10).
+- **"In Fattorini" for original ideas alone** (the developer, 2026-12-11): a page gets the section
+  only when Fattorini does something of its own. A simple choice (a constant, a standard variant)
+  is left out, not given a section.
 - **Out of scope:** what a technique is to Fattorini's training belongs on the training pages, not
   on the page explaining the technique (PeSTO's role as the opponent every network must beat).
