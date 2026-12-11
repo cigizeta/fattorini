@@ -146,14 +146,26 @@ never fixed in passing. The rules of the writing are in `docs-editing.md`, under
 
 ## Style: Williams's lessons (the developer, 2026-12-11)
 
-All prose, in files and in conversation alike, follows Joseph M. Williams, *Style: Lessons in Clarity
-and Grace*:
+All prose, in files and in conversation alike, follows the principles of Joseph M. Williams, *Style:
+Lessons in Clarity and Grace*, here in our own words:
 
 - **Characters as subjects, actions as verbs:** "the engine decides", never "the decision of the
   engine is". Avoid nominalizations.
 - **Short subjects:** the subject comes first and stays short, with the verb soon after; a long
   clause goes after the verb, never before it.
-- **Old before new:** begin a sentence with what the reader already knows, end it with what is new.
+- **Old before new (cohesion):** begin a sentence with what the reader already knows, end it with
+  what is new, so each sentence picks up where the last one left off.
+- **Consistent topics (coherence):** the subjects of a paragraph's sentences name the same few
+  characters, so the reader sees what the paragraph is about.
+- **Stress at the end (emphasis):** put the word that matters most last in its sentence.
+- **The point first (motivation):** a paragraph, a section or a chapter states its problem and its
+  point early, then develops them.
+- **Concision:** cut what repeats, what the reader can infer, and words that say little (hedges,
+  intensifiers, "in order to").
+- **Shape long sentences:** when a sentence must be long, keep its core short and add to it at the
+  end, rather than packing clauses before the verb.
+- **Clarity before elegance:** a sentence is first clear; grace comes from balance and rhythm, never
+  at clarity's cost.
 
 ## Licensing
 
