@@ -133,7 +133,8 @@ and is never published, to reconsider when the builders merge.
   at 10+0.1, `lc0-halfk-v1-g1-a1@search-tuned` against `@untuned`, won by the challenger: 225
   pairs, 245 of 450 points (54.4%), about **+31 Elo, ± 19 at 95%**. A duel stops on a good run, so
   the figure leans high: an estimate for the anchors, never the release's number (the gauntlet's).
-  The time tune ended 2026-12-11; its verdict a duel against `@search-tuned` at 10+0.1.
+  The time tune ended 2026-12-11, accepted by trial 39 at 10+0.1: `@search-time-tuned` 291 of 542
+  points against `@search-tuned` (53.7%, about +26 Elo, leaning high).
 - **The final network duels the previous release** (the developer, 2026-12-07): once tuned for
   search and time, `@search-time-tuned` against the last released engine, before the gauntlet.
 - **Say what ships:** the README and `RELEASE-NOTES.md` name the network plainly.
