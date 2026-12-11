@@ -144,6 +144,17 @@ repository's rules; the developer decides what stays. Who typed a line does not 
 edits `docs/` only when asked:** a page that a source change makes wrong is named to the developer,
 never fixed in passing. The rules of the writing are in `docs-editing.md`, under `claude/`.
 
+## Style: Williams's lessons (the developer, 2026-12-11)
+
+All prose, in files and in conversation alike, follows Joseph M. Williams, *Style: Lessons in Clarity
+and Grace*:
+
+- **Characters as subjects, actions as verbs:** "the engine decides", never "the decision of the
+  engine is". Avoid nominalizations.
+- **Short subjects:** the subject comes first and stays short, with the verb soon after; a long
+  clause goes after the verb, never before it.
+- **Old before new:** begin a sentence with what the reader already knows, end it with what is new.
+
 ## Licensing
 
 Fattorini is AGPLv3 only (`LICENSE`, `AGPL-3.0-only`): the developer's goal
