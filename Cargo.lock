@@ -786,6 +786,7 @@ name = "lan-http"
 version = "2026.12.0"
 dependencies = [
  "fattorini",
+ "log",
  "tiny_http",
  "ureq",
 ]
