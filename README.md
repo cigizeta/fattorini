@@ -55,8 +55,7 @@ their official Windows builds. Version 2026.12.0's precise rating is for the CCR
 
 How it was measured:
 
-- **Time control:** <BASE>"+<INCREMENT>", Fattorini's short time control (STC) of 10"+0.1" scaled to the
-  machine by <SCALING>.
+- **Time control:** 10"+0.1", Fattorini's short time control (STC).
 - **Why STC, against a 40/15 rating:** full 40/15 games would take too long on Fattorini's limited
   compute budget, and STC buys many more games in the same time. Engines gain and lose relative
   strength between controls, and games at STC are more
