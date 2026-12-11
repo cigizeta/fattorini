@@ -1,6 +1,6 @@
 # A listener that stops accepting opens again
 
-Proposed and approved 2026-12-11; written the same day, its tests not yet run (step 2).
+Proposed, approved and written 2026-12-11; `cargo test -p lan-http` passed the same day. Done.
 
 ## The fault
 
