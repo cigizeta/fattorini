@@ -43,11 +43,11 @@ Alpha-beta keeps that knowledge in two bounds, a window from alpha to beta, both
 Like every evaluation in negamax, the window changes its point of view at every ply: what one side is sure of is what the other side allows, so the two bounds change their sign and swap places:
 
 ```python
-def alphabeta(position, depth, alpha, beta):
+def alpha_beta(position, depth, alpha, beta):
     if depth == 0 or position.is_terminal():
         return evaluate(position)
     for child in position.children():
-        v = -alphabeta(child, depth - 1, -beta, -alpha)
+        v = -alpha_beta(child, depth - 1, -beta, -alpha)
         if v >= beta:
             return beta
         alpha = max(alpha, v)
@@ -67,12 +67,12 @@ This version keeps every result inside the window, and is called fail-hard.
 A fail-hard search throws information away: a move that reaches beta may be worth much more than beta, and a position that fails low may be worth much less than alpha. A fail-soft search keeps the best evaluation found, and returns it even when it falls outside the window:
 
 ```python
-def alphabeta(position, depth, alpha, beta):
+def alpha_beta(position, depth, alpha, beta):
     if depth == 0 or position.is_terminal():
         return evaluate(position)
     best = -inf
     for child in position.children():
-        v = -alphabeta(child, depth - 1, -beta, -alpha)
+        v = -alpha_beta(child, depth - 1, -beta, -alpha)
         best = max(best, v)
         alpha = max(alpha, v)
         if alpha >= beta:

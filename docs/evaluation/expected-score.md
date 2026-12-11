@@ -12,6 +12,8 @@ The expected payoff counts the same results differently: a win 1, a draw 0, and 
 
 Centipawns are hundredths of a pawn: an evaluation of +1.00 says that the side to move stands as well as if it had an extra pawn. They are the unit chess players read, and the unit the search works in.
 
+Since NNUEs were introduced, though, nobody knows anymore what a centipawn is. A hand-crafted evaluation is a linear combination of terms, and one of them is material: a pawn is worth 100 by definition, and every other weight is measured against it. A network has no such term. Its evaluation is a single number learned from data, and a centipawn is whatever the network says it is: engines differ, and so may two networks of the same engine, unless their training ties the number to something that can be measured.
+
 ## The logistic curve in Elo's unit
 
 Fattorini ties centipawns to expected score with the Elo formula. A rating gap of d points gives the stronger player the expected score
