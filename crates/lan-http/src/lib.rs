@@ -9,6 +9,7 @@
 use std::io::Read;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use fattorini::pipeline::protocol::{LOOPBACK, STOP_PATH};
@@ -21,6 +22,9 @@ pub const BODY_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// How long `serve` waits for a request before checking its stop flag again.
 const POLL: Duration = Duration::from_millis(100);
+
+/// How long a listener that cannot listen again waits before its next try.
+const REOPEN_WAIT: Duration = Duration::from_secs(1);
 
 /// One request, as a handler sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,31 +59,83 @@ impl Reply {
 }
 
 /// A listening socket, never on `0.0.0.0`: the caller names the address.
+///
+/// `tiny_http` accepts on a thread of its own, which exits at the first failed `accept()` (on
+/// Windows, a client resetting its connection before it is accepted can cause one), closing the
+/// socket; its error is the only one `recv_timeout` returns. Ignored, it left a process serving
+/// nothing on that address while looking alive, so the server is kept replaceable: `serve` opens the
+/// same address again (`reopen`).
 pub struct Listener {
-    server: tiny_http::Server,
+    /// The address listened on, its port resolved when `0` was asked for.
+    address: SocketAddr,
+    /// `None` only while a dead server is replaced.
+    server: RwLock<Option<Arc<tiny_http::Server>>>,
 }
 
 impl Listener {
     /// Listens on `host:port`, `host` a name or an address, its first IPv4 address taken.
     pub fn bind(host: &str, port: u16) -> Result<Listener, String> {
-        let address = ipv4(host, port)?;
-        let server = tiny_http::Server::http(address).map_err(|error| format!("cannot listen on {address}: {error}"))?;
-        Ok(Listener { server })
+        let asked = ipv4(host, port)?;
+        let server = tiny_http::Server::http(asked).map_err(|error| format!("cannot listen on {asked}: {error}"))?;
+        let address = server.server_addr().to_ip().unwrap_or(asked);
+        Ok(Listener { address, server: RwLock::new(Some(Arc::new(server))) })
     }
 
     /// The port listened on: the one asked for, or the system's choice for `0`.
     pub fn port(&self) -> u16 {
-        self.server.server_addr().to_ip().map_or(0, |address| address.port())
+        self.address.port()
+    }
+
+    /// The server serving now; `None` only while one is replaced and `stop` came first.
+    fn current(&self) -> Option<Arc<tiny_http::Server>> {
+        self.server.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    /// Replaces `failed`, a server that stopped accepting, by a new one on the same address, tried
+    /// every `REOPEN_WAIT` until it listens or `stop` is raised. With several threads serving, the
+    /// first to see the failure replaces it; to the others, already replaced, it changes nothing.
+    fn reopen(&self, failed: Arc<tiny_http::Server>, why: &str, stop: &AtomicBool) {
+        let mut server = self.server.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !server.as_ref().is_some_and(|current| Arc::ptr_eq(current, &failed)) {
+            return;
+        }
+        let address = self.address;
+        log::warn!("{address} stopped accepting connections ({why}); listening again");
+        // Every handle on the dead server dropped, so its socket is surely released before the bind.
+        // A thread still waiting on it holds it at most one `POLL` more: the retries cover that.
+        drop(failed);
+        *server = None;
+        let mut said = false;
+        while !stop.load(Ordering::SeqCst) {
+            match tiny_http::Server::http(address) {
+                Ok(new) => {
+                    *server = Some(Arc::new(new));
+                    log::info!("listening again on {address}");
+                    return;
+                }
+                Err(error) => {
+                    if !said {
+                        log::warn!("cannot listen on {address} again yet ({error}); trying every {} s", REOPEN_WAIT.as_secs());
+                        said = true;
+                    }
+                    std::thread::sleep(REOPEN_WAIT);
+                }
+            }
+        }
     }
 
     /// Answers every request with `handle` until `stop` is raised.
     pub fn serve(&self, handle: &dyn Fn(&Request) -> Reply, stop: &AtomicBool) {
         while !stop.load(Ordering::SeqCst) {
-            let mut request = match self.server.recv_timeout(POLL) {
+            let Some(server) = self.current() else {
+                std::thread::sleep(POLL);
+                continue;
+            };
+            let mut request = match server.recv_timeout(POLL) {
                 Ok(Some(request)) => request,
                 Ok(None) => continue,
-                Err(_) => {
-                    std::thread::sleep(POLL);
+                Err(error) => {
+                    self.reopen(server, &error.to_string(), stop);
                     continue;
                 }
             };
@@ -303,6 +359,37 @@ mod tests {
             assert_eq!(get(&url("127.0.0.1", port, "/boom"), None, timeout).unwrap().code, 500);
             assert_eq!(get(&url("127.0.0.1", port, "/fine"), None, timeout).unwrap().code, 200);
         }
+        stop.store(true, Ordering::SeqCst);
+        thread.join().unwrap();
+    }
+
+    /// A failed `accept()` cannot be caused from a test: the server is replaced as if one had been.
+    #[test]
+    fn a_server_that_stopped_accepting_is_replaced_on_the_same_port_and_a_stale_failure_ignored() {
+        let listener = Arc::new(Listener::bind("127.0.0.1", 0).unwrap());
+        let port = listener.port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (listener, stop) = (Arc::clone(&listener), Arc::clone(&stop));
+            std::thread::spawn(move || listener.serve(&echo, &stop))
+        };
+        let timeout = Duration::from_secs(5);
+        let answered = || status_of(&get(&url("127.0.0.1", port, "/hello"), None, timeout).unwrap()).unwrap().1;
+        assert_eq!(answered(), b"GET /hello None\n");
+
+        // No other handle on the failed server kept: one would hold its socket, and the bind wait.
+        listener.reopen(listener.current().unwrap(), "a test's failure", &stop);
+        assert_eq!(listener.port(), port, "on the same port");
+        assert_eq!(answered(), b"GET /hello None\n", "and answering there");
+
+        // A failure seen late names a server no longer current, as another listener's stands for.
+        let replacement = listener.current().unwrap();
+        let other = Listener::bind("127.0.0.1", 0).unwrap();
+        listener.reopen(other.current().unwrap(), "a stale failure", &stop);
+        assert!(Arc::ptr_eq(&listener.current().unwrap(), &replacement), "a stale failure changes nothing");
+        drop(replacement);
+        assert_eq!(answered(), b"GET /hello None\n");
+
         stop.store(true, Ordering::SeqCst);
         thread.join().unwrap();
     }
