@@ -14,8 +14,9 @@ paths.
 ## Now: Stockfish's threat set (stockfish-threats.md, its plan stockfish-threats-implementation.md)
 
 The threat inputs follow Stockfish's 59,808 rows, the threat weights bounded to `i8` by the trainer
-(i8-threat-rows.md). **`lc0-halfk-v1-a1` trains** on the training machine since 2026-12-04, 592
-rounds, about 85 s a round. When it finishes, in order (the plan's step 4):
+(i8-threat-rows.md). **`lc0-halfk-v1-a1` has finished training** (592 rounds, begun 2026-12-04);
+its time tune runs since 2026-12-11. Its readings below are not yet recorded here. In order (the
+plan's step 4):
 
 1. Its final test loss against the old champion's, `lc0-halfk-threats-screlu-hidden-512-8-budget`
    attempt 1: best 0.614117 at round 590 of 592 (on Lc0's whole corpus, the same test set). The
@@ -132,7 +133,7 @@ and is never published, to reconsider when the builders merge.
   at 10+0.1, `lc0-halfk-v1-g1-a1@search-tuned` against `@untuned`, won by the challenger: 225
   pairs, 245 of 450 points (54.4%), about **+31 Elo, ± 19 at 95%**. A duel stops on a good run, so
   the figure leans high: an estimate for the anchors, never the release's number (the gauntlet's).
-  The time tune follows, its verdict a long-clock duel against `@search-tuned`.
+  The time tune runs since 2026-12-11, its verdict a long-clock duel against `@search-tuned`.
 - **The final network duels the previous release** (the developer, 2026-12-07): once tuned for
   search and time, `@search-time-tuned` against the last released engine, before the gauntlet.
 - **Say what ships:** the README and `RELEASE-NOTES.md` name the network plainly.
