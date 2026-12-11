@@ -10,4 +10,4 @@ The [game tree](https://en.wikipedia.org/wiki/Game_tree) of chess is far too lar
 
 Either way, the search stops before the game ends, and the positions where it stops, the leaves of the tree, have no verdict from the rules: they must be judged. That is the job of an [evaluation function](https://en.wikipedia.org/wiki/Evaluation_function). Older engines used hand-crafted ones, encoding the knowledge of chess experts; newer engines use neural networks.
 
-Fattorini is an alpha-beta engine with a neural network for its evaluation. The parts that follow describe how it works under the hood: the architecture of its network, how the network is trained, how the underlying alpha-beta search algorithm is refined, how the search parameters are tuned, and how the engine's strength is measured.
+The parts that follow describe how a chess engine plays legal chess, how an evaluation function judges positions, how a neural network is trained, how the engine searches the game tree, how the internal parameters are tuned, and how the strength of the engine is measured. The algorithms are presented in Python, as this language is highly readable and very close to pseudocode.

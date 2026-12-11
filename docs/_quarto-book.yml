@@ -56,6 +56,7 @@ book:
         - search/move-ordering.md
         - search/move-history.md
         - search/correction-history.md
+        - search/null-windows.md
         - search/null-move.md
         - search/pruning.md
         - search/reductions-and-extensions.md

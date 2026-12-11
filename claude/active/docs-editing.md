@@ -32,6 +32,14 @@ code and the repository's rules, and edits a page only when asked. (This replace
 - **Numbers as values are digits** (the developer, 2026-12-10): a value, a bound, or a payoff is
   written -1, 0, 1, 1/2, never "minus one", "zero", "one half". Counting words stay words ("one
   feature for each piece", "two hidden layers"), and so do names (zero-sum game).
+- **Pseudocode is Python** (the developer, 2026-12-11), the language closest to pseudocode, never
+  Rust: fenced as `python`, and it would parse, if a parser read it. No words in place of code ("for
+  each child", "stop: no other child can matter"), no verbosity: a `max` over a generator rather
+  than a loop where one line says it. Names the reader can follow without their definitions
+  (`position.children()`, `evaluate`) are assumed, and so is `inf`, from `math`, unimported. Each
+  snippet stands alone (the developer, 2026-12-11): a name means what its own block and the prose
+  around it say, never what another snippet defined (`evaluate` judges from White's point of view
+  in minimax, from the side to move's in negamax).
 - **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
   of chapters (one page each), each of sections (its headings).
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
