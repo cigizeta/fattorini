@@ -18,7 +18,7 @@ Fattorini is a UCI chess engine written in Rust. It is named after Antonio Fatto
 immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons)
 is credited with making the first chess clock in 1883. Its evaluation networks are trained on a
 limited compute budget. Each release ships as a single Windows `.exe` with the network embedded:
-about <ESTIMATE> on CCRL 40/15's scale, by Fattorini's own estimate from games at Blitz (below).
+about <ESTIMATE> on CCRL 40/15's scale, by Fattorini's own estimate from games at a short time control (below).
 
 How Fattorini works, technique by technique, from its networks and their training to its search, is
 explained on [Fattorini's homepage](https://cigizeta.github.io/fattorini/).
@@ -33,46 +33,46 @@ CCRL estimate below.
 
 Version 2026.11.0, on one CPU, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
 
-Version 2026.12.0, on one CPU, is estimated at **<ESTIMATE> on CCRL 40/15**. The estimate comes
-from a double gauntlet at CCRL Blitz's control: 2026.12.0 and 2026.11.0 each played full matches against the same six
-engines, at their one-CPU entries on CCRL 40/15 (list of <LIST DATE>), their official Windows
-builds. Version 2026.12.0's precise rating is for the CCRL testers to give.
+Version 2026.12.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**: 2026.11.0's
+rating above, plus the gain of 2026.12.0 over it, **<GAIN ± ERROR> Elo**. The gain comes from a
+double gauntlet: 2026.12.0 and 2026.11.0 each played full matches against the same six engines,
+their official Windows builds. Version 2026.12.0's precise rating is for the CCRL testers to give.
 
-| Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
-|---|---|---|---|---|---|---|---|
-| <ANCHOR 1> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 2> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 3> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 4> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 5> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| <ANCHOR 6> | <RATING ± ERROR> | 2026.12.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
-| | | 2026.11.0 | 200 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <ESTIMATE ± ERROR> |
+| Anchor | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Gain |
+|---|---|---|---|---|---|---|
+| <ANCHOR 1> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
+| <ANCHOR 2> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
+| <ANCHOR 3> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
+| <ANCHOR 4> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
+| <ANCHOR 5> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
+| <ANCHOR 6> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
 
 How it was measured:
 
-- **Time control:** CCRL Blitz's 2'+1" on an Intel i7-4770K, scaled to the machine by Stockfish 10's
-  `bench`, 2,054 ms on that reference. Here it took 1,052 ms (the official `sf_10` popcnt build,
-  five runs on an idle machine, the bench run alone), so the clock was 1'+0.5".
-- **Why Blitz, against 40/15 ratings:** the anchors' ratings come from CCRL 40/15, where 2026.11.0
-  is rated, but the games were played at Blitz, because Fattorini is developed on a limited compute
-  budget: full 40/15 games would take too long. Engines gain and lose a
-  little relative strength between controls, so the figure is an estimate on 40/15's scale, not a
-  40/15 rating.
+- **Time control:** <BASE>"+<INCREMENT>", Fattorini's short time control (STC) of 10"+0.1" scaled to the
+  machine by <SCALING>.
+- **Why STC, against a 40/15 rating:** full 40/15 games would take too long on Fattorini's limited
+  compute budget, and STC buys many more games in the same time. Engines gain and lose relative
+  strength between controls, and games at STC are more
+  decisive, so the gain measured here may overstate the gain at 40/15: the figure is an estimate on
+  40/15's scale, not a 40/15 rating.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
   <GAMES AT ONCE> games at once, each pair on its own physical core, every pairing's games
   interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
-- **The estimate:** each match's score turned into an Elo difference and added to the anchor's
-  rating; the six combined weighted by the inverse of their variance. Margins are 95% and count
-  each anchor's own CCRL error.
-- **Why double:** both versions faced the same anchors on the same machine, so their difference,
-  <GAIN ± ERROR> Elo, is free of what the matches share (the machine, the book, the load). For
-  2026.11.0 the same gauntlet gives <OLD ESTIMATE ± ERROR>, against its CCRL 40/15 rating above.
+- **The gain:** each match's score turned into an Elo difference against its anchor, and each
+  anchor's gain the difference between the two versions' figures; the six gains combined weighted
+  by the inverse of their variance.
+- **Why double:** both versions faced the same anchors under the same conditions, so the anchors'
+  own ratings drop out of the gain, and so does what the matches share (the machine, the book, the
+  load). A match between the two versions alone would overstate their gap.
+- **The margins:** 95%, counting the gain's statistical error and 2026.11.0's own CCRL error.
 
 ## Running Fattorini
 
