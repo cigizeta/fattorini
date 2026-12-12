@@ -80,7 +80,7 @@ def alpha_beta(position, depth, alpha, beta):
     return best
 ```
 
-Both versions give the same result at the root, and search the same positions, but the bounds of fail-soft are tighter.
+Both versions give the same result at the root, and search the same positions, but the bounds of fail-soft are tighter. In both, a position returns an exact evaluation when it lands inside the window, a lower bound when it fails high, and an upper bound when it fails low.
 
 ## Move order
 
