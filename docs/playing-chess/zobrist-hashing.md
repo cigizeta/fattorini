@@ -1,6 +1,5 @@
 ---
 title: Zobrist hashing
-description: TO BE FILLED
 ---
 
 <!-- The book's first links to Zobrist hashing (https://en.wikipedia.org/wiki/Zobrist_hashing)

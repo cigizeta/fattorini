@@ -10,7 +10,7 @@ Iterative deepening searches the root position to depth 1, then to depth 2, then
 
 The earlier iterations cost little. Each iteration costs several times the one before, so all the earlier iterations together cost a fraction of the last one.
 
-The earlier iterations also pay for themselves. Alpha-beta skips the most when the best move comes first, and the best move of the previous iteration is very often the best move of the next one. Searching it first makes each iteration cheaper than a search to the same depth from scratch. The same holds deeper in the tree: later chapters show how the engine remembers, from one iteration to the next, which moves were best in the positions it searched.
+The earlier iterations also pay for themselves. Alpha-beta skips the most when the best move comes first, and the best move of the previous iteration is very often the best move of the next one. The search tries that move first, and each iteration costs less than a search to the same depth from scratch. The same holds deeper in the tree: later chapters show how the engine remembers, from one iteration to the next, which moves were best in the positions it searched.
 
 In the following snippet, `search_root` searches `position` to `depth` plies and returns the evaluation and the best move found, or raises `Timeout` when time runs out before the search finishes. Depth 1 is always searched to the end, whatever the clock says, so that there is always a move to play:
 

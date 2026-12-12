@@ -1,6 +1,5 @@
 ---
 title: The Universal Chess Interface
-description: TO BE FILLED
 ---
 
 <!-- The book's first link to the Universal Chess Interface

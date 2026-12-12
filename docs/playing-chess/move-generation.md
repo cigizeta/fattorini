@@ -1,6 +1,5 @@
 ---
 title: Move generation
-description: TO BE FILLED
 ---
 
 <!-- To cover, from the chapter on terminal positions (2026-12-11): whether a legal move exists,

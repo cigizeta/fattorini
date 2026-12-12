@@ -209,6 +209,10 @@ Each to confirm the first time it happens:
   tuned parameters of the one it replaces (nnue-pytorch's `run_games.py` changes only `EvalFile`).
 - **`blend` as two weights tuned by SPSA**, when SPSA tunes search code.
 - **Singular extensions and capture history, retried with a network on both sides:** one duel each.
+- **Captures ordered by MVV-LVA (the developer, 2026-12-12):** the move picker's `capture_score`
+  ranks a capture by its victim alone (7 × the victim's value, plus a promotion's), with no
+  tie-break on the attacker; the book's move ordering chapter describes standard MVV-LVA. Add the
+  least valuable attacker as tie-break, or capture history (the item above), decided by a duel.
 - **A `[from][to]` history table** beside or instead of `[piece][to]`, decided by a match.
 - **Per-technique benchmarking:** a switch per technique and the bench positions with it on and off.
 

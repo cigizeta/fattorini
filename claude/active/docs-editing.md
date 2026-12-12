@@ -40,6 +40,8 @@ code and the repository's rules, and edits a page only when asked. (This replace
   snippet stands alone (the developer, 2026-12-11): a name means what its own block and the prose
   around it say, never what another snippet defined (`evaluate` judges from White's point of view
   in minimax, from the side to move's in negamax).
+- **No description in any chapter** (the developer, 2026-12-12): a chapter's front matter holds
+  its title alone.
 - **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
   of chapters (one page each), each of sections (its headings).
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
@@ -118,6 +120,9 @@ chapter, before SPSA.
   tables"). Seen once; a pattern if met again.
 - **A term the page never introduced** ("the table" on a page that never said whose table): name
   the owner instead ("the accumulator"). A pattern, met twice on piece-square-inputs.md.
+- **A gerund as subject, with "it" for its object** ("Searching it is the only exact answer"): a
+  vague subject, and an "it" the reader must resolve. A pattern, met twice (the developer,
+  2026-12-12): make a character the subject ("Only a search of the capture answers that").
 - **Fattorini's details in the explanation** (the developer, 2026-12-10): the body of a page
   explains the technique in general terms; Fattorini, its values, and the specific files or tools it
   uses (a named opening book) go to the page's own "In Fattorini" section. A pattern, met twice on

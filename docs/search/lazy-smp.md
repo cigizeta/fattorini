@@ -1,6 +1,5 @@
 ---
 title: Lazy SMP
-description: TO BE FILLED
 ---
 
 <!-- To cover, from the chapter on the transposition table (2026-12-12): the table already makes
