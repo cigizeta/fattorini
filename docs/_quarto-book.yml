@@ -52,12 +52,12 @@ book:
         - search/iterative-deepening.md
         - search/transposition-table.md
         - search/quiescence-search.md
+        - search/static-exchange-evaluation.md
         - search/move-ordering.md
         - search/move-histories.md
         - search/null-windows.md
         - search/null-move.md
         - search/pruning.md
-        - search/static-exchange-evaluation.md
         - search/reductions-and-extensions.md
         - search/correction-history.md
         - search/lazy-smp.md

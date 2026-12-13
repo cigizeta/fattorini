@@ -2,11 +2,11 @@
 title: Static exchange evaluation
 ---
 
-A search wants to know, before it searches a capture, whether the capture wins material. Only a search of the capture answers that exactly, at the highest cost. [Static exchange evaluation](https://www.chessprogramming.org/Static_Exchange_Evaluation) (SEE) answers without searching: it plays out every capture and recapture on the move's target square, each side taking with its cheapest piece, and counts the material that changes hands.
+Quiescence search tries every capture, and many of them lose material: a queen that takes a pawn defended by another pawn is searched as fully as a pawn that takes a queen. Outside of check, the stand pat already covers such a capture, since the side to move could stop instead, and its search is nearly always wasted. The search would rather know, before it searches a capture, whether the capture wins material. Only a search of the capture answers that exactly, at the very cost the search wants to save. [Static exchange evaluation](https://www.chessprogramming.org/Static_Exchange_Evaluation) (SEE) answers without searching: it plays out every capture and recapture on the move's target square, each side taking with its cheapest piece, and counts the material the move wins or loses. The next chapter, on move ordering, uses SEE to search losing captures late, and the later chapter on pruning uses it to skip moves that lose material.
 
 ## An exchange on one square
 
-White's knight on c3 takes a pawn on d5. Black's rook on d8 can take the knight, but White's bishop on g2 would then take the rook, and Black has nothing left to recapture with. Counted naively, White wins a pawn and a rook and loses a knight. Black, though, sees the bishop and does not recapture: the knight keeps the pawn, and White wins 100 centipawns.
+White's knight on c3 takes a pawn on d5. Black's rook on d8 can take the knight, but White's bishop on g2 would then take the rook, and Black has nothing left to recapture with. Counted naively, White wins a pawn and a rook and loses a knight. Black, though, sees the bishop and does not recapture: the knight keeps the pawn, and White wins only 100 centipawns.
 
 SEE models that choice. Each side may stop the exchange instead of continuing it, and does so whenever continuing would lose. The answer is therefore not the sum of every capture on the square, but the result of an exchange in which either side may stop.
 
@@ -43,11 +43,3 @@ SEE looks at a single square and counts material alone. A pinned piece still rec
 ## A threshold, not a number
 
 A search rarely needs the exact result. It asks a yes-or-no question: does this move win at least a given threshold? The threshold form walks the exchange forward and stops as soon as the answer is decided, often before it looks up the next attacker. It must agree exactly with the full computation, or the search would order and prune moves differently depending on which form it called.
-
-## Where the search uses it
-
-- **Move ordering:** a capture that SEE judges winning or even is searched early, among the good captures; one that loses material waits until after the quiet moves most likely to cause a cutoff.
-- **Quiescence search:** a capture that loses material is skipped outright, outside of check. A losing capture is the one move whose result the stand pat already covers: the side to move could have stood pat instead.
-- **Pruning in the main search:** a move, quiet or not, whose exchange loses more than a margin is pruned. The margin grows with the remaining depth, since a deeper search has more plies in which to find compensation.
-
-In each use, SEE trades accuracy for speed, and the search corrects it where it matters, by searching the moves SEE did not prune.
