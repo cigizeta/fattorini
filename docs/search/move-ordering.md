@@ -34,7 +34,7 @@ The [counter-move heuristic](https://www.chessprogramming.org/Countermove_Heuris
 
 ## The other moves
 
-The remaining quiet moves come last. In what order is the subject of the next chapter, on history heuristics.
+The remaining quiet moves come last. In what order is the subject of the next chapter, on move histories.
 
 ## Generating in stages
 
