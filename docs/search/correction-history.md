@@ -14,7 +14,7 @@ The search therefore corrects every static evaluation it reads: `evaluate(positi
 
 The error of a node is the result of its search, less its static evaluation. The static evaluation here is the raw one, before any correction, so that the table learns the evaluation's own error rather than what is left of it.
 
-Alpha-beta, though, rarely returns an exact result. A node that fails high proves only that it is worth at least its result, and a node that fails low only that it is worth at most its result. A fail high therefore shows the evaluation too low only when its result lies above the evaluation, and may raise a correction, never lower it; a fail low may only lower it.
+Alpha-beta, though, rarely returns an exact result. A node that fails high proves only that it is worth at least its result, and a node that fails low only that it is worth at most its result. A fail-high therefore shows the evaluation too low only when its result lies above the evaluation, and may raise a correction, never lower it; a fail-low may only lower it.
 
 Some results say nothing about the evaluation. When the best move is a capture, the result counts the material it wins, which the static evaluation of the position before it cannot see. A mate is a fact, not an evaluation. The search learns from neither, and it bounds every other error to a few pawns: a larger one is a tactic, not a bias of the evaluation.
 

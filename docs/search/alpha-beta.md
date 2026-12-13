@@ -56,15 +56,15 @@ def alpha_beta(position, depth, alpha, beta):
 
 The root is searched with the widest window, from -infinity to infinity, and gets the same evaluation as minimax. Every position below returns one of three things:
 
-- **An exact evaluation,** when it lies inside the window.
-- **Beta, a lower bound,** when a move reached beta: a fail high, or a cutoff. The position is worth at least beta, so the opponent will avoid it, and the remaining moves need not be searched.
-- **Alpha, an upper bound,** when no move exceeded alpha: a fail low. The position is worth at most alpha, and the side to move already has something as good elsewhere.
+- **An exact evaluation,** when it lies strictly between alpha and beta.
+- **Beta, a lower bound,** when a move reached beta: a fail-high, or a cutoff. The position is worth at least beta, so the opponent will avoid it, and the remaining moves need not be searched.
+- **Alpha, an upper bound,** when no move exceeded alpha: a fail-low. The position is worth at most alpha, and the side to move already has something as good elsewhere.
 
-This version keeps every result inside the window, and is called fail-hard.
+This version never returns less than alpha or more than beta, and is called fail-hard.
 
 ### Fail-soft
 
-A fail-hard search throws information away: a move that reaches beta may be worth much more than beta, and a position that fails low may be worth much less than alpha. A fail-soft search keeps the best evaluation found, and returns it even when it falls outside the window:
+A fail-hard search throws information away: a move that reaches beta may be worth much more than beta, and a position that fails low may be worth much less than alpha. A fail-soft search returns the highest result among the moves it searched, even when it falls outside the window:
 
 ```python
 def alpha_beta(position, depth, alpha, beta):
@@ -80,7 +80,31 @@ def alpha_beta(position, depth, alpha, beta):
     return best
 ```
 
-Both versions give the same result at the root, and search the same positions, but the bounds of fail-soft are tighter. In both, a position returns an exact evaluation when it lands inside the window, a lower bound when it fails high, and an upper bound when it fails low.
+Both versions give the same result at the root, and search the same positions, but the bounds of fail-soft are tighter. In both, a result strictly between alpha and beta is exact; a result at or above beta fails high, and is a lower bound; a result at or below alpha fails low, and is an upper bound.
+
+### The best move and the principal variation
+
+An engine needs more than the root's evaluation: it plays a move, and it reports the line it expects both sides to play, the principal variation. The search can return both beside the evaluation. Each position returns, with its evaluation, the line that produced it: its best move, followed by the line its child returned. In the following snippet, `position.moves()` lists the legal moves, and `position.play(move)` returns the position after the move:
+
+```python
+def alpha_beta(position, depth, alpha, beta):
+    if depth == 0 or position.is_terminal():
+        return evaluate(position), []
+    best, best_line = -inf, []
+    for move in position.moves():
+        v, line = alpha_beta(position.play(move), depth - 1, -beta, -alpha)
+        v = -v
+        if v > best:
+            best, best_line = v, [move] + line
+        alpha = max(alpha, v)
+        if alpha >= beta:
+            break
+    return best, best_line
+```
+
+At the root, searched with the full window, the line is the principal variation, and its first move is the move the engine plays. A position that fails low or high returns a line too, but only to its parent, which discards it unless the position's result becomes its best.
+
+The following chapters build on this snippet.
 
 ## Move order
 

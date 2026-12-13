@@ -64,6 +64,9 @@ indices (in git and the documents). **Left, none measured yet:**
 - `RefreshCache::refresh`'s threat walk (`push_rows_from`, 2.0%).
 - The move picker's `sort_descending` (2.4%), the search's own share (about 22%).
 - The first layer's sparsity: 27.4% zero inputs, 0.5% zero blocks of 4, so little to gain.
+- **Copy-make against make/unmake (the developer, 2026-12-13):** Fattorini makes and unmakes
+  (`board/make_move.rs`); some strong engines copy the position onto a stack, one per ply. Find
+  which do, from their source, then decide by an A/B on one idle machine.
 
 samply needs xperf from the Windows Performance Toolkit and an administrator Git Bash.
 
@@ -217,6 +220,9 @@ Each to confirm the first time it happens:
   least valuable attacker as tie-break, or capture history (the item above), decided by a duel.
 - **A `[from][to]` history table** beside or instead of `[piece][to]`, decided by a match.
 - **Per-technique benchmarking:** a switch per technique and the bench positions with it on and off.
+- **The book's Making and unmaking moves (the developer, 2026-12-13):** weigh copy-make against
+  make/unmake from what engines do, checked in their source, never from memory, and say what the
+  search chapters' `position.play(move)` stands for. The snippets keep `play` until then.
 
 ## Data and tools
 

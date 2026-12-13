@@ -73,27 +73,26 @@ The following snippet is the alpha-beta of the chapter on the transposition tabl
 ```python
 def alpha_beta(position, depth, ply, alpha, beta, previous):
     if depth == 0 or position.is_terminal():
-        return evaluate(position)
+        return evaluate(position), []
     entry = lookup(position.key)
     if entry is not None and entry.depth >= depth:
         v = from_table(entry.evaluation, ply)
-        if entry.bound == EXACT:
-            return v
-        if entry.bound == LOWER and v >= beta:
-            return v
-        if entry.bound == UPPER and v <= alpha:
-            return v
+        if entry.bound in (EXACT, LOWER) and v >= beta:
+            return v, []
+        if entry.bound in (EXACT, UPPER) and v <= alpha:
+            return v, []
     tt_move = entry.move if entry is not None else None
     key = None
     if previous is not None:
         key = (position.piece_on(previous.to), previous.to)
     counter_move = counter[key] if key is not None else None
     original_alpha = alpha
-    best = -inf
+    best, best_line = -inf, []
     for move in ordered_moves(position, tt_move, killers[ply], counter_move):
-        v = -alpha_beta(position.play(move), depth - 1, ply + 1, -beta, -alpha, move)
+        v, line = alpha_beta(position.play(move), depth - 1, ply + 1, -beta, -alpha, move)
+        v = -v
         if v > best:
-            best, best_move = v, move
+            best, best_line = v, [move] + line
         alpha = max(alpha, v)
         if alpha >= beta:
             if position.is_quiet(move):
@@ -108,8 +107,8 @@ def alpha_beta(position, depth, ply, alpha, beta, previous):
         bound = LOWER
     else:
         bound = EXACT
-    store(position.key, best_move, depth, to_table(best, ply), bound)
-    return best
+    store(position.key, best_line[0], depth, to_table(best, ply), bound)
+    return best, best_line
 ```
 
 Three places change. The loop takes its moves from `ordered_moves`, which now puts the table's move first, in place of the lines that moved it to the front of the list.
