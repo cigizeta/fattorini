@@ -16,7 +16,7 @@ Searching one ply deeper shifts the horizon without removing it. A better search
 
 At depth 0, alpha-beta does not evaluate the position, but calls quiescence search, which recursively searches only the captures and promotions. Captures run out quickly, since each one takes a piece off the board, so the search ends without a depth to stop it.
 
-Quiet moves are left out because they would make the search as large as the main search, with no depth to stop it.
+Quiet moves are left out because they would make the search as large as the main search, with no depth to stop it. The price is that "quiet" means only "without captures": a position with a quiet threat, a pinned piece, or a pawn about to promote is not quiet in any useful sense, but the evaluation function judges it as if it were.
 
 ## Stand pat
 
@@ -47,8 +47,4 @@ The stand pat is a lower bound: the side to move can do at least that well, assu
 
 The assumption fails in check. A side in check cannot decline anything: it must answer the check, possibly with a quiet move, and it may have no answer at all. In check, quiescence search drops the stand pat and searches every legal move, quiet or not; with none, it returns -inf, a mate.
 
-## Limits
-
-Quiescence search looks only at captures. A position with a quiet threat, a pinned piece, or a pawn about to promote is not quiet in any useful sense, but the evaluation function judges it as if it were.
-
-Stalemate goes unseen too. Outside of check, a quiescence node generates only captures, and a side with no captures may also have no legal moves at all. Detecting that would mean generating every quiet move at every node, the cost quiescence search exists to avoid, so quiescence search returns the stand pat instead of 0.
+Stalemate goes unseen. Outside of check, a quiescence node generates only captures, and a side with no captures may also have no legal moves at all. Detecting that would mean generating every quiet move at every node, the cost quiescence search exists to avoid, so quiescence search returns the stand pat instead of 0.

@@ -38,6 +38,8 @@ On the knight's capture, the list is 100, 500, 300: the pawn, then the knight th
 
 A move that captures nothing starts its list with 0. SEE then measures whether the moved piece survives on its new square, which makes it as useful for quiet moves as for captures. An en passant capture removes a pawn from a square other than the target, and a promotion puts on the square a piece more valuable than the pawn that moved; both change only how the exchange starts.
 
+SEE looks at a single square and counts material alone. A pinned piece still recaptures, though the recapture would be illegal. A capture that gives check, wins a tempo, or overloads a defender is judged only by the material on that square. A recapture that promotes is counted as a pawn's. A king recaptures as any other piece, even into a defended square. Its values, too, are fixed, one for each piece type, whatever the position, and the evaluation function may disagree: a knight on an outpost can be worth more than a rook on the back rank.
+
 ## A threshold, not a number
 
 A search rarely needs the exact result. It asks a yes-or-no question: does this move win at least a given threshold? The threshold form walks the exchange forward and stops as soon as the answer is decided, often before it looks up the next attacker. It must agree exactly with the full computation, or the search would order and prune moves differently depending on which form it called.
@@ -48,8 +50,4 @@ A search rarely needs the exact result. It asks a yes-or-no question: does this 
 - **Quiescence search:** a capture that loses material is skipped outright, outside of check. A losing capture is the one move whose result the stand pat already covers: the side to move could have stood pat instead.
 - **Pruning in the main search:** a move, quiet or not, whose exchange loses more than a margin is pruned. The margin grows with the remaining depth, since a deeper search has more plies in which to find compensation.
 
-## Limits
-
-SEE looks at a single square and counts material alone. A pinned piece still recaptures, though the recapture would be illegal. A capture that gives check, wins a tempo, or overloads a defender is judged only by the material on that square. A recapture that promotes is counted as a pawn's. A king recaptures as any other piece, even into a defended square.
-
-Its values are fixed, one for each piece type, whatever the position. The evaluation function may disagree: a knight on an outpost can be worth more than a rook on the back rank. SEE trades accuracy for speed, and the search corrects it where it matters, by searching the moves SEE did not prune.
+In each use, SEE trades accuracy for speed, and the search corrects it where it matters, by searching the moves SEE did not prune.

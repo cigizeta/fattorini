@@ -16,6 +16,8 @@ The table is a hash table, indexed by the position's Zobrist key. Each entry hol
 
 The bound is needed because alpha-beta rarely returns an exact evaluation. As the chapter on alpha-beta showed, a position returns an exact evaluation when it lands inside the window, a lower bound when it fails high, and an upper bound when it fails low. The entry records which of the three it stored, since each one answers a different question later.
 
+The key forgets how the position was reached. The Zobrist key hashes the pieces, the side to move, the castling rights, and the en passant square, but neither the fifty-move counter nor the positions played before. Two paths to the same board may then differ in what the rules of the game allow next: a repetition that is a draw along one path is not along another, and the fifty-move rule may end the game sooner along one of them. An entry stored along one path is then wrong along the other. Engines accept this error, rare in practice: a key that hashed the counter and the history would almost never match, and leave few positions to share.
+
 ## Using an entry
 
 When the search reaches a position, it looks it up before searching. An entry can end the search of the position at once, provided it was searched at least as deep as the search now asks: a shallower entry knows less than the search would find. A deep enough entry ends the search in three cases:
@@ -23,6 +25,8 @@ When the search reaches a position, it looks it up before searching. An entry ca
 - **An exact evaluation** answers the search outright.
 - **A lower bound at or above beta** proves a fail high: the position is worth at least beta, whatever its other moves are worth.
 - **An upper bound at or below alpha** proves a fail low: the position is worth at most alpha.
+
+An entry found deeper than the search asked for may end the search with a better evaluation than the depth alone would find. That is welcome, but it makes the search depend on the order in which it visits positions: two searches of the same position may disagree, and results are hard to reproduce.
 
 Otherwise, the entry still holds its best move, and the search tries it first. The best move of a shallower search is very often the best move of a deeper one, and alpha-beta skips the most when the best move comes first. This is how iterative deepening pays for its earlier iterations deep in the tree, and not only at the root: each iteration finds, in the table, the best moves of the iteration before.
 
@@ -42,7 +46,7 @@ def alpha_beta(position, depth, ply, alpha, beta):
         if entry.bound == UPPER and v <= alpha:
             return v
     moves = position.moves()
-    if entry is not None:
+    if entry is not None and entry.move in moves:
         moves.remove(entry.move)
         moves.insert(0, entry.move)
     original_alpha = alpha
@@ -63,6 +67,8 @@ def alpha_beta(position, depth, ply, alpha, beta):
     store(position.key, best_move, depth, to_table(best, ply), bound)
     return best
 ```
+
+The table's move goes first only if it is among the legal moves. A move names its squares, not the position it was found in, and an entry from another position that shares the key, or the part of it the entry keeps, holds a move that may be illegal here.
 
 The bound is decided against the window the position was searched with, `original_alpha`, not against `alpha`, which the loop may have increased.
 
@@ -117,12 +123,4 @@ def store(key, move, depth, evaluation, bound):
         table[key % len(table)] = Entry(key, move, depth, evaluation, bound, search)
 ```
 
-The entry keeps its key, so that `lookup` can tell its own position from another that shares the slot. Many engines also give each slot several entries, a bucket, and replace the least valuable entry in it.
-
-## Limits
-
-The table makes the search depend on the order in which it visits positions, and two searches of the same position may disagree. An entry found deeper than the search asked for may end the search with a better evaluation than the depth alone would find, which is welcome, but it makes results hard to reproduce.
-
-A position's key also forgets how the position was reached. The Zobrist key hashes the pieces, the side to move, the castling rights, and the en passant square, but neither the fifty-move counter nor the positions played before. Two paths to the same board may then differ in what the rules of the game allow next: a repetition that is a draw along one path is not along another, and the fifty-move rule may end the game sooner along one of them. An entry stored along one path is then wrong along the other. Engines accept this error, rare in practice: a key that hashed the counter and the history would almost never match, and leave few positions to share.
-
-Finally, two positions may share a key, or the part of it the entry keeps. With 64-bit keys, such a collision is rare enough that engines do not guard against it beyond checking that the entry's best move is legal before playing it.
+The entry keeps its key, so that `lookup` can tell its own position from another that shares the slot. Two positions may still share a key, or the part of it the entry keeps. With 64-bit keys, such a collision is rare enough that engines do not guard against it beyond the legality check on the entry's move. Many engines also give each slot several entries, a bucket, and replace the least valuable entry in it.

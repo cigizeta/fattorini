@@ -71,7 +71,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [The transposition table](search/transposition-table.md)
 - [Quiescence search](search/quiescence-search.md)
 - [Move ordering](search/move-ordering.md)
-- [Move history](search/move-history.md)
+- [History heuristics](search/history-heuristics.md)
 - [Correction history](search/correction-history.md)
 - [Null windows](search/null-windows.md)
 - [The null move](search/null-move.md)

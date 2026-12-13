@@ -53,7 +53,7 @@ book:
         - search/transposition-table.md
         - search/quiescence-search.md
         - search/move-ordering.md
-        - search/move-history.md
+        - search/history-heuristics.md
         - search/correction-history.md
         - search/null-windows.md
         - search/null-move.md

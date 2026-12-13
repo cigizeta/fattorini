@@ -69,12 +69,11 @@ In order of preference:
    even when the site has a page on the same idea.
 2. **Our own page, seldom** (the developer, 2026-12-07): a cross link only where the reader needs
    that page to follow this one, never merely because the site covers the term.
-3. **The primary source,** where Wikipedia stops: the paper (DOI or arXiv), the original author's
-   write-up, or the code that introduced the technique, pinned to a tag or a commit.
-4. **The Chess Programming Wiki,** linked directly (chessprogramming.org, hosted by Lichess; never
-   the Wayback Machine, the developer, 2026-12-08), when nothing above exists: it no longer
-   receives updates.
-5. **No forums or blogs,** unless the post is itself the primary source.
+3. **The Chess Programming Wiki,** linked directly (chessprogramming.org, hosted by Lichess; never
+   the Wayback Machine, the developer, 2026-12-08), where Wikipedia stops.
+4. **Nothing else** (the developer, 2026-12-13): no research paper, no author's write-up, no code,
+   no forum or blog. A term that neither Wikipedia nor the Chess Programming Wiki covers stays
+   unlinked.
 
 Only a term's first occurrence in the book is linked, in the order of the contents (the developer,
 2026-12-09; it was each page's first). Links in the text stay plain: only the
@@ -98,6 +97,8 @@ What the old skeleton got wrong, so as not to repeat it:
   work). A heading states what a section says, never that the technique succeeds.
 - **"The idea"** headed the mechanism, while the idea was in the section before.
 - **A technique's limits had no place** and fell into a list of implementation pitfalls.
+- **"Limits" as a closing section** then became a template of its own (the developer,
+  2026-12-13). A limit is stated, if at all, where the text it limits is, never gathered at the end.
 
 ## Scope (the developer, 2026-12-08)
 

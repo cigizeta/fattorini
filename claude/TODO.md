@@ -124,6 +124,8 @@ and is never published, to reconsider when the builders merge.
   brought to the released architecture, the opening paragraph up to date.
 - **Every page of `docs/` checked against the code** (the developer, 2026-12-06): the homepage's
   "Inside" describes the released engine, the halfk network and the threat inputs included.
+- **`docs/` is now a book on building a chess engine, not on Fattorini (the developer,
+  2026-12-13):** remove every page's "In Fattorini" section, and rethink the book's title.
 - **`docs/` complete, with an introduction, before anything reaches main** (the developer,
   2026-12-07): `docs/introduction.md` written by the developer (search, the tree too large to
   explore, so an evaluation), then every other page (docs-editing.md).
