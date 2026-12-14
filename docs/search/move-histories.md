@@ -2,7 +2,7 @@
 title: Move histories
 ---
 
-The quiet moves come last in the move ordering, after the transposition-table move, the captures, the killers, and the counter move, and they are most of the moves of a position. Nothing in a quiet move itself says whether it is good: it captures nothing, and what it threatens takes a search to see. The search therefore learns their order from its own past. The move histories reward the quiet moves that made positions fail high, anywhere in the tree, and rank the quiet moves of each new position by their rewards.
+The other quiet moves come after the transposition-table move, the good captures, the killers, and the counter move, and they are most of the moves of a position. Nothing in a quiet move itself says whether it is good: it captures nothing, and what it threatens takes a search to see. The search therefore learns their order from its own past. The move histories reward the quiet moves that made positions fail high, anywhere in the tree, and rank the quiet moves of each new position by their rewards.
 
 ## Quiet history
 
