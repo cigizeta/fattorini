@@ -69,7 +69,9 @@ the developer's own.
 - **Fail-low and fail-high** (the developer, 2026-12-13): the nouns are hyphenated ("a fail-high",
   "after a fail-low"), as one word the reader takes at once; the verbs are not ("the position fails
   high"). The bounds are inclusive: a result at or below alpha fails low, at or above beta fails
-  high, and only a result strictly between them is exact, never "inside the window".
+  high, and only a result strictly between them is exact, never "inside the window". Never
+  "reaches beta" (the developer, 2026-12-14): a result is "at least beta", or the position "fails
+  high".
 
 ## Links (the developer, 2026-12-07)
 

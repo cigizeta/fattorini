@@ -66,6 +66,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 ### Search
 
 - [Terminal positions](search/terminal-positions.md)
+- [Endgame tablebases](search/endgame-tablebases.md)
 - [Alpha-beta](search/alpha-beta.md)
 - [Iterative deepening](search/iterative-deepening.md)
 - [The transposition table](search/transposition-table.md)
@@ -79,7 +80,6 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Reductions and extensions](search/reductions-and-extensions.md)
 - [Correction history](search/correction-history.md)
 - [Lazy SMP](search/lazy-smp.md)
-- [Endgame tablebases](search/endgame-tablebases.md)
 - [Time management](search/time-management.md)
 
 ### Tuning

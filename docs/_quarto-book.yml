@@ -48,6 +48,7 @@ book:
     - part: "Search"
       chapters:
         - search/terminal-positions.md
+        - search/endgame-tablebases.md
         - search/alpha-beta.md
         - search/iterative-deepening.md
         - search/transposition-table.md
@@ -61,7 +62,6 @@ book:
         - search/reductions-and-extensions.md
         - search/correction-history.md
         - search/lazy-smp.md
-        - search/endgame-tablebases.md
         - search/time-management.md
     - part: "Tuning"
       chapters:

@@ -2,4 +2,52 @@
 title: The null move
 ---
 
-TO BE FILLED
+Many nodes of a search are lost causes for one side: the side to move is so far ahead that almost any move it plays fails high. Alpha-beta still searches such a node in full, until it finds the move that proves it. The [null move](https://en.wikipedia.org/wiki/Null-move_heuristic) proves it more cheaply. When the static evaluation of a node is already at least beta, the side to move passes, letting the opponent move twice in a row, and a shallow search asks whether the position still fails high. If it does, a real move would almost surely fail high too, and the search returns without searching a single real move.
+
+## The procedure
+
+At each node, before its move loop, the search:
+
+1. Computes the static evaluation of the position. If it is below beta, the search skips the null move.
+2. Measures the surplus, the static evaluation less beta, in centipawns.
+3. Chooses the reduction, the number of plies the null search loses: a base, plus more the deeper the node, plus more the larger the surplus.
+4. Passes, and searches the position with the opponent to move, at the depth less the reduction, with the null window from beta - 1 to beta.
+5. Returns the result of that search if it is at least beta, and searches the real moves otherwise.
+
+In the following snippet, `position.pass_move()` is the position with the opponent to move, `NULL` marks the null move as `previous`, `reduction(depth, surplus)` is the reduction in plies, null move included, and `allowed` holds the conditions of the section below on when the null move is tried:
+
+```python
+    static = evaluate(position)
+    if allowed and static >= beta:
+        plies = reduction(depth, static - beta)
+        v, _ = alpha_beta(position.pass_move(), depth - plies, ply + 1, -beta, -beta + 1, NULL)
+        v = -v
+        if v >= beta:
+            return (beta if is_mate(v) else v), []
+```
+
+`is_mate(v)` tells whether `v` is a mate score. A mate found after a pass may exist only because the opponent moved twice, so the search returns beta instead.
+
+## Passing as a lower bound
+
+Having the move is almost always an advantage: a side that could pass would rarely want to, since some move improves its position. A pass is then a lower bound on what the side to move can do. When the opponent, given a free move, still cannot bring the position below beta, the side to move does not need its own move to stay above it.
+
+A null move is a pass that chess does not allow. The search plays it by handing the move to the opponent, with every piece where it stands. The opponent then searches the position as if it were its turn by rule.
+
+When the static evaluation is below beta, the pass rarely fails high, and its search would be wasted. This is the gate of step 1.
+
+## The reduction
+
+The null search needs to show only that the side to move is far ahead, not by how much, and a shallow search shows that when the lead is large. A null window, as the chapter on null windows shows, answers this yes-or-no question at the lowest cost.
+
+The first engines to use the null move reduced by a fixed 2 plies, on top of the null move's own ply. Modern engines add two terms. The first grows with the depth: a deep node can afford to lose more plies and still see far. The second converts the surplus into plies, one ply for each so many centipawns, up to a cap: a lead far above beta needs less depth to confirm. The total is capped so that the null search keeps at least one ply.
+
+## When the null move is tried
+
+A pass is a lower bound only when passing would not help the side to move, and the search tries the null move only where that is likely:
+
+- **Not at the root.** The root must return a real move to play.
+- **Not in check.** A side in check must answer it; passing would leave its king capturable.
+- **Not after a null move.** Two passes in a row hand the position back unchanged, two plies shallower, and prove nothing.
+- **Not at a shallow depth.** The reduced search would have nothing left to search.
+- **Not in [zugzwang](https://en.wikipedia.org/wiki/Zugzwang).** In some positions, every move worsens the position of the side to move, and passing, were it legal, would be its best move. The null move then proves a lead that no real move keeps. Zugzwang is common in endgames of kings and pawns, so engines skip the null move when the side to move has only pawns besides its king.
