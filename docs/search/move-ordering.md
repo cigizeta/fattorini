@@ -10,35 +10,50 @@ The move tried first is often not the best one. Every move searched before the b
 
 Every hint is a guess. The transposition-table move may come from a search too shallow to trust, and a killer from a sibling where the position differed in the way that mattered. A bad guess costs mostly time: alpha-beta alone returns the same evaluation in any order, after searching more of the tree. The transposition table, and the pruning of later chapters, make the result depend on the order as well.
 
-## The transposition-table move
+## The order
 
-The transposition table holds the best move found the last time a position was searched. That move comes first: the best move of a shallower search is very often the best of a deeper one. When it refutes the opponent's move, the node ends without generating any other move.
+Move ordering searches the moves of a position in this order:
 
-## Captures
+1. The transposition-table move.
+2. The good captures.
+3. The killer moves.
+4. The counter move.
+5. The other quiet moves.
+6. The bad captures.
 
-Captures come next. A capture changes the material at once, and a move that wins material is the likeliest to refute the opponent's move. Among captures, MVV-LVA orders by most valuable victim, then by least valuable attacker: pawn-takes-queen comes first, queen-takes-pawn comes last. Taking the most valuable piece wins the most if the capture stands, and taking with the cheapest piece loses the least if it does not. A promotion counts as a capture of the promoted piece's value, less the pawn that turns into it.
+### The transposition-table move
 
-MVV-LVA judges a capture by its victim and its attacker alone. A queen that takes a pawn defended by another pawn loses the queen, yet it comes before every quiet move. A later chapter shows how the search recognizes such a capture and moves it to the back.
+The transposition table holds the best move found the last time a position was searched. The best move of a shallower search is very often the best of a deeper one. When it refutes the opponent's move, the node ends without generating any other move.
 
-## Killer moves
+### The good captures
+
+A capture changes the material at once, and a move that wins material is the likeliest to refute the opponent's move. Among captures, MVV-LVA orders by most valuable victim, then by least valuable attacker: pawn-takes-queen comes first, queen-takes-pawn comes last. Taking the most valuable piece wins the most if the capture stands, and taking with the cheapest piece loses the least if it does not. A promotion counts as a capture of the promoted piece's value, less the pawn that turns into it.
+
+MVV-LVA judges a capture by its victim and its attacker alone. A queen that takes a pawn defended by another pawn loses the queen, yet MVV-LVA would put it before every quiet move. Static exchange evaluation sees the recapture, so move ordering first splits the captures by SEE. A good capture loses at most a margin: it is searched here, in MVV-LVA order. A bad capture loses more, and waits until after the quiet moves. The margin allows for SEE's approximation, as in quiescence search; engines tune it, and some widen it for a capture that ranks higher.
+
+### The killer moves
 
 A killer move is a quiet move that made a position fail high, remembered so that the search tries it early in the next position at the same ply. A quiet move that refuted one position often refutes its siblings too, the other positions at the same ply, reached by another move of the opponent. A threat to mate, or to win a piece, rarely depends on which move the opponent wasted.
 
-The [killer heuristic](https://en.wikipedia.org/wiki/Killer_heuristic) keeps two killers for each ply. When a quiet move makes a position fail high, it becomes the first killer at that ply, the old first killer becomes the second, and the old second is forgotten. Captures never become killers, since MVV-LVA already orders them. The search tries the killers right after the captures. They last for the whole search, from one iteration of iterative deepening to the next.
+The [killer heuristic](https://en.wikipedia.org/wiki/Killer_heuristic) keeps two killers for each ply. When a quiet move makes a position fail high, it becomes the first killer at that ply, the old first killer becomes the second, and the old second is forgotten. Captures never become killers, since they have an order of their own. They last for the whole search, from one iteration of iterative deepening to the next.
 
-## The counter move
+### The counter move
 
 A killer is remembered by the ply where it worked, but whether a quiet move refutes the opponent often depends on what the opponent just played. When the opponent's bishop lands on g5, pinning a knight, the move that breaks the pin works only after that move, at whatever ply it comes.
 
-The [counter-move heuristic](https://www.chessprogramming.org/Countermove_Heuristic) remembers, for each move of the opponent, the quiet move that last made a position fail high right after it. Its table is indexed as `[previous.piece][previous.to]`, the piece the opponent moved and the square it reached, and each entry holds one move. The search tries the counter move right after the killers, unless it is one of them. Like a killer, it was found in another position, and must be checked: it may be illegal here, or capture.
+The [counter-move heuristic](https://www.chessprogramming.org/Countermove_Heuristic) remembers, for each move of the opponent, the quiet move that last made a position fail high right after it. Its table is indexed as `[previous.piece][previous.to]`, the piece the opponent moved and the square it reached, and each entry holds one move. Like a killer, it was found in another position, and must be checked: it may be illegal here, or capture.
 
-## The other moves
+### The other quiet moves
 
-The remaining quiet moves come last. In what order is the subject of the next chapter, on move histories.
+Their order is the subject of the next chapter, on move histories.
+
+### The bad captures
+
+Unlike quiescence search, move ordering does not skip the bad captures: SEE only approximates, and a capture it judges bad may still be the best move.
 
 ## Generating in stages
 
-Generating every move of a position takes time, which is wasted when the first move tried ends the search of the position. The search therefore generates its moves in stages, each only when the search reaches it. The following snippet yields the moves of a position in this chapter's order and in stages. In it, `position.captures()` lists the captures and promotions, `position.quiet_moves()` the other moves, `mvv_lva` ranks a capture, `position.is_quiet(move)` tells whether a move neither captures nor promotes, and `tried` lists the stored moves already yielded.
+Generating every move of a position takes time, which is wasted when the first move tried ends the search of the position. The search therefore generates its moves in stages, each only when the search reaches it. The following snippet yields the moves of a position in this chapter's order and in stages. In it, `position.captures()` lists the captures and promotions, `position.quiet_moves()` the other moves, `mvv_lva` ranks a capture, `see(position, move)` is its static exchange evaluation, `MARGIN` the margin of a good capture, `position.is_quiet(move)` tells whether a move neither captures nor promotes, and `tried` lists the stored moves already yielded.
 
 ```python
 def ordered_moves(position, tt_move, killers, counter):
@@ -46,9 +61,14 @@ def ordered_moves(position, tt_move, killers, counter):
     if tt_move is not None and position.is_legal(tt_move):
         tried.append(tt_move)
         yield tt_move
+    bad = []
     for move in sorted(position.captures(), key=mvv_lva, reverse=True):
-        if move not in tried:
+        if move in tried:
+            continue
+        if see(position, move) >= -MARGIN:
             yield move
+        else:
+            bad.append(move)
     for move in killers + [counter]:
         if move not in tried and position.is_quiet(move) and position.is_legal(move):
             tried.append(move)
@@ -56,6 +76,7 @@ def ordered_moves(position, tt_move, killers, counter):
     for move in position.quiet_moves():
         if move not in tried:
             yield move
+    yield from bad
 ```
 
 Each stage runs only when the search asks for the next move. A position whose search ends on the transposition-table move generates nothing at all.
@@ -115,4 +136,4 @@ Three places change. The loop takes its moves from `ordered_moves`, which now pu
 
 The search passes each move down as `previous`, and each position reads its counter move under the piece the opponent moved, found on the board at `previous.to`, and that square. The root has no previous move, and no counter move.
 
-The killers and the counter move are stored when a move fails high. A capture is not stored, since MVV-LVA already tries the captures early. A quiet move is compared with the first killer of its ply. If it is the first killer, the table already holds it, and nothing changes. If it is not, it becomes the first killer, the old first killer becomes the second, and the old second is dropped. The same quiet move also replaces the counter move of the previous move, whatever it held.
+The killers and the counter move are stored when a move fails high. A capture is not stored, since the captures have an order of their own. A quiet move is compared with the first killer of its ply. If it is the first killer, the table already holds it, and nothing changes. If it is not, it becomes the first killer, the old first killer becomes the second, and the old second is dropped. The same quiet move also replaces the counter move of the previous move, whatever it held.
