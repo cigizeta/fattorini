@@ -51,8 +51,8 @@ book:
         - search/alpha-beta.md
         - search/iterative-deepening.md
         - search/transposition-table.md
-        - search/quiescence-search.md
         - search/static-exchange-evaluation.md
+        - search/quiescence-search.md
         - search/move-ordering.md
         - search/move-histories.md
         - search/null-windows.md

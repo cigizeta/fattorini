@@ -2,7 +2,7 @@
 title: Static exchange evaluation
 ---
 
-Quiescence search tries every capture, and many of them lose material: a queen that takes a pawn defended by another pawn is searched as fully as a pawn that takes a queen. Outside of check, the stand pat already covers such a capture, since the side to move could stop instead, and its search is nearly always wasted. The search would rather know, before it searches a capture, whether the capture wins material. Only a search of the capture answers that exactly, at the very cost the search wants to save. [Static exchange evaluation](https://www.chessprogramming.org/Static_Exchange_Evaluation) (SEE) answers without searching: it plays out every capture and recapture on the move's target square, each side taking with its cheapest piece, and counts the material the move wins or loses. The next chapter, on move ordering, uses SEE to search losing captures late, and the later chapter on pruning uses it to skip moves that lose material.
+A capture is not worth its victim: a queen that takes a pawn defended by another pawn wins the pawn and loses the queen. Alpha-beta learns this only by searching the capture, and it searches a losing capture as fully as a winning one. The search would rather know, before it searches a capture, whether the capture wins material. Only a search of the capture answers that exactly, at the very cost the search wants to save. [Static exchange evaluation](https://www.chessprogramming.org/Static_Exchange_Evaluation) (SEE) answers approximately, without searching: it plays out every capture and recapture on the move's target square, each side taking with its cheapest piece, and counts the material the move wins or loses. Three later chapters use SEE: quiescence search skips captures that lose material, move ordering searches them late, and pruning skips any move that loses material.
 
 ## An exchange on one square
 
@@ -12,34 +12,28 @@ SEE models that choice. Each side may stop the exchange instead of continuing it
 
 ## The swap list
 
-SEE first plays the exchange forward, recording what each capture would win: the victim of the move itself, then the piece that made the previous capture, for as long as the side to recapture has an attacker. It always recaptures with the least valuable attacker, since a side that must give up a piece gives up the cheapest. Each capturer leaves its square, and a slider behind it, such as a rook behind a rook, joins the exchange: an x-ray attacker.
+SEE first plays the exchange forward and records, in a list called the swap list, what each capture would win: the victim of the move itself, then the piece that made the previous capture, for as long as the side to recapture has an attacker. It always recaptures with the least valuable attacker, since a side that must give up a piece gives up the cheapest. SEE never makes these captures on the board: it tracks only the piece on the target square and the squares the capturers have left. The squares still holding a piece are `remaining`, and `position.least_valuable_attacker(square, side, remaining)` returns the square of the least valuable piece of `side` that stands on a square in `remaining` and attacks `square`, with every square outside `remaining` treated as empty, or `None` if there is no such piece.
 
 The list is then resolved backward. The last capture keeps what it won, since no reply follows. Every earlier capture wins its victim, less what the reply wins, but a reply worth less than 0 is never played, so it counts as 0:
 
 ```python
 def see(position, move):
     square = move.target
-    occupied = position.occupied - {move.origin}
-    won = [value(position.piece_at(square))]
+    remaining = position.occupied - {move.origin}
+    swap_list = [value(position.piece_at(square))]
     on_square = position.piece_at(move.origin)
     side = position.opponent
-    while (origin := position.least_valuable_attacker(square, side, occupied)) is not None:
-        won.append(value(on_square))
+    while (origin := position.least_valuable_attacker(square, side, remaining)) is not None:
+        swap_list.append(value(on_square))
         on_square = position.piece_at(origin)
-        occupied -= {origin}
+        remaining -= {origin}
         side = side.opponent
     gain = 0
-    for victim in reversed(won):
+    for victim in reversed(swap_list):
         gain = victim - max(0, gain)
     return gain
 ```
 
-On the knight's capture, the list is 100, 500, 300: the pawn, then the knight the rook would take, then the rook the bishop would take. Backward, the bishop's capture keeps 500; the rook's capture wins 300 less 500, which is -200, so Black declines it; the knight's capture wins 100.
+On the knight's capture, the list is 100, 300, 500: the pawn, then the knight the rook would take, then the rook the bishop would take. Backward, the bishop's capture keeps 500; the rook's capture wins 300 less 500, which is -200, so Black declines it; the knight's capture wins 100.
 
 A move that captures nothing starts its list with 0. SEE then measures whether the moved piece survives on its new square, which makes it as useful for quiet moves as for captures. An en passant capture removes a pawn from a square other than the target, and a promotion puts on the square a piece more valuable than the pawn that moved; both change only how the exchange starts.
-
-SEE looks at a single square and counts material alone. A pinned piece still recaptures, though the recapture would be illegal. A capture that gives check, wins a tempo, or overloads a defender is judged only by the material on that square. A recapture that promotes is counted as a pawn's. A king recaptures as any other piece, even into a defended square. Its values, too, are fixed, one for each piece type, whatever the position, and the evaluation function may disagree: a knight on an outpost can be worth more than a rook on the back rank.
-
-## A threshold, not a number
-
-A search rarely needs the exact result. It asks a yes-or-no question: does this move win at least a given threshold? The threshold form walks the exchange forward and stops as soon as the answer is decided, often before it looks up the next attacker. It must agree exactly with the full computation, or the search would order and prune moves differently depending on which form it called.

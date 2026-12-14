@@ -20,22 +20,22 @@ Quiet moves are left out because they would make the search as large as the main
 
 ## Stand pat
 
-A search of captures alone cannot force the side to move to capture: in a real game, it can always play a quiet move instead. Quiescence search models that choice with the stand pat, the position's own static evaluation. The side to move takes the best of the stand pat and every capture:
+A search of captures alone cannot force the side to move to capture: in a real game, it can always play a quiet move instead. Quiescence search models that choice with the stand pat, the position's own static evaluation. The side to move takes the best of the stand pat and every capture that does not lose more than a small margin:
 
 ```python
 def quiescence(position, alpha, beta):
     if position.in_check():
         best = -inf
-        children = position.children()
+        moves = position.legal_moves()
     else:
         stand_pat = evaluate(position)
         if stand_pat >= beta:
             return stand_pat
         best = stand_pat
         alpha = max(alpha, stand_pat)
-        children = position.captures()
-    for child in children:
-        v = -quiescence(child, -beta, -alpha)
+        moves = [m for m in position.captures() if see(position, m) >= -MARGIN]
+    for move in moves:
+        v = -quiescence(position.play(move), -beta, -alpha)
         best = max(best, v)
         alpha = max(alpha, v)
         if alpha >= beta:
@@ -43,7 +43,7 @@ def quiescence(position, alpha, beta):
     return best
 ```
 
-The stand pat is a lower bound: the side to move can do at least that well, assuming some quiet move keeps the evaluation. When it already reaches beta, the position fails high before a single capture is searched. When the stand pat is below alpha, alpha keeps its value, but the stand pat still caps the loss: a capture that loses material is never forced on the side to move.
+The stand pat is a lower bound: the side to move can do at least that well, assuming some quiet move keeps the evaluation. When it already reaches beta, the position fails high before a single capture is searched. When the stand pat is below alpha, alpha keeps its value, but the stand pat still caps the loss: a capture that loses material is never forced on the side to move. Such a capture is therefore rarely worth searching, and quiescence search skips it when static exchange evaluation judges it to lose more than `MARGIN`. The margin allows for SEE's approximation: a slightly losing capture may still be the best move, for a reason SEE cannot see.
 
 The assumption fails in check. A side in check cannot decline anything: it must answer the check, possibly with a quiet move, and it may have no answer at all. In check, quiescence search drops the stand pat and searches every legal move, quiet or not; with none, it returns -inf, a mate.
 

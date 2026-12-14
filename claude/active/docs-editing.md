@@ -8,6 +8,12 @@ developer decides what stays. Who typed a line does not matter. Claude still rev
 code and the repository's rules, and edits a page only when asked. (This replaces the rule of
 2026-12-07, under which the developer alone wrote the prose.)
 
+**Claude writes most of the book for now (the developer, 2026-12-14):** for 2026.12.0, or more
+likely 2027.1.0, the developer accepts that Claude writes most of the prose, while the developer is
+still learning the subject. In a later version, the developer rewrites the whole book line by line,
+in their own style. Until then, a page is judged on being accurate and clear, not on being
+the developer's own.
+
 ## How we work
 
 - **The editor reads as the reader** and stops only where something feels wrong. A line that reads
