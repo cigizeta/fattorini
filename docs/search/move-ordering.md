@@ -35,13 +35,13 @@ MVV-LVA judges a capture by its victim and its attacker alone. A queen that take
 
 A killer move is a quiet move that made a position fail high, remembered so that the search tries it early in the next position at the same ply. A quiet move that refuted one position often refutes its siblings too, the other positions at the same ply, reached by another move of the opponent. A threat to mate, or to win a piece, rarely depends on which move the opponent wasted.
 
-The [killer heuristic](https://en.wikipedia.org/wiki/Killer_heuristic) keeps two killers for each ply. When a quiet move makes a position fail high, it becomes the first killer at that ply, the old first killer becomes the second, and the old second is forgotten. Captures never become killers, since they have an order of their own. They last for the whole search, from one iteration of iterative deepening to the next.
+The [killer heuristic](https://en.wikipedia.org/wiki/Killer_heuristic) keeps two killers for each ply. When a quiet move makes a position fail high, it becomes the first killer at that ply, the old first killer becomes the second, and the old second is forgotten. Captures never become killers, since they have an order of their own. The killers last for the whole search, from one iteration of iterative deepening to the next.
 
 ### The counter move
 
 A killer is remembered by the ply where it worked, but whether a quiet move refutes the opponent often depends on what the opponent just played. When the opponent's bishop lands on g5, pinning a knight, the move that breaks the pin works only after that move, at whatever ply it comes.
 
-The [counter-move heuristic](https://www.chessprogramming.org/Countermove_Heuristic) remembers, for each move of the opponent, the quiet move that last made a position fail high right after it. Its table is indexed as `[previous.piece][previous.to]`, the piece the opponent moved and the square it reached, and each entry holds one move. Like a killer, it was found in another position, and must be checked: it may be illegal here, or capture.
+The [counter-move heuristic](https://www.chessprogramming.org/Countermove_Heuristic) remembers, for each move of the opponent, the quiet move that last made a position fail high right after it. Its table is indexed as `[previous.piece][previous.to]`, the piece the opponent moved and the square it reached, and each entry holds one move. Like a killer, it was found in another position.
 
 ### The other quiet moves
 
