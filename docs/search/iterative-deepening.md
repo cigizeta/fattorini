@@ -30,11 +30,11 @@ An iteration stopped halfway is thrown away: its evaluation and its best move ar
 
 ## Aspiration windows
 
-The evaluation of one iteration is usually close to that of the next. An aspiration window bets on it: instead of searching the root with the full window, from `-inf` to `inf`, it searches with a narrow window around the previous iteration's evaluation `previous`, from `previous - delta` to `previous + delta`. The narrower the window, the more alpha-beta skips. A node cuts as soon as one move's result is at or above beta, and the lower beta lies, the sooner a move gets there. At the node below, the window is mirrored, and the higher alpha lies, the sooner the opponent finds a reply that keeps the evaluation at or below it.
+The evaluation of one iteration is usually close to that of the next. An aspiration window bets on it: instead of searching the root with the full window, from -infinity to infinity, it searches with a narrow window around the previous iteration's evaluation `previous`, from `previous - delta` to `previous + delta`. The narrower the window, the more alpha-beta skips. A node cuts as soon as one move's result is at or above beta, and the lower beta lies, the sooner a move fails high. At the node below, the window is mirrored, and the higher alpha lies, the sooner the opponent finds a reply that keeps the evaluation at or below it.
 
 If the evaluation lands strictly between alpha and beta, the bet is won: the evaluation is exact, found at a lower cost. If the search fails low or high, the evaluation is only a bound, and the search is repeated with a wider window, on the side where it failed, until the evaluation lands strictly between its bounds.
 
-In the following snippet, `search_root` searches `position` to `depth` plies with the window from `alpha` to `beta`, using the fail-soft alpha-beta of the previous chapter, and returns the evaluation and the best move found. The first iteration has no previous evaluation, and searches with the full window. Every later iteration searches as follows:
+In the following snippet, `search_root` searches `position` to `depth` plies with the window from `alpha` to `beta`, using the fail-soft alpha-beta of the previous chapter, and returns the evaluation and the best move found. The first iterations, too shallow for their evaluations to be stable, search with the full window. Every later iteration searches as follows:
 
 ```python
 def aspiration_search_root(position, depth, previous, delta):
