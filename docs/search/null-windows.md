@@ -19,9 +19,7 @@ A null window is the narrowest a search can use, and so it skips the most: with 
 
 Principal variation search (PVS) is alpha-beta that searches the first move of every node with the full window, from alpha to beta, and every later move with a null window around alpha. Its name comes from a bet, not from what it computes: the first move searched is expected to lie on the principal variation, the line both sides are expected to play. With good move ordering, the bet usually holds. The first move's search learns its evaluation, and every later move needs only to be shown worse than the best so far.
 
-When the null-window search returns a result at or below alpha, the move is no better than the best so far, and the search proceeds to the next move.
-
-When it returns a result at or above alpha + 1, the move is better, but we do not know by how much. At or above beta, it cuts the node, as it would with any window. Below beta, the move is searched again, with the window from alpha to beta, to learn its evaluation.
+A fail-low moves on to the next move, as in any null-window search. A fail-high at or above beta cuts the node, as it would with any window; below beta, the move is searched again, with the window from alpha to beta, to learn its evaluation.
 
 The following snippet is the alpha-beta of the chapter on move ordering, with the moves after the first searched with a null window. Only the loop changes, and the code that stores the killers, the counter move, and the move histories is left out:
 
