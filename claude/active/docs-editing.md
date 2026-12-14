@@ -46,6 +46,8 @@ the developer's own.
   snippet stands alone (the developer, 2026-12-11): a name means what its own block and the prose
   around it say, never what another snippet defined (`evaluate` judges from White's point of view
   in minimax, from the side to move's in negamax).
+- **Binary units for sizes** (the developer, 2026-12-14): KiB, MiB, GiB, TiB, PiB, never kB, MB,
+  GB, TB, PB; a source's decimal figure is converted.
 - **No description in any chapter** (the developer, 2026-12-12): a chapter's front matter holds
   its title alone.
 - **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
@@ -145,5 +147,7 @@ chapter, before SPSA.
 - **"In Fattorini" for original ideas alone** (the developer, 2026-12-11): a page gets the section
   only when Fattorini does something of its own. A simple choice (a constant, a standard variant)
   is left out, not given a section.
+- **"Every other"** (the developer, 2026-12-14) reads as "every second", or as "none of the
+  others": name the set instead ("a node below the root").
 - **Out of scope:** what a technique is to Fattorini's training belongs on the training pages, not
   on the page explaining the technique (PeSTO's role as the opponent every network must beat).

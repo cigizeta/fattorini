@@ -23,10 +23,10 @@ In the following snippet, `position.pass_move()` is the position with the oppone
         v, _ = alpha_beta(position.pass_move(), depth - plies, ply + 1, -beta, -beta + 1, NULL)
         v = -v
         if v >= beta:
-            return (beta if is_mate(v) else v), []
+            return (beta if is_proven(v) else v), []
 ```
 
-`is_mate(v)` tells whether `v` is a mate score. A mate found after a pass may exist only because the opponent moved twice, so the search returns beta instead.
+`is_proven(v)` tells whether `v` is a proven result, a mate or a tablebase win. Such a result found after a pass may exist only because the opponent moved twice, so the search returns beta instead.
 
 ## Passing as a lower bound
 

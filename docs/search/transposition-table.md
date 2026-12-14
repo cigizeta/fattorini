@@ -80,23 +80,23 @@ A fail-hard search stores beta itself after a fail-high. Reached again, the posi
 
 ## Mate distances
 
-An evaluation of mate counts the plies from the root to the mate, so that a nearer mate is worth more than a farther one. A position reached at another ply is a different distance from the root, and an evaluation stored as it was would be wrong there. The search therefore stores a mate's distance from the position itself, and converts it back to a distance from the root when it reads the entry.
+An evaluation of mate counts the plies from the root to the mate, so that a nearer mate is worth more than a farther one. A position reached at another ply is a different distance from the root, and an evaluation stored as it was would be wrong there. The search therefore stores a mate's distance from the position itself, and converts it back to a distance from the root when it reads the entry. A tablebase result counts its plies from the root too, and is stored the same way.
 
-In the following snippet, a mate at a distance `ply` from the root is worth `MATE - ply` to the side that mates, and `ply - MATE` to the side mated; every evaluation beyond `MATE_BOUND`, either sign, is a mate:
+In the following snippet, a mate at a distance `ply` from the root is worth `MATE - ply` to the side that mates, and `ply - MATE` to the side mated; every evaluation beyond `PROVEN_BOUND`, either sign, is a mate or a tablebase result:
 
 ```python
 def to_table(v, ply):
-    if v > MATE_BOUND:
+    if v > PROVEN_BOUND:
         return v + ply
-    if v < -MATE_BOUND:
+    if v < -PROVEN_BOUND:
         return v - ply
     return v
 
 
 def from_table(v, ply):
-    if v > MATE_BOUND:
+    if v > PROVEN_BOUND:
         return v - ply
-    if v < -MATE_BOUND:
+    if v < -PROVEN_BOUND:
         return v + ply
     return v
 ```
