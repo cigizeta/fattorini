@@ -30,17 +30,15 @@ In the following snippet, `position.pass_move()` is the position with the oppone
 
 ## Passing as a lower bound
 
-Having the move is almost always an advantage: a side that could pass would rarely want to, since some move improves its position. A pass is then a lower bound on what the side to move can do. When the opponent, given a free move, still cannot bring the position below beta, the side to move does not need its own move to stay above it.
+The procedure rests on an observation that holds in almost every position: having the move is an advantage, since some move improves the position of the side to move. A pass is then a lower bound on what the side to move can do. When the opponent, given a free move, still cannot bring the position below beta, a real move would almost surely keep it at least beta too. Where the observation fails, in [zugzwang](https://en.wikipedia.org/wiki/Zugzwang), the null move fails with it, and the last section shows how engines guard against it.
 
-A null move is a pass that chess does not allow. The search plays it by handing the move to the opponent, with every piece where it stands. The opponent then searches the position as if it were its turn by rule.
-
-When the static evaluation is below beta, the pass rarely fails high, and its search would be wasted. This is the gate of step 1.
+The same observation explains the gate of step 1. A pass almost always lowers the evaluation, so when the static evaluation is already below beta, the pass starts below the bar and rarely ends above it, and the null search would be wasted.
 
 ## The reduction
 
-The null search needs to show only that the side to move is far ahead, not by how much, and a shallow search shows that when the lead is large. A null window, as the chapter on null windows shows, answers this yes-or-no question at the lowest cost.
+The null search needs to show only that the position is far above beta, not by how much, and a shallow search shows that when the surplus is large. A null window, as the chapter on null windows shows, answers this yes-or-no question at the lowest cost.
 
-The first engines to use the null move reduced by a fixed 2 plies, on top of the null move's own ply. Modern engines add two terms. The first grows with the depth: a deep node can afford to lose more plies and still see far. The second converts the surplus into plies, one ply for each so many centipawns, up to a cap: a lead far above beta needs less depth to confirm. The total is capped so that the null search keeps at least one ply.
+The first engines to use the null move reduced by a fixed 2 plies, on top of the null move's own ply. Modern engines add two terms. The first grows with the depth: a deep node can afford to lose more plies and still see far. The second converts the surplus into plies, one ply for each so many centipawns, up to a cap: a large surplus needs less depth to confirm. The total is capped so that the null search keeps at least one ply.
 
 ## When the null move is tried
 
@@ -50,4 +48,4 @@ A pass is a lower bound only when passing would not help the side to move, and t
 - **Not in check.** A side in check must answer it; passing would leave its king capturable.
 - **Not after a null move.** Two passes in a row hand the position back unchanged, two plies shallower, and prove nothing.
 - **Not at a shallow depth.** The reduced search would have nothing left to search.
-- **Not in [zugzwang](https://en.wikipedia.org/wiki/Zugzwang).** In some positions, every move worsens the position of the side to move, and passing, were it legal, would be its best move. The null move then proves a lead that no real move keeps. Zugzwang is common in endgames of kings and pawns, so engines skip the null move when the side to move has only pawns besides its king.
+- **Not when the side to move has only pawns besides its king.** In zugzwang, every move worsens the position of the side to move, and passing, were it legal, would be its best move; the null move then proves a result that no real move keeps. The search cannot tell zugzwang without searching, so engines skip the null move where it is common: in endgames where the side to move has only pawns and its king, and therefore no piece but its king to waste a [tempo](https://en.wikipedia.org/wiki/Tempo_(chess)) with.
