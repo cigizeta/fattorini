@@ -76,13 +76,13 @@ The bound is decided against the window the position was searched with, `origina
 
 A stored bound is used later with another window. The position is reached again by another order of moves, or in the next iteration, and its window is rarely the one it was searched with.
 
-A fail-hard search stores beta itself after a fail-high. Reached again, the position ends its search only if the new beta is at or below the old one. A fail-soft search stores the best evaluation it found, which may lie well above beta: a lower bound of +3.00, rather than a beta of +0.50, ends the search for every new beta up to +3.00. The same holds for a fail-low, mirrored. A tighter bound ends more searches, and so the table repays fail-soft more than any other part of the search.
+A fail-hard search stores beta itself after a fail-high. Reached again, the position ends its search only if the new beta is at or below the old one. A fail-soft search stores the best evaluation it found, which may lie well above beta: a lower bound of +300, rather than a beta of +50, ends the search for every new beta up to +300. The same holds for a fail-low, mirrored. A tighter bound ends more searches, and so the table repays fail-soft more than any other part of the search.
 
 ## Mate distances
 
-An evaluation of mate counts the plies from the root to the mate, so that a nearer mate is worth more than a farther one. A position reached at another ply is a different distance from the root, and an evaluation stored as it was would be wrong there. The search therefore stores a mate's distance from the position itself, and converts it back to a distance from the root when it reads the entry. A tablebase result counts its plies from the root too, and is stored the same way.
+An evaluation of mate counts the plies from the root to the mate, so that a nearer mate is worth more than a farther one. A position reached at another ply is a different distance from the root, and an evaluation stored as it was would be wrong there. The search therefore stores a mate's distance from the position itself, and converts it back to a distance from the root when it reads the entry. A tablebase result counts its plies from the root too, and is stored the same way. Its entry is stored at the greatest depth, so that every later lookup trusts it: its result does not depend on how deep the search went.
 
-In the following snippet, a mate at a distance `ply` from the root is worth `MATE - ply` to the side that mates, and `ply - MATE` to the side mated; every evaluation beyond `PROVEN_BOUND`, either sign, is a mate or a tablebase result:
+In the following snippet, a mate at a distance `ply` from the root is worth `MATE - ply` to the side that mates, and `ply - MATE` to the side mated, and a tablebase win `T - ply`, as the chapter on endgame tablebases showed; every evaluation beyond `PROVEN_BOUND`, either sign, is a mate or a tablebase result:
 
 ```python
 def to_table(v, ply):
