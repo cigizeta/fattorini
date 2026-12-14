@@ -46,6 +46,8 @@ the developer's own.
   snippet stands alone (the developer, 2026-12-11): a name means what its own block and the prose
   around it say, never what another snippet defined (`evaluate` judges from White's point of view
   in minimax, from the side to move's in negamax).
+- **Never ^ for a power** (the developer, 2026-12-14): Python's `**`, as expected-score.md writes
+  `10 ** (-d / 400)`.
 - **Binary units for sizes** (the developer, 2026-12-14): KiB, MiB, GiB, TiB, PiB, never kB, MB,
   GB, TB, PB; a source's decimal figure is converted.
 - **No description in any chapter** (the developer, 2026-12-12): a chapter's front matter holds

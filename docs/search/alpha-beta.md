@@ -6,7 +6,7 @@ Alpha-beta search is one of the two main paradigms used by modern chess engines,
 
 ## Minimax
 
-Minimax searches the game tree to a fixed depth. At a leaf, the evaluation function judges the position from White's point of view, positive when White stands better. At every other node, the side to move picks its best child: White the largest evaluation, Black the smallest.
+Minimax searches the game tree to a fixed depth. At a leaf, the evaluation function judges the position from White's point of view, positive when White stands better. At a node that is not a leaf, the side to move picks its best child: White the largest evaluation, Black the smallest.
 
 ```python
 def minimax(position, depth):
@@ -33,7 +33,7 @@ Negamax returns the same evaluation as minimax, up to its sign: it is the same a
 
 ## Alpha-beta
 
-Minimax visits every node to the depth searched, and many of them cannot matter. Suppose White's first move turns out to be worth +1.00, and the second allows Black a reply that leaves White at -0.50. White's second move is now known to be worse than the first, whatever Black's other replies are worth, so they need not be searched.
+Minimax visits every node to the depth searched, and many of them cannot matter. Suppose White's first move turns out to be worth +100 centipawns, and the second allows Black a reply that leaves White at -50. White's second move is now known to be worse than the first, whatever Black's other replies are worth, so they need not be searched.
 
 Alpha-beta keeps that knowledge in two bounds, a window from alpha to beta, both from the point of view of the side to move:
 
@@ -57,14 +57,16 @@ def alpha_beta(position, depth, alpha, beta):
 The root is searched with the widest window, from -infinity to infinity, and gets the same evaluation as minimax. Every position below returns one of three things:
 
 - **An exact evaluation,** when it lies strictly between alpha and beta.
-- **Beta, a lower bound,** when a move reached beta: a fail-high, or a cutoff. The position is worth at least beta, so the opponent will avoid it, and the remaining moves need not be searched.
+- **Beta, a lower bound,** when a move was at least beta: a fail-high, or a cutoff. The position is worth at least beta, so the opponent will avoid it, and the remaining moves need not be searched.
 - **Alpha, an upper bound,** when no move exceeded alpha: a fail-low. The position is worth at most alpha, and the side to move already has something as good elsewhere.
 
 This version never returns less than alpha or more than beta, and is called fail-hard.
 
+A tablebase probe, where the tables allow one, ends a node just as a terminal position does.
+
 ### Fail-soft
 
-A fail-hard search throws information away: a move that reaches beta may be worth much more than beta, and a position that fails low may be worth much less than alpha. A fail-soft search returns the highest result among the moves it searched, even when it falls outside the window:
+A fail-hard search throws information away: a move that fails high may be worth much more than beta, and a position that fails low may be worth much less than alpha. A fail-soft search returns the highest result among the moves it searched, even when it falls outside the window:
 
 ```python
 def alpha_beta(position, depth, alpha, beta):
