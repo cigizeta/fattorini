@@ -23,7 +23,8 @@ def see(position, move):
     swap_list = [value(position.piece_at(square))]
     on_square = position.piece_at(move.origin)
     side = position.opponent
-    while (origin := position.least_valuable_attacker(square, side, remaining)) is not None:
+    while (origin := position.least_valuable_attacker(
+            square, side, remaining)) is not None:
         swap_list.append(value(on_square))
         on_square = position.piece_at(origin)
         remaining -= {origin}

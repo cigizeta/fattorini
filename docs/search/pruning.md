@@ -53,9 +53,11 @@ Reverse futility pruning and razoring read the same static evaluation. In the fo
 ```python
     prunable = ply > 0 and not in_check
     static = evaluate(position)
-    if prunable and depth <= SHALLOW and static - REVERSE_MARGIN * depth >= beta:
+    if (prunable and depth <= SHALLOW
+            and static - REVERSE_MARGIN * depth >= beta):
         return static, []
-    if prunable and not is_proven(alpha) and static < alpha - RAZOR_MARGIN * depth:
+    if (prunable and not is_proven(alpha)
+            and static < alpha - RAZOR_MARGIN * depth):
         return quiescence(position, alpha, beta), []
 ```
 
@@ -67,10 +69,16 @@ Chess engines search, for this test, only the captures whose static exchange eva
 
 ```python
     raised = beta + PROBCUT_MARGIN
-    if ply > 0 and not in_check and depth >= PROBCUT_DEPTH and not is_proven(beta):
-        for move in sorted(position.captures(), key=lambda m: (m == tt_move, mvv_lva(m)), reverse=True):
+    if (ply > 0 and not in_check and depth >= PROBCUT_DEPTH
+            and not is_proven(beta)):
+        captures = sorted(position.captures(),
+                          key=lambda m: (m == tt_move, mvv_lva(m)),
+                          reverse=True)
+        for move in captures:
             if see(position, move) >= raised - static:
-                v, _ = alpha_beta(position.play(move), depth - PROBCUT_REDUCTION, ply + 1, -raised, -raised + 1, move)
+                v, _ = alpha_beta(position.play(move),
+                                  depth - PROBCUT_REDUCTION, ply + 1,
+                                  -raised, -raised + 1, move)
                 v = -v
                 if v >= raised:
                     return v, []
@@ -116,12 +124,15 @@ In the following snippet, `static` is the static evaluation of the position, `in
     for i, move in enumerate(ordered_moves(position)):
         if prunable and i > 0:
             quiet = position.is_quiet(move)
-            if quiet and not in_check and depth <= SHALLOW and not is_proven(alpha) and static + FUTILITY_MARGIN * depth <= alpha:
+            if (quiet and not in_check and depth <= SHALLOW
+                    and not is_proven(alpha)
+                    and static + FUTILITY_MARGIN * depth <= alpha):
                 continue
             if quiet and i >= late_moves(depth, improving):
                 continue
             if quiet and history(position, move) < -HISTORY_LIMIT * depth ** 2:
                 continue
-            if not position.gives_check(move) and see(position, move) < -SEE_MARGIN * depth:
+            if (not position.gives_check(move)
+                    and see(position, move) < -SEE_MARGIN * depth):
                 continue
 ```

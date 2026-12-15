@@ -46,6 +46,11 @@ the developer's own.
   snippet stands alone (the developer, 2026-12-11): a name means what its own block and the prose
   around it say, never what another snippet defined (`evaluate` judges from White's point of view
   in minimax, from the side to move's in negamax).
+- **Python's own names for math in a snippet** (the developer, 2026-12-15): `math.log` for the
+  natural logarithm, never a bare `log` or `ln`; `ln` stays for formulas outside Python
+  (expected-score.md, loss-and-optimizer.md).
+- **At most 80 characters a line in a snippet** (the developer, 2026-12-15), for the PDF and the
+  EPUB: a long condition or call is wrapped in parentheses, its continuation lines indented.
 - **Never ^ for a power** (the developer, 2026-12-14): Python's `**`, as expected-score.md writes
   `10 ** (-d / 400)`.
 - **Binary units for sizes** (the developer, 2026-12-14): KiB, MiB, GiB, TiB, PiB, never kB, MB,

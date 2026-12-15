@@ -20,7 +20,8 @@ In the following snippet, `position.pass_move()` is the position with the oppone
     static = evaluate(position)
     if allowed and static >= beta:
         plies = reduction(depth, static - beta)
-        v, _ = alpha_beta(position.pass_move(), depth - plies, ply + 1, -beta, -beta + 1, NULL)
+        v, _ = alpha_beta(position.pass_move(), depth - plies, ply + 1,
+                          -beta, -beta + 1, NULL)
         v = -v
         if v >= beta:
             return (beta if is_proven(v) else v), []

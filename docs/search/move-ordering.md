@@ -70,7 +70,8 @@ def ordered_moves(position, tt_move, killers, counter):
         else:
             bad.append(move)
     for move in killers + [counter]:
-        if move not in tried and position.is_quiet(move) and position.is_legal(move):
+        if (move not in tried and position.is_quiet(move)
+                and position.is_legal(move)):
             tried.append(move)
             yield move
     for move in position.quiet_moves():
@@ -110,7 +111,8 @@ def alpha_beta(position, depth, ply, alpha, beta, previous):
     original_alpha = alpha
     best, best_line = -inf, []
     for move in ordered_moves(position, tt_move, killers[ply], counter_move):
-        v, line = alpha_beta(position.play(move), depth - 1, ply + 1, -beta, -alpha, move)
+        v, line = alpha_beta(position.play(move), depth - 1, ply + 1,
+                             -beta, -alpha, move)
         v = -v
         if v > best:
             best, best_line = v, [move] + line

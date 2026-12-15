@@ -28,13 +28,16 @@ The following snippet is the alpha-beta of the chapter on move ordering, with th
     for move in ordered_moves(position, tt_move, killers[ply], counter_move):
         child = position.play(move)
         if first:
-            v, line = alpha_beta(child, depth - 1, ply + 1, -beta, -alpha, move)
+            v, line = alpha_beta(child, depth - 1, ply + 1,
+                                 -beta, -alpha, move)
             v = -v
         else:
-            v, line = alpha_beta(child, depth - 1, ply + 1, -alpha - 1, -alpha, move)
+            v, line = alpha_beta(child, depth - 1, ply + 1,
+                                 -alpha - 1, -alpha, move)
             v = -v
             if alpha < v < beta:
-                v, line = alpha_beta(child, depth - 1, ply + 1, -beta, -alpha, move)
+                v, line = alpha_beta(child, depth - 1, ply + 1,
+                                     -beta, -alpha, move)
                 v = -v
         first = False
         if v > best:

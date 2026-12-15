@@ -34,7 +34,8 @@ In the following snippet, `tables` lists each table with its feature's key, `MAX
 
 ```python
 def entries(position):
-    return [(table[position.side], key(position) % SIZE) for table, key in tables]
+    return [(table[position.side], key(position) % SIZE)
+            for table, key in tables]
 
 def correction(position):
     total = sum(table[i] for table, i in entries(position))

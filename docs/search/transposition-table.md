@@ -49,7 +49,8 @@ def alpha_beta(position, depth, ply, alpha, beta):
     original_alpha = alpha
     best, best_line = -inf, []
     for move in moves:
-        v, line = alpha_beta(position.play(move), depth - 1, ply + 1, -beta, -alpha)
+        v, line = alpha_beta(position.play(move), depth - 1, ply + 1,
+                             -beta, -alpha)
         v = -v
         if v > best:
             best, best_line = v, [move] + line
@@ -119,8 +120,10 @@ def lookup(key):
 
 def store(key, move, depth, evaluation, bound):
     old = table[key % len(table)]
-    if old is None or old.search != search or bound == EXACT or depth >= old.depth:
-        table[key % len(table)] = Entry(key, move, depth, evaluation, bound, search)
+    if (old is None or old.search != search or bound == EXACT
+            or depth >= old.depth):
+        table[key % len(table)] = Entry(key, move, depth, evaluation,
+                                        bound, search)
 ```
 
 The entry keeps its key, so that `lookup` can tell its own position from another that shares the slot. Two positions may still share a key, or the part of it the entry keeps. With 64-bit keys, such a collision is rare enough that engines do not guard against it beyond the legality check on the entry's move. Many engines also give each slot several entries, a bucket, and replace the least valuable entry in it.
