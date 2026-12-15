@@ -14,7 +14,7 @@ Like every other feature, a threat is read from the perspective: its squares are
 
 ## Which attacks and which defenses
 
-Not every attack or defense gets a row. Fattorini follows Stockfish's selection:
+Not every attack or defense gets a row. A common selection keeps:
 
 - A pawn: only on knights and rooks.
 - A knight or a queen: on pawns, knights, bishops, rooks, and queens.
@@ -23,7 +23,7 @@ Not every attack or defense gets a row. Fattorini follows Stockfish's selection:
 
 When two pieces of the same type attack each other, only one of the two attacks gets a row, since the other says nothing new.
 
-Stockfish's selection is about speed. Each row a move changes costs the update a load from memory, and king moves and pawn moves change the most threats. The selection leaves 59,808 rows for each perspective.
+The selection is about speed. Each row a move changes costs the update a load from memory, and king moves and pawn moves change the most threats. The selection leaves 59,808 rows for each perspective.
 
 With the king-relative inputs of the previous chapter, the accumulator has 5,644 + 59,808 = 65,452 rows, and is written
 

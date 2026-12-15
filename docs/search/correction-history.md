@@ -2,55 +2,58 @@
 title: Correction history
 ---
 
-An evaluation function errs, and some of its errors repeat. It may overrate a kind of pawn structure, or underrate a placement of pieces, in every position where they occur. The search can see such an error at every node it searches: the node's static evaluation says one thing, and the search of the same node finds another. [Correction history](https://www.chessprogramming.org/Static_Evaluation_Correction_History) remembers the difference, keyed by a feature the position shares with others, and adds it to the static evaluation of the next position with that feature.
+An evaluation function errs, and the search can measure its error. At a node, it knows the static evaluation of the position before it searches the moves; once it has searched them, it has the search's result, which may be exact or only a bound. The difference between the two is the error of the static evaluation. [Correction history](https://www.chessprogramming.org/Static_Evaluation_Correction_History) stores that error.
 
-## Where the static evaluation decides
+In its simplest form, correction history is a single number: a moving average of the errors the search measures. When the search of a node ends, it updates the average, unless the node gives no measure of the error. When the search evaluates a position, it adds the average to the static evaluation.
 
-The search reads the static evaluation at almost every node, and trusts it. Quiescence search stands pat on it. Null-move pruning, futility pruning, and razoring ask it whether a node is worth searching at all, and reductions ask it whether the side to move is improving. Each of these decisions goes wrong where the evaluation errs, and a corrected evaluation makes them right more often.
+## Which errors count
 
-The search therefore corrects every static evaluation it reads: `evaluate(position) + correction(position)`. The one node that reads none is a node in check, where pruning is off and quiescence search drops the stand pat.
+Not every node measures the error of the static evaluation. The search skips a node when:
 
-## Measuring the error
+- **its result is a bound on the wrong side:** a fail-high proves only that the node is worth at least its result, so it counts only when the result lies above the static evaluation; a fail-low counts only when its result lies below it;
+- **it is in check:** it has no static evaluation;
+- **its best move is a capture:** the result counts material the static evaluation cannot see;
+- **its result is a mate or comes from a tablebase,** a win, a loss, or a draw: such a result is a fact, not an evaluation.
 
-The error of a node is the result of its search, less its static evaluation. The static evaluation here is the raw one, before any correction, so that the table learns the evaluation's own error rather than what is left of it.
+The search also bounds every error it keeps to a few pawns: a larger one is a tactic, not a bias of the evaluation.
 
-Alpha-beta, though, rarely returns an exact result. A node that fails high proves only that it is worth at least its result, and a node that fails low only that it is worth at most its result. A fail-high therefore shows the evaluation too low only when its result lies above the evaluation, and may raise a correction, never lower it; a fail-low may only lower it.
+## Aspects
 
-Some results say nothing about the evaluation. When the best move is a capture, the result counts the material it wins, which the static evaluation of the position before it cannot see. A mate is a fact, not an evaluation. The search learns from neither, and it bounds every other error to a few pawns: a larger one is a tactic, not a bias of the evaluation.
+A single average corrects only an error that every position shares. Engines therefore do not keep correction history as a single number, but as a table with one average for each binary feature, each feature belonging to an aspect of the position. Possible aspects are:
 
-## Features
+- the pawns;
+- the knights and bishops;
+- one side's pieces other than pawns, one aspect for each side;
+- the last moves played, as in continuation history.
 
-The search stores an error under a feature of the position, not under the position itself, which will rarely come up again. The most common feature is the pawn structure: it changes rarely, an evaluation often misjudges it, and many positions of one search share it. The engine keeps a Zobrist key of the pawns alone, updated move by move as the full key is. Engines add other features beside it, each with its own key: the other pieces of each side, the material on the board, or the last moves, as in continuation history.
+For each aspect, the engine computes a hash of the position seen through the aspect: for the pawns, the Zobrist hash of the pawns alone, computed as the transposition table computes it for the whole position. Each aspect has N binary features, and the hash modulo N picks one of them. For each position and each aspect, exactly one of the N features is true.
 
-Each feature has its own table, indexed by the side to move and the feature's key, modulo the table's size. A position reads one entry in every table, and its correction combines them: a plain average, or weights set by testing. An error updates every one of those entries. Each entry is shared by a different set of positions: the pawn entry by every position with these pawns, whatever the pieces. An error the pawns explain repeats in all of them, and the pawn entry learns it; in the piece entries the same error appears in only some positions, and averages out. Each table thus keeps the part of the error its feature explains.
-
-Two features may also share an entry, by their keys modulo the table's size, and then share their correction. Engines accept this: the correction is bounded, and a shared entry only blurs it.
+Once a node is searched, the search updates the averages of the position's true features, one for each aspect, with the error. When it evaluates a position, it reads the averages of its true features and adds their mean to the static evaluation.
 
 ## Updating and correcting
 
-Each entry is a running average of the errors measured in its positions. An update moves the entry toward the new error by a fraction that grows with the depth of the search, up to a cap, since a deeper search sees more. A position's correction is bounded, so that it may fix a misjudged structure but never outweighs a piece.
+An update moves each average toward the new error by a weight that grows with the depth of the search, up to a cap, since a deeper search sees more. The correction is bounded, so that it may fix a bias of the evaluation but never outweighs a piece.
 
-In the following snippet, `tables` lists each table with its feature's key, `MAX_ERROR` and `MAX_CORRECTION` bound the error and the correction, and `DEPTH_CAP` and `DIVISOR` set how fast an entry moves:
+In the following snippet, `table[a][f]` is the average of feature `f` of aspect `a`, `hash(position, a)` is the position's hash for aspect `a`, `static_eval` is `evaluate(position)` before any correction, `MAX_ERROR` and `MAX_CORRECTION` bound the error and the correction, `DEPTH_CAP` and `DIVISOR` set how fast an average moves, and `clamp(x, lo, hi)` bounds `x` between `lo` and `hi`:
 
 ```python
-def entries(position):
-    return [(table[position.side], key(position) % SIZE)
-            for table, key in tables]
-
-def correction(position):
-    total = sum(table[i] for table, i in entries(position))
-    return clamp(total / len(tables), -MAX_CORRECTION, MAX_CORRECTION)
-
-def update_correction(position, depth, raw_eval, result, bound):
-    error = result - raw_eval
+def update_correction(position, depth, static_eval, result, bound):
+    error = result - static_eval
     if bound == LOWER and error <= 0 or bound == UPPER and error >= 0:
         return
     error = clamp(error, -MAX_ERROR, MAX_ERROR)
     weight = min(depth, DEPTH_CAP) / DIVISOR
-    for table, i in entries(position):
-        table[i] += (error - table[i]) * weight
+    for a in ASPECTS:
+        f = hash(position, a) % N
+        table[a][f] = (1 - weight) * table[a][f] + weight * error
+
+def corrected_eval(position):
+    values = [table[a][hash(position, a) % N] for a in ASPECTS]
+    c = sum(values) / len(values)
+    c = clamp(c, -MAX_CORRECTION, MAX_CORRECTION)
+    return evaluate(position) + c
 ```
 
-The search calls `update_correction` once a node is searched, unless its best move captured or its result is a mate. With `DEPTH_CAP` half of `DIVISOR`, a search at the cap moves an entry halfway to its error, and a search at depth 1 a fraction of that.
+The search calls `update_correction` once a node is searched, unless the node is in check, its best move is a capture, or its result is a mate or comes from a tablebase.
 
-Unlike the move histories, the tables hold an average, not a sum of bonuses, and need no gravity: an average forgets its old samples as new ones arrive. Between moves of the game, they are kept, cleared, or scaled down, as the move histories are.
+Unlike the move histories, correction history holds averages, not sums of bonuses, and needs no gravity: an average forgets its old samples as new ones arrive. Some engines update it as they update the move histories instead, with a bonus and gravity. Between moves of the game, it is kept, cleared, or scaled down, as the move histories are.

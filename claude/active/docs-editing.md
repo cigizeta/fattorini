@@ -58,12 +58,20 @@ the developer's own.
 - **No inventors' names** (the developer, 2026-12-15): a technique is not tied to the person who
   introduced it ("ProbCut comes from Othello, in 1995", never "Michael Buro introduced it"). Where
   and when may stay, when they help the reader.
+- **An engine's name never attributes a technique** (the developer, 2026-12-15): no engine can
+  claim to own one. A technique or a variant is described by what it does, and "some engines"
+  stands for whoever uses it. An engine may be named as a historical landmark (Deep Blue,
+  AlphaZero) or as a source the book uses (Lc0's data).
 - **No description in any chapter** (the developer, 2026-12-12): a chapter's front matter holds
   its title alone.
 - **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
   of chapters (one page each), each of sections (its headings).
 - **The book's own terms** (the developer, 2026-12-09): consistent within the book, whatever other
-  sources say. The accumulator is the first layer, a way to compute; the vector it computes is its
+  sources say. A feature is binary, something a position has or not, as the network's
+  inputs. Correction history starts from a single number, a moving average of the errors,
+  then keeps one average for each binary feature, the features grouped by aspect of the position
+  (the pawns, the knights and bishops), the hash of the position seen through an aspect, modulo
+  N, picking its one true feature; never "trait" (the developer, 2026-12-15). The accumulator is the first layer, a way to compute; the vector it computes is its
   output. Never "feature transformer". Training is an attempt, never a run (the developer,
   2026-12-10): "run" in the code is a leftover. A move is a thing, a ply is a unit (the developer,
   2026-12-10): a move is what a side plays (Nf3), what move generation generates and search
