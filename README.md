@@ -20,8 +20,9 @@ is credited with making the first chess clock in 1883. Its evaluation networks a
 limited compute budget. Each release ships as a single Windows `.exe` with the network embedded:
 about <ESTIMATE> on CCRL 40/15's scale, by Fattorini's own estimate from games at a short time control (below).
 
-How Fattorini works, technique by technique, from its networks and their training to its search, is
-explained on [Fattorini's homepage](https://cigizeta.github.io/fattorini/).
+The techniques behind Fattorini, from its networks and their training to its search, are explained
+in the book [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/),
+written alongside the engine.
 
 To build Fattorini or train its networks, see [DEV.md](DEV.md).
 
@@ -55,7 +56,7 @@ their official Windows builds. Version 2026.12.0's precise rating is for the CCR
 
 How it was measured:
 
-- **Time control:** 10"+0.1", Fattorini's short time control (STC).
+- **Time control:** 10"+0.1", the short time control (STC) common in engine testing.
 - **Why STC, against a 40/15 rating:** full 40/15 games would take too long on Fattorini's limited
   compute budget, and STC buys many more games in the same time. Engines gain and lose relative
   strength between controls, and games at STC are more
@@ -101,74 +102,43 @@ Requirements:
 | `SyzygyPath` | empty | | Syzygy tablebase folders. |
 | `Move Overhead` | 100 | 0 to 5000 | Milliseconds kept back from each move for lag. |
 
-## How Fattorini learns
+## Behind Fattorini
 
-Fattorini improves one generation at a time. The teacher, at first the PeSTO evaluation, then each
-generation's network, plays games against itself, searching every position, and those searches
-become the training labels. One network is trained on them, and it replaces the teacher only if it
-beats it over the board.
+In short, with the chapters of [the book](https://cigizeta.github.io/fattorini/) for the details:
 
-There is a second route: the first generation trains on Leela Chess Zero's published training
-games, from its test91 run, each position with the score of Leela's search; its winner must beat
-the PeSTO evaluation over the board, and from there on it teaches the next generation as above.
-
-### Lambda by progress
-
-Each label blends two opinions about a position: `s`, the teacher's search score, and `z`, the game's
-result, with a weight lambda on the teacher, as Stockfish's trainer has it:
-
-```text
-label = lambda * s + (1 - lambda) * z
-```
-
-How much should the result count? It depends on how far through the game the position is, and on
-how good the teacher is. So Fattorini does not pick a lambda: it measures one from the teacher's own
-games, before training.
-
-Think of `s` and `z` as two witnesses to the position's true value, each with its own errors, and
-trust each in inverse proportion to how noisy it is. Neither error can be seen directly, but what
-`s` and `z` have in common can only be the true value, so whatever `s` does not share with `z` is the
-search's noise. That gives the best weight:
-
-```text
-lambda* = (Var(z) - Cov(s, z)) / (Var(s) + Var(z) - 2 * Cov(s, z))
-```
-
-It is measured in ten stages of the game, by progress from the first position to the last, and
-each position takes its lambda from a line through the ten, never below 0 or above 1.
-
-The shape belongs to the teacher:
-
-- **A weak teacher,** such as PeSTO, stays about equally wrong all game, while the result gets more
-  certain as the game ends. Lambda falls from 0.89 to 0.03: early the search is trusted, late the
-  result.
-- **A strong teacher,** such as Leela Chess Zero, is already accurate. Lambda stays near 0.97, and
-  from mid-game it is 1: the formula finds no noise left to correct, the scores being right about who
-  is winning and only a little timid about how much.
-
-So as Fattorini's own networks improve, their lambda is measured afresh each generation and should
-move from the first shape toward the second, with no schedule to design.
-
-## Inside
-
-- **Search:** alpha-beta with iterative deepening, aspiration windows, a transposition table, null
-  move pruning, late move reductions, futility pruning, razoring, SEE pruning, killer and history
-  heuristics and quiescence search. Several threads share one table.
-- **Evaluation:** an NNUE in integer arithmetic with AVX2, embedded in the `.exe`. The network,
-  `lc0-halfk-v1` generation 1, has 65,452 inputs per side: 8 king buckets of 704 piece-square
-  inputs each, so the pieces are read relative to where the own king stands; 12 for the castling
-  rights and the en passant file; and 59,808 typed threats, one for each kind of piece attacking
-  each kind of piece from one square to another, following Stockfish's set. Both sides' inputs feed
-  512 neurons each, squared after clipping (SCReLU), then two dense layers of 16 and 32 neurons
-  before the output. It was trained on Leela Chess Zero's data (see Acknowledgments), the likely
-  main source of its strength. Every input, threats included, is updated incrementally move by
-  move; a king changing bucket rebuilds that side from a cache. Written as Fattorini writes every
-  network: `(65,452 +> 512) * 2 -> 16 -> 32 -> 1`, where `+>` is the sparse first layer, the rows
-  of a position's active inputs summed into each side's 512 values, and `->` a dense layer. The
-  first release's network, for comparison, was `(4,876 +> 256) * 2 -> 1`.
-- **Search and time parameters:** the pruning and reduction margins, and the time management's
-  parameters, tuned by SPSA with the network they ship with.
-- **Endgames:** Syzygy tablebases, both WDL and DTZ.
+- **Evaluation:** an NNUE, `(65,452 +> 512) * 2 -> 16 -> 32 -> 1`, in integer arithmetic with
+  AVX2 and embedded in the `.exe`. Its inputs are
+  [king-relative](https://cigizeta.github.io/fattorini/evaluation/king-relative-inputs.html)
+  piece-square inputs and
+  [threat inputs](https://cigizeta.github.io/fattorini/evaluation/threat-inputs.html), updated
+  incrementally move by move.
+- **Training:** the network
+  [learned from Leela Chess Zero](https://cigizeta.github.io/fattorini/training/learning-from-lc0.html)'s
+  data (see Acknowledgments), the likely main source of its strength, with
+  [labels](https://cigizeta.github.io/fattorini/training/labels.html) blending Leela's evaluation
+  and the game's result by a weight measured along the game, and trained with the
+  [loss and optimizer](https://cigizeta.github.io/fattorini/training/loss-and-optimizer.html) of
+  Fattorini's own trainer. Fattorini's source code can also
+  [bootstrap a network from PeSTO](https://cigizeta.github.io/fattorini/training/bootstrapping-from-pesto.html),
+  with no outside data.
+- **Search:** [alpha-beta](https://cigizeta.github.io/fattorini/search/alpha-beta.html) with
+  [iterative deepening](https://cigizeta.github.io/fattorini/search/iterative-deepening.html),
+  a [transposition table](https://cigizeta.github.io/fattorini/search/transposition-table.html),
+  [static exchange evaluation](https://cigizeta.github.io/fattorini/search/static-exchange-evaluation.html),
+  [move ordering](https://cigizeta.github.io/fattorini/search/move-ordering.html) by
+  [move histories](https://cigizeta.github.io/fattorini/search/move-histories.html),
+  [quiescence search](https://cigizeta.github.io/fattorini/search/quiescence-search.html),
+  [null windows](https://cigizeta.github.io/fattorini/search/null-windows.html),
+  [the null move](https://cigizeta.github.io/fattorini/search/null-move.html),
+  [pruning](https://cigizeta.github.io/fattorini/search/pruning.html),
+  [reductions and extensions](https://cigizeta.github.io/fattorini/search/reductions-and-extensions.html),
+  [correction history](https://cigizeta.github.io/fattorini/search/correction-history.html), and
+  [time management](https://cigizeta.github.io/fattorini/search/time-management.html); several
+  threads share one table ([Lazy SMP](https://cigizeta.github.io/fattorini/search/lazy-smp.html)).
+- **Tuning:** the search's margins and the time management's parameters, tuned by
+  [SPSA](https://cigizeta.github.io/fattorini/tuning/spsa.html) with the network they ship with.
+- **Endgames:** [Syzygy tablebases](https://cigizeta.github.io/fattorini/search/endgame-tablebases.html),
+  both WDL and DTZ.
 
 ## Acknowledgments
 
