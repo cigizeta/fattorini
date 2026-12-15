@@ -50,6 +50,9 @@ the developer's own.
   `10 ** (-d / 400)`.
 - **Binary units for sizes** (the developer, 2026-12-14): KiB, MiB, GiB, TiB, PiB, never kB, MB,
   GB, TB, PB; a source's decimal figure is converted.
+- **No inventors' names** (the developer, 2026-12-15): a technique is not tied to the person who
+  introduced it ("ProbCut comes from Othello, in 1995", never "Michael Buro introduced it"). Where
+  and when may stay, when they help the reader.
 - **No description in any chapter** (the developer, 2026-12-12): a chapter's front matter holds
   its title alone.
 - **The book's divisions** (the developer, 2026-12-09): parts (Evaluation, Training, ...), each
@@ -75,7 +78,8 @@ the developer's own.
   high"). The bounds are inclusive: a result at or below alpha fails low, at or above beta fails
   high, and only a result strictly between them is exact, never "inside the window". Never
   "reaches beta" (the developer, 2026-12-14): a result is "at least beta", or the position "fails
-  high".
+  high". Nor "reach" for any bound (the developer, 2026-12-15): a value "is at least the raised
+  beta", never "gains enough to reach" it.
 
 ## Links (the developer, 2026-12-07)
 

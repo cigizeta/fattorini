@@ -29,7 +29,7 @@ The transposition table holds the best move found the last time a position was s
 
 A capture changes the material at once, and a move that wins material is the likeliest to refute the opponent's move. Among captures, MVV-LVA orders by most valuable victim, then by least valuable attacker: pawn-takes-queen comes first, queen-takes-pawn comes last. Taking the most valuable piece wins the most if the capture stands, and taking with the cheapest piece loses the least if it does not. A promotion counts as a capture of the promoted piece's value, less the pawn that turns into it.
 
-MVV-LVA judges a capture by its victim and its attacker alone. A queen that takes a pawn defended by another pawn loses the queen, yet MVV-LVA would put it before every quiet move. Static exchange evaluation sees the recapture, so move ordering first splits the captures by SEE. A good capture loses at most a margin: it is searched here, in MVV-LVA order. A bad capture loses more, and waits until after the quiet moves. The margin allows for SEE's approximation, as in quiescence search; engines tune it, and some widen it for a capture that ranks higher.
+MVV-LVA judges a capture by its victim and its attacker alone. A queen that takes a pawn defended by another pawn loses the queen, yet MVV-LVA would put it before every quiet move. Static exchange evaluation sees the recapture, so move ordering first splits the captures by SEE. A good capture loses at most a margin: it is searched here, in MVV-LVA order. A bad capture loses more, and waits until after the quiet moves. The margin allows for SEE's approximation: a slightly losing capture may still be the best move, for a reason SEE cannot see. Engines tune the margin, and some widen it for a capture that ranks higher.
 
 ### The killer moves
 
@@ -49,7 +49,7 @@ Their order is the subject of the next chapter, on move histories.
 
 ### The bad captures
 
-Unlike quiescence search, move ordering does not skip the bad captures: SEE only approximates, and a capture it judges bad may still be the best move.
+Move ordering does not skip the bad captures: SEE only approximates, and a capture it judges bad may still be the best move.
 
 ## Generating in stages
 

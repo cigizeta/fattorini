@@ -53,9 +53,9 @@ book:
         - search/iterative-deepening.md
         - search/transposition-table.md
         - search/static-exchange-evaluation.md
-        - search/quiescence-search.md
         - search/move-ordering.md
         - search/move-histories.md
+        - search/quiescence-search.md
         - search/null-windows.md
         - search/null-move.md
         - search/pruning.md

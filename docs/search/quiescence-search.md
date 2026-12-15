@@ -33,7 +33,8 @@ def quiescence(position, alpha, beta):
             return stand_pat
         best = stand_pat
         alpha = max(alpha, stand_pat)
-        moves = [m for m in position.captures() if see(position, m) >= -MARGIN]
+        good = [m for m in position.captures() if see(position, m) >= -MARGIN]
+        moves = sorted(good, key=mvv_lva, reverse=True)
     for move in moves:
         v = -quiescence(position.play(move), -beta, -alpha)
         best = max(best, v)
@@ -43,7 +44,7 @@ def quiescence(position, alpha, beta):
     return best
 ```
 
-The stand pat is a lower bound: the side to move can do at least that well, assuming some quiet move keeps the evaluation. When it is already at least beta, the position fails high before a single capture is searched. When the stand pat is below alpha, alpha keeps its value, but the stand pat still caps the loss: a capture that loses material is never forced on the side to move. Such a capture is therefore rarely worth searching, and quiescence search skips it when static exchange evaluation judges it to lose more than `MARGIN`. The margin allows for SEE's approximation: a slightly losing capture may still be the best move, for a reason SEE cannot see.
+The stand pat is a lower bound: the side to move can do at least that well, assuming some quiet move keeps the evaluation. When it is already at least beta, the position fails high before a single capture is searched. When the stand pat is below alpha, alpha keeps its value, but the stand pat still caps the loss: a capture that loses material is never forced on the side to move. Such a capture is therefore rarely worth searching. Move ordering only puts the bad captures last; quiescence search skips them, those that static exchange evaluation judges to lose more than `MARGIN`, the margin of move ordering. The good captures are searched in MVV-LVA order, as in move ordering.
 
 The assumption fails in check. A side in check cannot decline anything: it must answer the check, possibly with a quiet move, and it may have no answer at all. In check, quiescence search drops the stand pat and searches every legal move, quiet or not; with none, it is checkmated, and returns a mate score, as any checkmated position does. The snippet leaves that case out.
 
