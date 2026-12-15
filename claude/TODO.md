@@ -48,6 +48,13 @@ and remove what it lists:
 Stockfish was about 1.05x to 1.2x ours, and reached depth 12 in 7.1x fewer nodes: the distance is
 mostly the search. Strength at equal time, a duel, is what decides.
 
+**2026-12-15, the release's network** (`lc0-halfk-v1-g1-a1`, search-tuned, one thread, the same
+machine, depth 12): Stockfish's `bench 16 1 12 default depth` 1,502,492 nodes, 2,081,013 nps;
+`network_bench --search 12` on the network and the snapshot's `bench 12` alike 63,283,116 nodes,
+1.41M to 1.47M nps. **42x the nodes, Stockfish 1.42x faster: 62x the time to depth 12.** Not
+exact (49 positions against 50, a fresh table a position), but the tree, not the speed, is the gap.
+The study of Tony's search (tony-translation.md) starts there.
+
 Profile at shift 0 (samply, `network_bench --search 12 halfk`, random network, 2026-12-04): the
 accumulator update 50% of the search, the evaluation 23% (`dots_i8_8` 10%, `dpbusd` near its
 floor), the move picker 5.1%. Tried and closed: lazy updates, prefetching threat rows, masked
