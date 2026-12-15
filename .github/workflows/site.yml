@@ -1,6 +1,6 @@
-# The site: on every push to main, docs/ rendered by Quarto through bin/site and deployed to GitHub
-# Pages, with the EPUB and the PDF it offers for download. Nothing rendered is committed: the
-# Markdown is the only source of truth. On Windows, the project's only platform.
+# The site: on every push to main, docs/ rendered by Quarto through bin/site (the site alone, not
+# the EPUB nor the PDF) and deployed to GitHub Pages. Nothing rendered is committed: the Markdown is
+# the only source of truth. On Windows, the project's only platform.
 name: site
 
 on:

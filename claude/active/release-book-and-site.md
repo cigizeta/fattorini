@@ -1,6 +1,6 @@
 # The book and the site with each release
 
-**Status:** design, to discuss (2026-12-09). Amends binary-release.md, decision 9 ("only the `.exe`
+**Status:** design settled (2026-12-15), to implement for 2027.1.0. Amends binary-release.md, decision 9 ("only the `.exe`
 is uploaded").
 
 ## Decisions (the developer, 2026-12-09)
@@ -8,7 +8,7 @@ is uploaded").
 1. **A release has three files beyond the source:** the `.exe`, the book's PDF, and its EPUB.
 2. **The site, the PDF, and the EPUB change only at a release:** never on a push to main. What a
    reader finds online is what the released engine is. This is one reason for the candidates
-   (release-2026-12-0.md, "Release candidates"): the book is proven with the engine before the tag.
+   (release-2027-1-0.md, "Release candidates"): the book is proven with the engine before the tag.
 
 3. **Each says its version, as an edition** (the developer, 2026-12-09): the site, the PDF, and the
    EPUB name the release they belong to.
@@ -53,7 +53,7 @@ is uploaded").
 - **Uploaded together:** `gh release create <tag> <exe> <pdf> <epub> --draft --verify-tag ...`.
 - **`--dry-run`** renders both too, and says where, so they are read before any tag.
 - **A candidate's** PDF and EPUB are part of what is checked; a candidate changing only `docs/`
-  gets new book files and keeps its gauntlet (release-2026-12-0.md).
+  gets new book files and keeps its gauntlet (release-2027-1-0.md).
 
 ### The site: deployed when a release is published
 
@@ -79,9 +79,10 @@ is uploaded").
 5. binary-release.md: decision 9 amended, pointing here.
 6. DEV.md, "Releases": the release uploads three files, the site follows publication.
 
-## Open
+## Settled (the developer, 2026-12-15)
 
-- **Downloads from the site:** the latest release's page, from the homepage's links (its Download
-  link may already point there); to check with the developer.
-- **Quarto on the release machine:** `arena release` now needs Quarto, as `bin/site` does; refused
-  with a clear message when missing, as `gh` and `cargo-about` are.
+- **Downloads from the site:** nothing to change. The homepage's Download link (`docs/_links.html`)
+  points at `.../releases`, whose top is the latest release, with its three files; as good as
+  `/releases/latest`, since candidates are drafts and no pre-release is ever made.
+- **Quarto on the release machine:** `arena release` needs it, as `bin/site` does. Checked in
+  step 3 with `cargo about` and `gh`, before any build: missing, the release fails, saying so.

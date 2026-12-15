@@ -1,11 +1,11 @@
 # Arena tournaments: gauntlet, round robin, knockout
 
 **Status: design discussion (2026-12-05).** Nothing implemented. Built only once the machines are
-free (release-2026-12-0.md: the tunes run first, the machines idle beside them).
+free (release-2027-1-0.md: the tunes run first, the machines idle beside them).
 
 ## Why
 
-A release's strength estimate is a double gauntlet (release-2026-12-0.md): two versions against the
+A release's strength estimate is a double gauntlet (release-2027-1-0.md): two versions against the
 same anchors, 2,400 games, about 10 hours on one machine. Typed as six `arena match` commands it
 loses the interleaving, the resume across pairings and the arithmetic. The smithy's trials were
 weighed and dropped (the developer, 2026-12-05): external engines in chores, a shared registry and

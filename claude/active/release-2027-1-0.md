@@ -1,4 +1,52 @@
-# Release 2026.12.0
+# Release 2027.1.0
+
+Planned as 2026.12.0; moved to the first days of January 2027 by choice (the developer,
+2026-12-15), the version already 2027.1.0 in `Cargo.toml`.
+
+## The steps, in order (the developer, 2026-12-15)
+
+The checklist to follow; the sections below give the reasons and the details.
+
+**A. On the working branch, before any candidate**
+
+1. **Search tune, time tune, verifying duel:** done 2026-12-11 (step 1 below).
+2. **The versions' match:** done 2026-12-11, D about +230 (below).
+3. **The book complete:** Playing chess, Tuning (Texel tuning, SPSA), Trials (Matches, Duels,
+   SPRT); every mention of Fattorini reviewed (TODO.md); every page checked against the code;
+   `bin/site` run, the title's fit on both covers and the site's links checked.
+4. **The release code** (release-book-and-site.md, "To change"): `bin/site --book`; `arena release`
+   checking Quarto, rendering the book, naming and checking the PDF and the EPUB, uploading the
+   three files; `site.yml` deploying on a published release, from its tag; binary-release.md and
+   DEV.md amended. Tested with `arena release --dry-run`.
+5. **PGO in `arena release`** (TODO.md, decided 2026-12-04): to design first. The release on main
+   is built with the candidate's own profile, so the two builds are the same engine.
+
+**B. The candidate, on the working branch**
+
+6. Commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
+   a draft with the `.exe`, the PDF and the EPUB. The version's month check needs January: the
+   tag and the draft wait for it (or the check is relaxed for candidates, to decide).
+7. **The cheap trials,** on the `.exe` downloaded from the draft: the release checks
+   (release-checks.md), the GUI matrix, the Lichess soak (Release candidates, below).
+8. **The anchors chosen** from the CCRL 40/15 list of that day (The double gauntlet, below).
+9. **The double gauntlet, last,** on the candidate's own `.exe`. A fix to the code anywhere in B
+   makes `rc.2`, from step 6; a fix to text alone keeps what was played.
+10. **The README and RELEASE-NOTES filled** from the gauntlet: no `<...>` blank left; committed.
+
+**C. The release, on main**
+
+11. Squash-merge the branch into main; main changes only here.
+12. On main: tag `v2027.1.0` and push the tag; `arena release <player> --dry-run`, then without.
+13. Read the draft on GitHub (notes, three files), then publish it: `site.yml` deploys the site
+    from the tag.
+14. Check the site online, and the release page's three files. Delete the candidates' drafts.
+15. **Move the version on at once:** `2027.1.1` (DEV.md, "Releases", step 7).
+16. **The announcement:** the CCRL topic and TalkChess (step 6 below).
+
+**Open:** the site workflow's manual "Run workflow" button: dropped, or kept but pinned to the
+latest release's tag (proposed). The month check against candidates tagged in December (step 6).
+
+## Earlier plan (2026-12-05)
 
 **Status: planned (2026-12-05).** The network: `lc0-halfk-v1-g1-a1@search-time-tuned`, after its
 search and time tunes (a1-vs-2026-11-0.md: untuned, it already beats 2026.11.0 at depth 9 and at
@@ -15,7 +63,8 @@ search and time tunes (a1-vs-2026-11-0.md: untuned, it already beats 2026.11.0 a
 3. The double gauntlet (below).
 4. The README (below): a template since 2026-12-05, its `<...>` blanks filled from the gauntlet
    and from CCRL's 40/15 list as of the release; none left before the tag.
-5. Commit, tag `v2026.12.0`, `arena release` with `--dry-run` first (DEV.md, "Releases").
+5. Squash-merge into main, tag `v2027.1.0` there, `arena release` with `--dry-run` first (DEV.md,
+   "Releases"), then publish the draft: the site follows (release-book-and-site.md).
 6. The announcement: the CCRL topic and TalkChess, as ccrl-announcement.md, with the new estimate.
    No credit for borrowed ideas (ccrl-announcement.md, "Decided").
 
@@ -24,8 +73,12 @@ search and time tunes (a1-vs-2026-11-0.md: untuned, it already beats 2026.11.0 a
 Once handed to the CCRL testers, the release takes no patches: so it is proven as a candidate
 first (binary-release.md, decision 8, gives the tags and the drafts).
 
-- **The candidate is the release:** `v2026.12.0` is tagged on the commit of the candidate that
-  passed, nothing between; any change makes a new candidate.
+- **The candidate and the release, built twice (the developer, 2026-12-15):** the candidates are
+  tagged and gauntleted on the working branch; the README and the notes then take the gauntlet's
+  results there; the branch is squash-merged into main, and `v2027.1.0` (the version moved to
+  January, 2026-12-15) is tagged on main and built again by `arena release`. The same source code,
+  only the README and the notes changed since the candidate that passed, so its gauntlet holds;
+  a change to the code after it makes a new candidate. Main is changed once, by the squash.
 - **The trials run on the candidate's own `.exe`,** downloaded from its draft, never a local build.
 - **A later candidate changing only the book (`docs/`) or other text** keeps the gauntlet already
   played; one changing the code, a new gauntlet (the developer). The cheap trials run again on
