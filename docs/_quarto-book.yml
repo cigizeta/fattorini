@@ -5,8 +5,10 @@ project:
   output-dir: _book
 
 book:
-  title: "Fattorini"
-  subtitle: "A chess engine, explained"
+  title: "Behind Fattorini"
+  subtitle: "Techniques of modern chess programming"
+  # The files stay fattorini.pdf and fattorini.epub, whatever the title.
+  output-file: fattorini
   # Required: Typst's book template prints it on the title page and fails without it.
   author: "Calogero Zarba"
   # The EPUB's cover, title and author on it as on the PDF's: a PNG bin/site renders from

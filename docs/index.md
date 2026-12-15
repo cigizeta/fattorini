@@ -17,7 +17,7 @@ profile, not by format: Quarto counts the EPUB as an html format. -->
 
 Fattorini is a chess engine named after Antonio Fattorini, an Italian immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons) is credited with making the first chess clock in 1883. Its evaluation networks are trained on a limited compute budget.
 
-What follows explains the techniques of a modern chess engine, for anyone wishing to build one of their own. The techniques Fattorini uses are described in full detail; a few others, kept for their history, in lesser detail.
+This book was written alongside Fattorini, as its author learned how to build a chess engine. It explains the techniques he met along the way. Each technique is described in its common form, rather than as Fattorini implements it. The book is meant for anyone wishing to build an engine of their own.
 
 <!-- The site's contents only: the EPUB and PDF have their own, generated, and would list this one
 as a chapter of the book. -->
