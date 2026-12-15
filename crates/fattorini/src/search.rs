@@ -60,7 +60,7 @@ pub(crate) const INFINITY: i32 = i32::MAX;
 /// The *only* depth-related ceiling in the engine now -- there is no separate cap on iterative
 /// deepening's own *intent* (`uci.rs`'s `go_search` hands `choose_best_move` whatever depth an
 /// explicit `go depth N` asks for, or an effectively unbounded one otherwise, trusting time
-/// management -- the headroom-margin/deadline checks in `choose_best_move` -- to be what
+/// management -- the soft-bound/deadline checks in `choose_best_move` -- to be what
 /// actually stops an ordinary search, not an arbitrary depth number). But it does directly bound
 /// the outer iterative-deepening loop's own requested depth (`choose_best_move_with_progress`'s
 /// `for depth in 1..=max_depth.min(MAX_PLY)`), not just recursion distance inside any one search
@@ -4249,16 +4249,14 @@ pub struct IterationReport {
 ///
 /// `limit` is the time limit of this whole call -- `None` means no time limit at all (every depth
 /// up to `max_depth` runs unconditionally). When `Some`, a `TimeManager` gates every depth after
-/// the first, twice: before starting a new depth, the elapsed time must still be under
-/// `s * target` (a headroom margin, not a plain "not yet over target" check -- since the next depth
-/// is typically far more expensive than the current one, starting one that then has to be aborted
-/// wastes everything it computed). Each depth actually searched beyond the first is given a hard
-/// deadline of `target` from this function's own start -- if it trips, `search_root`'s `stopped`
-/// comes back `true` and that whole iteration is discarded outright (never pushed as an
+/// the first, twice. Before a new depth starts, `should_start_next` must allow it: under a clock,
+/// the elapsed time must still be under the soft bound times the five factors' product
+/// (`TimeManager::multiplier`, recomputed after every completed depth). Each depth searched beyond
+/// the first is then given a deadline, `TimeManager::deadline`: under a clock, the hard bound
+/// from this function's own start, fixed for the whole move. If it trips, `search_root`'s
+/// `stopped` comes back `true` and that whole iteration is discarded outright (never pushed as an
 /// `IterationReport`, never allowed to overwrite `best_move`): an interrupted search's score and
 /// move are exactly as unreliable as each other, for the same reason, so neither is trusted alone.
-/// The target itself is recomputed after every completed depth, from how often the best move has
-/// changed (see `TimeManager`).
 ///
 /// Depth `1` is the one exception to both checks -- it always runs with no deadline at all,
 /// regardless of `limit`. It's cheap enough that it should never actually need interrupting,
@@ -4327,7 +4325,7 @@ pub struct IterationReport {
 /// `SyzygyTablebase::probe` is stateless across calls, nothing here needs to change between one
 /// `go` and the next.
 ///
-/// The between-depths headroom gate below is itself split by `thread_idx`, mirroring the same
+/// The between-depths gate below (`should_start_next`) is itself split by `thread_idx`, mirroring the same
 /// real-engine asymmetry `Search::stop_signal`'s own doc comment describes: only thread `0`
 /// ever computes real elapsed time against `limit` and decides whether to keep going, and it
 /// alone broadcasts that decision to `stop_signal` when it fires. Every other thread never
@@ -8024,7 +8022,7 @@ mod tests {
 
     #[test]
     fn choose_best_move_with_an_exhausted_budget_still_completes_depth_one() {
-        // A `0`ms target means the headroom gate would reject every depth after the first --
+        // A `0`ms target means the between-depths gate would reject every depth after the first --
         // by the time it's checked, `started.elapsed()` is already nonzero (the
         // `Instant::now()` call itself, and everything since, takes measurably longer than
         // the clock's own resolution). Depth `1` skips that gate entirely and always runs, so
