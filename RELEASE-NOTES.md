@@ -1,4 +1,4 @@
-# Fattorini 2026.12.0
+# Fattorini 2027.1.0
 
 Fattorini is a UCI chess engine written in Rust, with a neural network evaluation (NNUE) trained on a limited compute budget.
 
@@ -14,7 +14,7 @@ Windows, 64-bit, and a CPU of the x86-64-v3 level (AVX2, BMI2: Intel Haswell or 
 
 ## Use
 
-Add `fattorini-v2026.12.0.exe` to any UCI GUI. The options (`Hash`, `Threads`, `SyzygyPath`, `MultiPV`, `Ponder`, `Move Overhead`) are described in the [README](https://github.com/cigizeta/fattorini#uci-options). `fattorini about` prints the version, network and build.
+Add `fattorini-v2027.1.0.exe` to any UCI GUI. The options (`Hash`, `Threads`, `SyzygyPath`, `MultiPV`, `Ponder`, `Move Overhead`) are described in the [README](https://github.com/cigizeta/fattorini#uci-options). `fattorini about` prints the version, network and build.
 
 ## Strength
 
@@ -22,6 +22,6 @@ Estimated at **about <ESTIMATE> on CCRL 40/15, one CPU**, <GAIN ± ERROR> Elo ab
 
 ## License
 
-Fattorini is free software under the GNU Affero General Public License, version 3 only. The source of this release is the repository at its tag, `v2026.12.0`. `fattorini licenses` prints the notices of the third-party code built into the executable.
+Fattorini is free software under the GNU Affero General Public License, version 3 only. The source of this release is the repository at its tag, `v2027.1.0`. `fattorini licenses` prints the notices of the third-party code built into the executable.
 
 The network was trained on positions from the self-play games of [Leela Chess Zero](https://lczero.org), test91 run's training data (storage.lczero.org), made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), its contents under the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). The conversion of that data into Fattorini's training positions is in `crates/smithy/src/lc0/`.

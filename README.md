@@ -34,24 +34,24 @@ CCRL estimate below.
 
 Version 2026.11.0, on one CPU, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
 
-Version 2026.12.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**: 2026.11.0's
-rating above, plus the gain of 2026.12.0 over it, **<GAIN ± ERROR> Elo**. The gain comes from a
-double gauntlet: 2026.12.0 and 2026.11.0 each played full matches against the same six engines,
-their official Windows builds. Version 2026.12.0's precise rating is for the CCRL testers to give.
+Version 2027.1.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**: 2026.11.0's
+rating above, plus the gain of 2027.1.0 over it, **<GAIN ± ERROR> Elo**. The gain comes from a
+double gauntlet: 2027.1.0 and 2026.11.0 each played full matches against the same six engines,
+their official Windows builds. Version 2027.1.0's precise rating is for the CCRL testers to give.
 
 | Anchor | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Gain |
 |---|---|---|---|---|---|---|
-| <ANCHOR 1> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| <ANCHOR 1> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
 | | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 2> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| <ANCHOR 2> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
 | | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 3> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| <ANCHOR 3> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
 | | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 4> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| <ANCHOR 4> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
 | | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 5> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| <ANCHOR 5> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
 | | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 6> | 2026.12.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
+| <ANCHOR 6> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
 | | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
 
 How it was measured:
