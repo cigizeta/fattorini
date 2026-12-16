@@ -46,6 +46,10 @@ the developer's own.
   snippet stands alone (the developer, 2026-12-11): a name means what its own block and the prose
   around it say, never what another snippet defined (`evaluate` judges from White's point of view
   in minimax, from the side to move's in negamax).
+- **Rust after 2027.1.0** (the developer, 2026-12-16): the book moves from Python to Rust in a
+  version after 2027.1.0, with the developer's own rewrite of the engine, in Rust from the first
+  attempt (stockfish-board.md). 2027.1.0 ships with Python as above. The rules for Rust snippets
+  (what they may assume, what they avoid) are written then.
 - **Python's own names for math in a snippet** (the developer, 2026-12-15): `math.log` for the
   natural logarithm, never a bare `log` or `ln`; `ln` stays for formulas outside Python
   (expected-score.md, loss-and-optimizer.md).
