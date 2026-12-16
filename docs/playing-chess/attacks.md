@@ -2,7 +2,9 @@
 title: Attacks
 ---
 
-A piece attacks a square when it could capture an enemy piece standing there. This chapter answers one question:
+A piece attacks a square if it could capture an opponent's piece standing there. The capture is imagined: the target square may be empty, or hold a piece of the attacker's own side, and it is attacked all the same. The rules about check do not count either: a pinned piece still attacks, and so does a king next to a defended piece. Only the piece's pattern counts: a knight's jump, a king's step in any direction, a pawn's step diagonally forward, and the lines of a bishop, a rook, or a queen, up to and including the first piece in the way.
+
+This chapter answers one question:
 
 > **Given a piece on a square, which squares does it attack?**
 
@@ -18,7 +20,7 @@ The pieces fall into two kinds. Pawns, knights, and kings attack the same square
 
 ## Attacks and moves
 
-Attacks are not moves. A knight or a king moves onto the squares it attacks, except those its own pieces hold. A pawn does not: it attacks the two squares diagonally ahead of it, but moves straight ahead, and only onto an empty square. Move generation, in its own chapter, starts from the attacks and applies these rules; this chapter computes the attacks alone.
+Attacks are not moves. For instance, a rook on a1 attacks a pawn of the same side on a2, but it may not move to a2. Move generation, in its own chapter, turns attacks into moves.
 
 ## One step
 
