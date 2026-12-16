@@ -102,22 +102,22 @@ A table indexed by the square and the relevant squares alone is therefore small 
 Processors with the BMI2 instructions, on x86-64 since 2013, carry [PEXT](https://en.wikipedia.org/wiki/X86_Bit_manipulation_instruction_set), parallel bit extract. Given an integer and a mask, PEXT keeps the bits of the integer where the mask has a 1, packs them together, in the same order, into the lowest bits, and fills the bits above them with 0. On 8 bits, with the mask 00110011:
 
 ```
-integer   a b c d e f g h
-mask      0 0 1 1 0 0 1 1
-kept          c d     g h
-packed            c d g h
-result    0 0 0 0 c d g h
+integer  a b c d e f g h
+mask     0 0 1 1 0 0 1 1
+kept         c d     g h
+packed           c d g h
+result   0 0 0 0 c d g h
 ```
 
 On 64 bits it works the same. Take a rook on a1, whose relevant mask holds 12 squares: b1 to g1 and a2 to a7. Suppose pieces occupy squares c1, a4, and h1, besides the rook on a1. Below, the bits are written as binary numbers are, the highest first, in groups of eight: one group for each rank, from rank 8 down to rank 1, and within a group from the h-file down to the a-file:
 
 ```
-          rank 8   rank 7   rank 6   rank 5   rank 4   rank 3   rank 2   rank 1
-integer   00000000 00000000 00000000 00000000 00000001 00000000 00000000 10000101
-mask      00000000 00000001 00000001 00000001 00000001 00000001 00000001 01111110
-kept                      0        0        0        1        0        0  000010
-packed                                                              0001 00000010
-result    00000000 00000000 00000000 00000000 00000000 00000000 00000001 00000010
+         rank 8   rank 7   rank 6   rank 5   rank 4   rank 3   rank 2   rank 1
+integer  00000000 00000000 00000000 00000000 00000001 00000000 00000000 10000101
+mask     00000000 00000001 00000001 00000001 00000001 00000001 00000001 01111110
+kept                     0        0        0        1        0        0  000010
+packed                                                             0001 00000010
+result   00000000 00000000 00000000 00000000 00000000 00000000 00000001 00000010
 ```
 
 In the integer, the 1 of rank 4 is a4, and the three 1s of rank 1 are h1, c1, and a1. The mask holds a2 to a7, the last bit of ranks 2 to 7, and b1 to g1, the six middle bits of rank 1. PEXT keeps the 12 bits of the integer under the mask, packs them into the lowest 12 bits of the result, and drops h1 and a1, which lie outside the mask. In the result, the lowest bits are b1 to g1, then a2 to a7: c1 lands at bit 1, a4 at bit 8.
@@ -190,14 +190,16 @@ A king is in check when an enemy piece attacks its square. An exchange of pieces
 The answer turns the question around. A knight attacks a square exactly when a knight on that square would attack the knight's own square, so the knights attacking a square are the knight attacks from that square, intersected with the knights. The same holds for the king and the sliders. A pawn attacks in one direction only, so the white pawns attacking a square stand where a black pawn on that square would attack, and the reverse:
 
 ```python
-def attackers(square, occupied):
+def attackers(position, square, occupied):
     b = 1 << square
-    return ((knight_attacks(b) & knights)
-            | (king_attacks(b) & kings)
-            | (black_pawn_attacks(b) & white_pawns)
-            | (white_pawn_attacks(b) & black_pawns)
-            | (bishop_attacks(square, occupied) & (bishops | queens))
-            | (rook_attacks(square, occupied) & (rooks | queens)))
+    return ((knight_attacks(b) & position.knights)
+            | (king_attacks(b) & position.kings)
+            | (black_pawn_attacks(b) & position.white_pawns)
+            | (white_pawn_attacks(b) & position.black_pawns)
+            | (bishop_attacks(square, occupied)
+               & (position.bishops | position.queens))
+            | (rook_attacks(square, occupied)
+               & (position.rooks | position.queens)))
 ```
 
-Here `knights`, `kings`, and the others hold the pieces of both sides, so the result holds the attackers of both; an intersection with the pieces of a side keeps that side's. `rook_attacks` and `bishop_attacks` are the lookups of the section on PEXT.
+Here `position.knights`, `position.kings`, and the others are the bitboards of the pieces of that type of both sides, so the result holds the attackers of both; an intersection with the pieces of a side keeps that side's. `rook_attacks` and `bishop_attacks` are the lookups of the section on PEXT.
