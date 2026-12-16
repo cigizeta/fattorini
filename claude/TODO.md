@@ -53,7 +53,9 @@ machine, depth 12): Stockfish's `bench 16 1 12 default depth` 1,502,492 nodes, 2
 `network_bench --search 12` on the network and the snapshot's `bench 12` alike 63,283,116 nodes,
 1.41M to 1.47M nps. **42x the nodes, Stockfish 1.42x faster: 62x the time to depth 12.** Not
 exact (49 positions against 50, a fresh table a position), but the tree, not the speed, is the gap.
-The study of Tony's search (tony-translation.md) starts there.
+The study of the peers starts there, Stockfish first (the developer, 2026-12-16), along
+`peers/stockfish-reading-path.md`; Tony (tony-translation.md), Reckless and Gaia then serve as
+comparisons.
 
 Profile at shift 0 (samply, `network_bench --search 12 halfk`, random network, 2026-12-04): the
 accumulator update 50% of the search, the evaluation 23% (`dots_i8_8` 10%, `dpbusd` near its

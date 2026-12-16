@@ -1,8 +1,8 @@
 # Tony in English
 
 **Status:** translated (2026-12-15): `data/peers/tony/tony.en.t` (6,988 lines, line for line),
-`glossary.md`, `reading-guide.md` (six sittings). The reading itself follows, at the developer's
-pace.
+`glossary.md`, `reading-guide.md` (six sittings). The reading waits: Stockfish is studied first
+(the developer, 2026-12-16), Tony then as a comparison.
 
 ## Why
 
