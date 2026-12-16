@@ -35,6 +35,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 - [Board representation](playing-chess/board-representation.md)
 - [Attacks](playing-chess/attacks.md)
+- [Sliding attacks](playing-chess/sliding-attacks.md)
 - [Move generation](playing-chess/move-generation.md)
 - [Making and unmaking moves](playing-chess/making-moves.md)
 - [Zobrist hashing](playing-chess/zobrist-hashing.md)

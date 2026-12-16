@@ -22,6 +22,7 @@ book:
       chapters:
         - playing-chess/board-representation.md
         - playing-chess/attacks.md
+        - playing-chess/sliding-attacks.md
         - playing-chess/move-generation.md
         - playing-chess/making-moves.md
         - playing-chess/zobrist-hashing.md

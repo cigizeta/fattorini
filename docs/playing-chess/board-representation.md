@@ -4,8 +4,6 @@ title: Board representation
 
 An engine must hold a position in memory before it can do anything with it. The way it holds it, its board representation, decides how fast it can answer the questions move generation, search, and evaluation ask millions of times a second: which pieces stand where, which squares a piece attacks, and what stands on a given square. The simplest representation, an array of the pieces by square, answers all of them, some slowly; most modern engines add [bitboards](https://en.wikipedia.org/wiki/Bitboard) for speed, and keep both.
 
-The code in this chapter reads as Python but is not Python: its integers are 64-bit unsigned integers, as in a compiled language, not Python's integers of unlimited width.
-
 ## What a position holds
 
 The pieces alone do not make a position. Two boards with the same pieces on the same squares can still differ in what moves are legal, and the rules of chess need five more facts to decide:
@@ -47,7 +45,7 @@ The mailbox is slow at questions about sets of squares. Where are the white knig
 
 ## Bitboards
 
-A bitboard answers a question about a set of squares at once. It is a 64-bit integer, one bit for each square: bit s is set when square s belongs to the set the bitboard stands for. An engine keeps the pieces in several bitboards, such as one for the white pawns. The starting position puts the white pawns on a2 to h2, squares 8 to 15, so their bitboard has bits 8 to 15 set and every other bit clear. Written in binary, with its highest bit on the left as every number is written, it reads:
+A bitboard answers a question about a set of squares at once. It is a 64-bit integer, one bit for each square: bit s is set when square s belongs to the set the bitboard stands for. Throughout this book, the code reads as Python but treats a bitboard as a compiled language does, as a 64-bit unsigned integer, not as one of Python's integers of unlimited width. An engine keeps the pieces in several bitboards, such as one for the white pawns. The starting position puts the white pawns on a2 to h2, squares 8 to 15, so their bitboard has bits 8 to 15 set and every other bit clear. Written in binary, with its highest bit on the left as every number is written, it reads:
 
 ```
 00000000 00000000 00000000 00000000 00000000 00000000 11111111 00000000
