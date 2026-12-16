@@ -105,25 +105,28 @@ samply needs xperf from the Windows Performance Toolkit and an administrator Git
 - **Lichess:** the `temper-chess` account to close.
 - **CCRL:** watch for results and ratings of new versions.
 
-## The opening book (book-expansion.md, its plan book-expansion-implementation.md)
+## Opening books leave Fattorini (the developer, 2026-12-16)
 
-1. Fragment 0 from a clean slate: `./bin/smithy book-fragment stockfish`, about an hour on an idle
-   machine; its "Wrote" line, size and time into the plan's run log.
-2. `book-simulate stockfish` over fragment 0, to check the growth (about fivefold a fragment)
-   before fragment 1 (about 5 hours) and fragment 2 (about a day).
-3. `book-polyglot stockfish`, checked by eye in a GUI; lichess-bot pointed at it when the
-   developer chooses.
-4. Later: a book chapter on opening books, after reading Lincke's and Fishburn's papers. Dropped
-   from `docs/` on 2026-12-10 (the developer): a hidden feature, not yet ready.
-5. **A second book, Lc0's** (lc0-book.md, designing): its probes wait for the machine with a GPU to
-   be free of training; then its implementation plan.
-6. The old book code (book.rs, book_scores.rs, the arena's `score` chore, the page's Books screen)
-   is deprecated, deleted only when the developer says so.
+From the version after 2027.1.0, Fattorini has no knowledge of books: the engine reads none
+(engine-layout.md drops `polyglot.rs`), and this repository builds none. Books are made by
+`../aio64`, with a general engine. This reverses 2026-11-25's "Fattorini owns book generation".
+The book work once listed here (fragments, `book-simulate`, `book-polyglot`, Lc0's book in
+lc0-book.md, the old book code and the page's Books screen) is dropped from Fattorini; its state is
+in git and in book-expansion.md. The Lichess bot never read a Polyglot book: Lichess supplied the
+opening moves.
 
-Fattorini owns book generation (the developer, 2026-11-25): one book builder here, driving any UCI
-engine; in time Aio64's engine book moves here. To design before Aio64's book expansion is planned.
-Fattorini's Lichess book comes from LumbrasGigaBase 2400+ games: fine while it only feeds the bot
-and is never published, to reconsider when the builders merge.
+- **To remove in the rewrite:** every book file, chore, command and screen; the release notes of
+  that version say the engine reads no book.
+- **To move to `archived/`:** book-expansion.md, book-expansion-implementation.md, lc0-book.md,
+  each with a "superseded: books leave Fattorini, see TODO.md" note.
+
+## After 2027.1.0
+
+- **The engine in nine files** (engine-layout.md): one file per module, tests in `tests/`,
+  training and measurement in a crate of their own.
+- **The board on Stockfish's layout** (stockfish-board.md), written inside that layout, nodes a
+  second never lower.
+- **The book's code in Rust** instead of Python (docs-editing.md).
 
 ## Before the next release
 
