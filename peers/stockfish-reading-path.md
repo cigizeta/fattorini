@@ -5,18 +5,21 @@
 - **Where things are:** `stockfish-module-map.md`, beside this file.
 
 Fattorini's planned layout places code where Stockfish places it, so Stockfish is read first, before
-Tony, Reckless and Gaia, which then serve as comparisons. This path reads it in the order Fattorini's
-modules will be written, one sitting at a time, each a few hundred lines. Paths are under `src/`;
-line numbers hold at the tag. A range is where to start and roughly where to stop, not an exact
-cut.
+Tony, Reckless and Gaia, which then serve as comparisons. Fattorini is rewritten in place, one module
+a step: each module is studied here, then rewritten, and the engine plays after every step. The
+order is UCI first, then bottom-up, and this path follows it, one sitting at a time, each a few
+hundred lines. Paths are under `src/`; line numbers hold at the tag. A range is where to start and
+roughly where to stop, not an exact cut.
 
-## Sitting 0: the map (uci.rs)
+## Sitting 0: UCI (uci.rs)
 
-`main.cpp` (61 lines), then `uci.cpp:94-500`: `UCIEngine::loop`, `go`, `position`.
+`main.cpp` (61 lines), then `uci.cpp:94-500`: `UCIEngine::loop`, `go`, `position`; `engine.cpp` and
+`ucioption.cpp` as they are called.
 
-Look for: how a command reaches the engine object (`engine.cpp`), how `go`'s limits are parsed, how
-`position` builds the position and plays the moves. Everything else in Stockfish is called from
-here: this is the map in code form.
+Look for: how a command reaches the engine object, how `go`'s limits are parsed, how `position`
+builds the position and plays the moves, how options are declared. Everything else in Stockfish is
+called from here: the map in code form. Fattorini's `uci.rs` is rewritten first, on today's engine
+below it.
 
 ## Sitting 1: types and bitboards (attacks.rs, board.rs)
 
@@ -70,21 +73,28 @@ with `legal`; the pawn moves of all pawns at once; the evasions, generated only 
 Look for: the entry's 10 bytes and the cluster of 3; `probe`, `TTWriter::write` (`tt.cpp:150`),
 the replacement rule, the generation; `resize` and `clear` across threads.
 
-## Sitting 8: histories (history.h)
+## Sitting 8: tablebases (tablebase.rs)
+
+`syzygy/tbprobe.cpp:1521-1968`: `Tablebases::init`, `probe_wdl`, `probe_dtz`, `root_probe`. The file's
+first 1,500 lines decode the tables' format: read them only if the format matters.
+
+Look for: what the search asks of the tables, and how the root moves are filtered.
+
+## Sitting 9: histories (history.rs)
 
 `history.h` (261 lines).
 
 Look for: every table (butterfly, capture, continuation, pawn, low-ply, correction), its index, and
 the gravity of its bonus.
 
-## Sitting 9: the move picker (movepick.rs)
+## Sitting 10: the move picker (movepick.rs)
 
 `movepick.h` (78 lines), then `movepick.cpp` (383 lines).
 
 Look for: the stages, the scoring of captures and of quiet moves from the histories, the bad
 captures kept for the end, the partial sort.
 
-## Sitting 10: the search, iterative deepening (search.rs)
+## Sitting 11: the search, iterative deepening (search.rs)
 
 `search.h` (439 lines), skimming; `search.cpp:191-720`: `start_searching`, `iterative_deepening`,
 and what follows it.
@@ -92,7 +102,7 @@ and what follows it.
 Look for: the aspiration windows, the stop decision with the time manager, the root moves and
 MultiPV.
 
-## Sitting 11: the search, before the move loop (search.rs)
+## Sitting 12: the search, before the move loop (search.rs)
 
 `search.cpp:721-1117`, steps 1 to 13.
 
@@ -100,45 +110,38 @@ Look for: the transposition table lookup and its cutoff; the static evaluation a
 (`correction_value`, `search.cpp:85`); the tablebase probe; razoring, futility pruning, the null
 move, internal iterative reductions, ProbCut.
 
-## Sitting 12: the search, the move loop (search.rs)
+## Sitting 13: the search, the move loop (search.rs)
 
 `search.cpp:1118-1430`, steps 14 to 21.
 
 Look for: the shallow-depth pruning; singular extensions; the late move reductions and what adjusts
 them; the full-depth and PV re-searches.
 
-## Sitting 13: the search, after the move loop (search.rs)
+## Sitting 14: the search, after the move loop (search.rs)
 
 `search.cpp:1430-1652`, steps 22 to 24; then `update_correction_history` (`search.cpp:109`).
 
 Look for: the new best move, the history updates on a cutoff, mate and stalemate, the store into
 the table.
 
-## Sitting 14: quiescence (search.rs)
+## Sitting 15: quiescence (search.rs)
 
 `search.cpp:1653-1900`.
 
 Look for: the stand pat, which moves it searches, the pruning, the store.
 
-## Sitting 15: time (time.rs)
+## Sitting 16: time (time.rs)
 
 `timeman.cpp` (144 lines).
 
 Look for: `TimeManagement::init` (`timeman.cpp:46`), the optimum and maximum times, and how
 iterative deepening uses them to stop.
 
-## Sitting 16: threads (thread.rs)
+## Sitting 17: threads (thread.rs)
 
 `thread.cpp` (464 lines).
 
 Look for: the pool, how workers start and wait, how the best thread's move is chosen.
-
-## Sitting 17: tablebases (tablebase.rs)
-
-`syzygy/tbprobe.cpp:1521-1968`: `Tablebases::init`, `probe_wdl`, `probe_dtz`, `root_probe`. The file's
-first 1,500 lines decode the tables' format: read them only if the format matters.
-
-Look for: what the search asks of the tables, and how the root moves are filtered.
 
 ## Sitting 18: the network's shape (network.rs)
 

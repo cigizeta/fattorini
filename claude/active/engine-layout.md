@@ -80,19 +80,45 @@ crates/fattorini/
 
 Tony's matching regions, for a second comparison, are in `data/peers/tony/reading-guide.md`'s map.
 
-## Order
+## Order: UCI first, then bottom-up, in place (the developer, 2026-12-16)
 
-The modules are written in the order of their dependencies:
+The engine is rewritten in place, one module a step, in the same crate: each step replaces one of
+today's modules with its rewritten version, and before the next step the engine builds, passes its
+checks, and plays. No step leaves a half-written engine ("I need code that works").
 
-1. `attacks.rs`, then `board.rs`, with stockfish-board.md's steps.
-2. `movegen.rs`, checked by perft against today's engine.
-3. `tt.rs`, `tablebase.rs`.
-4. `history.rs`, `movepick.rs`, `search.rs`, `time.rs`, `thread.rs`.
-5. `network.rs`.
-6. `uci.rs`, `lib.rs`, `main.rs`, and the training crate moved out.
+Each module is studied in Stockfish, then rewritten, in this order, which is also the order of
+`peers/stockfish-reading-path.md`:
+
+1. `uci.rs` first, calling today's search, board and network as the old one did: the map of the
+   whole engine, with code that works from the start. `main.rs` with it.
+2. `attacks.rs`.
+3. `board.rs`, with stockfish-board.md's steps.
+4. `movegen.rs`.
+5. `tt.rs`.
+6. `tablebase.rs`.
+7. `history.rs`.
+8. `movepick.rs`.
+9. `search.rs`.
+10. `time.rs`.
+11. `thread.rs`.
+12. `network.rs`.
+13. `lib.rs` declaring the twelve, and the training crate moved out.
+
+After UCI, the order is bottom-up so that a rewritten module's callers are either today's modules
+or ones already rewritten against its final interface: no module is adapted twice, but `uci.rs`, a
+little, when the board and the search below it change their calls.
+
+Each step:
+
+1. Study the module in Stockfish (the reading path's sitting).
+2. Rewrite Fattorini's.
+3. Update its callers in the same step.
+4. The checks below.
+5. Commit.
 
 ## Checks
 
+- **The engine builds and plays** after every step.
 - **Perft** equal to today's on the perft suite, after every step that touches the board or the
   moves.
 - **The node count of a fixed-depth bench unchanged** where a step only moves code: a moved function
@@ -104,6 +130,4 @@ The modules are written in the order of their dependencies:
 
 ## Open
 
-- How the move from today's crate happens: module by module in place, or a new crate written beside
-  the old one and swapped in when it plays the same. To decide when the work starts.
 - The training crate's name and what of the engine it needs as `pub`.
