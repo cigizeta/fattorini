@@ -108,6 +108,22 @@ After UCI, the order is bottom-up so that a rewritten module's callers are eithe
 or ones already rewritten against its final interface: no module is adapted twice, but `uci.rs`, a
 little, when the board and the search below it change their calls.
 
+The new code replaces the old gradually, one component at a time:
+
+- **New in, old out, in the same commit.** A step adds the rewritten module and deletes the old
+  code it replaces. Between the first step and the last, the crate mixes old and new, and plays at
+  every point.
+- **Old folders give way to new files.** `board.rs` replaces the `board/` folder in its step: Rust
+  allows no file and folder of the same module name side by side.
+- **Some old modules are taken apart across steps.** Today's `movegen/` goes to three places:
+  `movegen/attacks.rs` and `movegen/sliding.rs` at the attacks step; `movegen/legal.rs` and
+  `movegen/see.rs` at the board step, into `board.rs`; the rest at the movegen step. The same holds
+  for draws and time management, taken out of today's `search.rs` and `uci.rs` at their steps.
+- **Old code calls new code in between.** After the board step, today's search, move generation and
+  network call the new board through its sealed interface: that is a step's "update its callers".
+- **`lib.rs` lists both kinds** until the last step, new single-file modules beside old folders; at
+  the last it lists only the twelve. Which files are new shows how far the work has gone.
+
 Each step:
 
 1. Study the module in Stockfish (the reading path's sitting).
