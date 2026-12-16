@@ -169,8 +169,9 @@ Lessons in Clarity and Grace*, here in our own words:
 
 ## Peer engines (the developer, 2026-12-14)
 
-Claude can read four peer engines, cloned beside this repository and checked out at their latest
-release tags (granted in the gitignored `.claude/settings.local.json`):
+Claude can read four peer engines, cloned beside this repository and each checked out at the tag
+below (granted, read-only, in `.claude/settings.json`). A tag changes only when the developer says
+so, and then here, in the matching `peers/*-module-map.md` header, and in its line numbers:
 
 | Engine    | Folder        | Tag      | Source                                     |
 |-----------|---------------|----------|--------------------------------------------|
