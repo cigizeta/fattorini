@@ -1,4 +1,4 @@
-# The engine in nine files
+# The engine in twelve files
 
 **Status:** planned (2026-12-16), for after 2027.1.0. Not started. Goes with stockfish-board.md,
 which rewrites the board inside this layout.
@@ -9,21 +9,29 @@ The developer wants to rewrite the engine line by line, with Claude's help, in a
 Tony's single file but with Rust's module boundaries (the developer, 2026-12-16). Today's crate
 spreads the engine over folders and many files (`board/`, `movegen/` with 12 files, `network/`,
 `search/`), and mixes playing code with training and measurement code. The new layout has one
-file per module, and modules that follow the stages of the study of Tony (tony-translation.md),
-which follow the book's chapters.
+file per module, and places code where Stockfish places it.
 
 ## Decisions (the developer, 2026-12-16)
 
-- **One file per module, nine modules.** No folder of submodules, no `mod.rs`.
+- **One file per module, twelve modules.** No folder of submodules, no `mod.rs`.
+- **Code placed as Stockfish places it** (sf_19): what asks about a position, given the position
+  alone, is a method of the position. So draws and repetition, attackers to a square, SEE, and the
+  legality of a move live in `board.rs`, as `Position::is_draw`, `upcoming_repetition`,
+  `attackers_to`, `see_ge`, `legal`, and `pseudo_legal` do in `position.cpp`. This reverses the
+  same day's first choices, SEE and draws in `search.rs`. `attacks.rs` keeps pure lookups, and
+  `movegen.rs` only generates. The map of Stockfish's code onto these modules is
+  `data/peers/stockfish/module-map.md`.
+- **The search split as Stockfish splits it:** move ordering (`movepick.cpp`), histories
+  (`history.h`), and threads (`thread.cpp`) each in a module of their own. Not further: UCI and the
+  network stay one file each, where Stockfish uses several (`ucioption.cpp`, `engine.cpp`;
+  `nnue/`).
+- **Time management in its own file,** `time.rs`, as `timeman.cpp`; the check that stops an
+  iteration stays in iterative deepening, as in `search.cpp`.
 - **Tests in separate files,** in `tests/`, one file per module, calling only `pub` items. They test
   each module through its interface, the sealed design stockfish-board.md wants.
 - **No opening book** after 2027.1.0: books are made by `../aio64` with a general engine, and
-  Fattorini does not support them. `polyglot.rs` goes; the release notes of the version that drops
-  it say so.
-- **SEE in `search.rs`,** where it is used, so `attacks.rs` stays pure functions of squares and
-  occupancy.
-- **Time management in its own file,** `time.rs`.
-- **`search.rs` whole,** as Tony's search is: move ordering and histories stay in it.
+  Fattorini has no knowledge of them. `polyglot.rs` goes; the release notes of the version that
+  drops it say so.
 - **Training and measurement in a separate crate** of the workspace, using the engine as a library:
   `labels.rs`, `pipeline/` (SPSA's driver included), `pesto.rs`, the benchmarks, the node and move
   statistics.
@@ -35,7 +43,7 @@ which follow the book's chapters.
 ```
 crates/fattorini/
   src/
-    lib.rs        declares the nine modules
+    lib.rs        declares the twelve modules
     main.rs       starts the UCI loop
     uci.rs
     board.rs
@@ -44,6 +52,9 @@ crates/fattorini/
     tablebase.rs
     tt.rs
     search.rs
+    movepick.rs
+    history.rs
+    thread.rs
     time.rs
     network.rs
   tests/
@@ -51,28 +62,31 @@ crates/fattorini/
     ...
 ```
 
-| Module | Holds | Tony 2.1 lines | Fattorini today |
+| Module | Holds | Stockfish sf_19 | Fattorini today |
 |---|---|---|---|
-| `uci.rs` | the UCI loop: commands, options, output; loading the parameters | 6774-6988 | `uci.rs` |
-| `board.rs` | the position: squares, pieces, bitboards and mailbox, Zobrist keys, FEN, make and unmake; private fields, public methods | 1-82, 111-130, 243-382, 751-844 | `board/` |
-| `attacks.rs` | step tables, sliding attacks (PEXT), attackers to a square | 131-241 | `movegen/attacks.rs`, `movegen/sliding.rs`, the step tables |
-| `movegen.rs` | pseudo-legal moves, captures and quiet moves, legality, moves from elsewhere, perft | 383-750 | `movegen/`, `perft.rs` |
-| `tablebase.rs` | Syzygy probing | 5907-6515 | `tablebase.rs` |
-| `tt.rs` | the transposition table: entries, packing, probe, store | 3157-3230, 4276-4363 | `tt.rs` |
-| `search.rs` | alpha-beta, quiescence, draws and repetition, SEE, ordering and histories, correction history, iterative deepening, threads; `SearchParameters` | most of 3231-5906 | `search.rs`, `search/move_picker.rs`, `movegen/see.rs` |
-| `time.rs` | time management; `TimeParameters` | 3351-3390 | inside `search.rs` and `uci.rs` |
-| `network.rs` | inputs, accumulator, inference, SIMD | 845-3156, 4364-4697 | `network/`, `features.rs`, `eval.rs`, `simd.rs` |
+| `uci.rs` | the UCI loop: commands, options, output; loading the parameters | `uci.cpp`, `ucioption.cpp`, `engine.cpp`, `main.cpp` | `uci.rs`, `main.rs` |
+| `board.rs` | the position: bitboards and mailbox, Zobrist keys and cuckoo tables, FEN, make and unmake, draws and repetition, attackers to a square, SEE, legality, moves from elsewhere; private fields, public methods | `position.cpp`, `position.h`, `bitboard.h`, `types.h` | `board/`, `movegen/see.rs`, `movegen/legal.rs`, draws in `search.rs` |
+| `attacks.rs` | step tables, sliding attacks (PEXT), pawn attacks of a set | `attacks.cpp`, `attacks.h` | `movegen/attacks.rs`, `movegen/sliding.rs`, the step tables |
+| `movegen.rs` | captures, quiet moves, evasions, legal moves, perft | `movegen.cpp`, `perft.h` | `movegen/`, `perft.rs` |
+| `tablebase.rs` | Syzygy probing | `syzygy/tbprobe.cpp` | `tablebase.rs` |
+| `tt.rs` | the transposition table: entries, packing, probe, store | `tt.cpp`, `tt.h` | `tt.rs` |
+| `search.rs` | iterative deepening, aspiration, alpha-beta, quiescence, correction history; `SearchParameters` | `search.cpp` | `search.rs` |
+| `movepick.rs` | the move picker: stages, scoring | `movepick.cpp` | `search/move_picker.rs` |
+| `history.rs` | the history tables | `history.h` | inside `search.rs` |
+| `thread.rs` | the thread pool, starting and stopping, the best thread's move | `thread.cpp` | inside `search.rs` |
+| `time.rs` | time management; `TimeParameters` | `timeman.cpp` | inside `search.rs` and `uci.rs` |
+| `network.rs` | inputs, accumulator, inference, SIMD | `evaluate.cpp`, `nnue/` | `network/`, `features.rs`, `eval.rs`, `simd.rs` |
 
-The Tony lines locate the matching region of `data/peers/tony/tony.en.t`, to compare while writing.
+Tony's matching regions, for a second comparison, are in `data/peers/tony/reading-guide.md`'s map.
 
 ## Order
 
-The modules are written in the order of their dependencies, which is also the order of the study:
+The modules are written in the order of their dependencies:
 
-1. `board.rs` and `attacks.rs`, with stockfish-board.md's steps.
+1. `attacks.rs`, then `board.rs`, with stockfish-board.md's steps.
 2. `movegen.rs`, checked by perft against today's engine.
 3. `tt.rs`, `tablebase.rs`.
-4. `search.rs`, `time.rs`.
+4. `history.rs`, `movepick.rs`, `search.rs`, `time.rs`, `thread.rs`.
 5. `network.rs`.
 6. `uci.rs`, `lib.rs`, `main.rs`, and the training crate moved out.
 

@@ -122,8 +122,8 @@ opening moves.
 
 ## After 2027.1.0
 
-- **The engine in nine files** (engine-layout.md): one file per module, tests in `tests/`,
-  training and measurement in a crate of their own.
+- **The engine in twelve files** (engine-layout.md): one file per module, code placed as
+  Stockfish places it, tests in `tests/`, training and measurement in a crate of their own.
 - **The board on Stockfish's layout** (stockfish-board.md), written inside that layout, nodes a
   second never lower.
 - **The book's code in Rust** instead of Python (docs-editing.md).
