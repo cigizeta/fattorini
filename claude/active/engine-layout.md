@@ -19,8 +19,9 @@ file per module, and places code where Stockfish places it.
   legality of a move live in `board.rs`, as `Position::is_draw`, `upcoming_repetition`,
   `attackers_to`, `see_ge`, `legal`, and `pseudo_legal` do in `position.cpp`. This reverses the
   same day's first choices, SEE and draws in `search.rs`. `attacks.rs` keeps pure lookups, and
-  `movegen.rs` only generates. The map of Stockfish's code onto these modules is
-  `data/peers/stockfish/module-map.md`.
+  `movegen.rs` only generates. The maps of Stockfish's, Reckless's and Gaia's code onto these
+  modules are in `peers/` (`stockfish-module-map.md`, `reckless-module-map.md`,
+  `gaia-module-map.md`), committed, each with its repository and tag.
 - **The search split as Stockfish splits it:** move ordering (`movepick.cpp`), histories
   (`history.h`), and threads (`thread.cpp`) each in a module of their own. Not further: UCI and the
   network stay one file each, where Stockfish uses several (`ucioption.cpp`, `engine.cpp`;
