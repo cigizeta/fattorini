@@ -23,7 +23,7 @@ def perft(position, depth):
 The Chess Programming Wiki numbers a [list of test positions](https://www.chessprogramming.org/Perft_Results), which this chapter follows; the starting position is its position 1. From it, engines agree on these counts:
 
 | Depth | Leaves |
-|---|---|
+|---:|---:|
 | 1 | 20 |
 | 2 | 400 |
 | 3 | 8,902 |
@@ -35,14 +35,23 @@ The programs that agree were written independently, so a count that differs is a
 
 ## Positions for the rare cases
 
-Position 1 tests the common moves well and the rare ones badly. Its first en passant captures appear only at depth 5, and its first castling and its first promotion deeper than depth 6. Engines therefore also run perft from the next positions of the list, built to hold the rare cases early:
+Position 1 tests the common moves well and the rare ones badly. Its first en passant captures appear only at depth 5, and its first castling and its first promotion deeper than depth 6. Engines therefore also run perft from the next positions of the list, built to hold the rare cases early. Their FENs are:
 
-| Position | FEN | Depth | Leaves |
-|---|---|---|---|
-| Position 2, Kiwipete | `r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1` | 5 | 193,690,690 |
-| Position 3 | `8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1` | 6 | 11,030,083 |
-| Position 4 | `r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1` | 5 | 15,833,292 |
-| Position 5 | `rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8` | 5 | 89,941,194 |
+```
+2  r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1
+3  8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1
+4  r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1
+5  rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8
+```
+
+and engines agree on these counts:
+
+| Position | Depth | Leaves |
+|---|---:|---:|
+| Position 2, Kiwipete | 5 | 193,690,690 |
+| Position 3 | 6 | 11,030,083 |
+| Position 4 | 5 | 15,833,292 |
+| Position 5 | 5 | 89,941,194 |
 
 Position 2, known as Kiwipete, holds castling on both sides, pins, and captures of every kind. Position 3 holds en passant captures that uncover a king along the rank, the case most generators get wrong. Position 4 holds promotions, by a push and by a capture, beside castling rights. Position 5 holds promotions by capture. The wiki's list holds these positions, and a sixth, with their counts at every depth.
 

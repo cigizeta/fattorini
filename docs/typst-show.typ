@@ -45,12 +45,16 @@ $endif$
   // The text at 12pt, not the template's 10pt, small on a line A4's 15cm wide (the developer,
   // 2026-12-09). Every size in the template is relative to it, the headings' and the cover's too.
   font-size: 12pt,
-  // A 17cm x 24cm page, a technical book's, not A4 (the developer, 2026-12-09): with the
-  // template's 3cm margins the line is 11cm, about 65 characters at 12pt, and the page fitted to a
-  // screen shows the text larger. The margins stay the template's: its part pages and our cover
-  // (above) stretch their color over margins of exactly that size.
+  // A 17cm x 24cm page, a technical book's, not A4 (the developer, 2026-12-09), and the page fitted
+  // to a screen shows the text larger.
   width: 17cm,
   height: 24cm,
+  // Side margins of 1.3cm, not the template's 3cm (the developer, 2026-12-17): a 14.4cm line, so a
+  // code block holds the snippets' 80 characters at the code size below, measured on the rendered
+  // page (75 at 1.7cm). Top and bottom stay the
+  // template's. The part pages and the cover still stretch their color 3cm to each side, past the
+  // page's edge, which only clips it.
+  margin: (x: 1.3cm, bottom: 2.5cm, top: 3cm),
 $if(toc-depth)$
   outline-depth: $toc-depth$,
 $endif$
@@ -79,6 +83,19 @@ $if(margin-geometry)$
   padded-heading-number: false,
 $endif$
 )
+
+// Code blocks smaller than the template's (the developer, 2026-12-17): on the 11cm line a code line
+// held about 57 characters and the snippets, written to 80, wrapped. Inline code keeps its size.
+// Highlighted blocks are not `raw`: Pandoc draws them with its own `Skylighting` function, defined
+// before this partial, so that function is wrapped; the `raw` rule covers blocks without a language.
+// Both kinds get a gap above and below (the developer, 2026-12-17), so a block does not touch the
+// paragraphs around it.
+#show raw.where(block: true): it => block(above: 1em, below: 1em, text(size: 0.85em, it))
+#let pandoc-skylighting = Skylighting
+#let Skylighting(..args) = block(above: 1em, below: 1em, {
+  set text(size: 0.85em)
+  pandoc-skylighting(..args)
+})
 
 $if(margin-geometry)$
 // Configure marginalia page geometry for book context

@@ -45,14 +45,20 @@ The mailbox is slow at questions about sets of squares. Where are the white knig
 
 ## Bitboards
 
-A bitboard answers a question about a set of squares at once. It is a 64-bit integer, one bit for each square: bit s is set when square s belongs to the set the bitboard stands for. Throughout this book, the code reads as Python but treats a bitboard as a compiled language does, as a 64-bit unsigned integer, not as one of Python's integers of unlimited width. An engine keeps the pieces in several bitboards, such as one for the white pawns. The starting position puts the white pawns on a2 to h2, squares 8 to 15, so their bitboard has bits 8 to 15 set and every other bit clear. Written in binary, with its highest bit on the left as every number is written, it reads:
+A bitboard answers a question about a set of squares at once. It is a 64-bit integer, one bit for each square: bit s is set when square s belongs to the set the bitboard stands for. Throughout this book, the code reads as Python but treats a bitboard as a compiled language does, as a 64-bit unsigned integer, not as one of Python's integers of unlimited width. An engine keeps the pieces in several bitboards, such as one for the white pawns. The starting position puts the white pawns on a2 to h2, squares 8 to 15, so their bitboard has bits 8 to 15 set and every other bit clear. Written in binary, with its highest bits first as every number is written, and one group of eight bits on each line, it reads:
 
 ```
-00000000 00000000 00000000 00000000 00000000 00000000 11111111 00000000
- rank 8   rank 7   rank 6   rank 5   rank 4   rank 3   rank 2   rank 1
+rank 8  00000000
+rank 7  00000000
+rank 6  00000000
+rank 5  00000000
+rank 4  00000000
+rank 3  00000000
+rank 2  11111111
+rank 1  00000000
 ```
 
-Each group of eight bits is one rank, the first rank on the right and the eighth on the left. Within a group, the order runs backward too: the rightmost bit of a rank is its a-file square, and the leftmost its h-file square. A pawn on b2 alone would be the second 1 from the right of the rank 2 group, bit 9.
+Each line is one rank, the eighth on top and the first at the bottom, as on a board seen from White's side. Within a line, though, the order runs backward: the rightmost bit of a rank is its a-file square, and the leftmost its h-file square. A pawn on b2 alone would be the second 1 from the right on the rank 2 line, bit 9.
 
 Sixty-four binary digits are too many to write, so engines write bitboards in hexadecimal, where one digit stands for four bits, from 0 for 0000 to F for 1111, and two digits stand for a rank. Without its leading zeros, the bitboard of the white pawns is:
 

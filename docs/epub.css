@@ -34,6 +34,17 @@ h1, h2, h3, h4 {
   page-break-after: avoid;
 }
 
+/* Code blocks smaller, as in the PDF (the developer, 2026-12-17), so that more of a snippet's line
+   fits a reader's narrow page before it wraps. Inline code keeps its size. Important: the default
+   style may come after this one. */
+pre {
+  font-size: 0.85em !important;
+}
+/* The code inside at the block's size, so the two sizes do not multiply. */
+pre code {
+  font-size: 1em !important;
+}
+
 /* A diagram (as NNUE's) at most two thirds of the screen's height, so it fits on the page with
    its heading and the lines before it, instead of moving whole to the next page. */
 /* No scrollbar under a diagram: Quarto's own style gives every cell's output `overflow-x: scroll`,

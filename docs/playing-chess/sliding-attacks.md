@@ -109,18 +109,21 @@ packed           c d g h
 result   0 0 0 0 c d g h
 ```
 
-On 64 bits it works the same. Take a rook on a1, whose relevant mask holds 12 squares: b1 to g1 and a2 to a7. Suppose pieces occupy squares c1, a4, and h1, besides the rook on a1. Below, the bits are written as binary numbers are, the highest first, in groups of eight: one group for each rank, from rank 8 down to rank 1, and within a group from the h-file down to the a-file:
+On 64 bits it works the same. Take a rook on a1, whose relevant mask holds 12 squares: b1 to g1 and a2 to a7. Suppose pieces occupy squares c1, a4, and h1, besides the rook on a1. Below, the bits are written as in the chapter on board representation, one rank to a line, from rank 8 down to rank 1, and within a line from the h-file down to the a-file:
 
 ```
-         rank 8   rank 7   rank 6   rank 5   rank 4   rank 3   rank 2   rank 1
-integer  00000000 00000000 00000000 00000000 00000001 00000000 00000000 10000101
-mask     00000000 00000001 00000001 00000001 00000001 00000001 00000001 01111110
-kept                     0        0        0        1        0        0  000010
-packed                                                             0001 00000010
-result   00000000 00000000 00000000 00000000 00000000 00000000 00000001 00000010
+        integer   mask      kept      result
+rank 8  00000000  00000000            00000000
+rank 7  00000000  00000001         0  00000000
+rank 6  00000000  00000001         0  00000000
+rank 5  00000000  00000001         0  00000000
+rank 4  00000001  00000001         1  00000000
+rank 3  00000000  00000001         0  00000000
+rank 2  00000000  00000001         0  00000001
+rank 1  10000101  01111110   000010   00000010
 ```
 
-In the integer, the 1 of rank 4 is a4, and the three 1s of rank 1 are h1, c1, and a1. The mask holds a2 to a7, the last bit of ranks 2 to 7, and b1 to g1, the six middle bits of rank 1. PEXT keeps the 12 bits of the integer under the mask, packs them into the lowest 12 bits of the result, and drops h1 and a1, which lie outside the mask. In the result, the lowest bits are b1 to g1, then a2 to a7: c1 lands at bit 1, a4 at bit 8.
+In the integer, the 1 of rank 4 is a4, and the three 1s of rank 1 are h1, c1, and a1. The mask holds a2 to a7, the last bit of ranks 2 to 7, and b1 to g1, the six middle bits of rank 1. PEXT keeps the 12 bits of the integer under the mask and drops h1 and a1, which lie outside the mask. Read from the top, the kept bits are 000100 000010; PEXT packs them into the lowest 12 bits of the result, which end at the bottom right. In the result, the lowest bits are b1 to g1, then a2 to a7: c1 lands at bit 1, a4 at bit 8.
 
 The result is 100000010 in binary, 258: the index of this occupancy in the table of a1. Every arrangement of the 12 relevant squares gives its own index, from 0 to 2 ** 12 - 1, and the pieces outside the mask change nothing. Given the occupied squares and a relevant mask of n squares, PEXT thus gives an index from 0 to 2 ** n - 1:
 
