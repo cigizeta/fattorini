@@ -76,11 +76,9 @@ impl Record {
         }
         // The standard error of the score, from the pairs' own spread, each pair's score a fraction.
         let fractions: Vec<f64> = self.pairs.iter().map(|points| points / 2.0).collect();
-        let variance = if count > 1 {
-            fractions.iter().map(|fraction| (fraction - score).powi(2)).sum::<f64>() / (count - 1) as f64
-        } else {
-            0.0
-        };
+        // Divided by the count, not the count less one: over hundreds of pairs the two agree to every
+        // digit the error reports, and the plain mean needs no explaining.
+        let variance = fractions.iter().map(|fraction| (fraction - score).powi(2)).sum::<f64>() / count as f64;
         let standard_error = (variance / count as f64).sqrt();
         // Through the slope of Elo's curve at the score.
         let slope = 400.0 / (std::f64::consts::LN_10 * score * (1.0 - score));
@@ -366,10 +364,9 @@ mod tests {
         let few = record(&[2.0, 0.0, 1.0, 1.5]).elo().unwrap();
         let many = record(&[2.0, 0.0, 1.0, 1.5].repeat(16)).elo().unwrap();
         assert!((few.value - many.value).abs() < 1e-9);
-        // Sixteen times the pairs: about four times smaller, a little more as the spread's own
-        // estimate loses its small-sample correction (sqrt(21) = 4.58 here).
+        // Sixteen times the pairs of the same spread: exactly four times smaller.
         let ratio = few.error / many.error;
-        assert!((ratio - 21f64.sqrt()).abs() < 1e-6, "{ratio}");
+        assert!((ratio - 4.0).abs() < 1e-9, "{ratio}");
     }
 
     #[test]

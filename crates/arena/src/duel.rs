@@ -56,12 +56,12 @@ struct Pairs {
 
 impl Pairs {
     /// `sigma_hat`: the standard deviation of `y` over these pairs and the two pseudo-pairs (`q` 0
-    /// and 4), divided by its count less one.
+    /// and 4), divided by its count.
     fn sigma(self) -> f64 {
         let n = (self.count + 2) as f64;
         let sum = (self.sum + 4) as f64;
         let squares = (self.squares + 16) as f64;
-        ((squares - sum * sum / n) / (n - 1.0)).max(0.0).sqrt() / 4.0
+        ((squares - sum * sum / n) / n).max(0.0).sqrt() / 4.0
     }
 
     /// S: the mean of `y`.
@@ -282,12 +282,12 @@ mod tests {
         assert_eq!(duel.games(), 7);
     }
 
-    /// Every pair won 2-0: with the pseudo-pairs, `sigma_hat` is `1 / sqrt(P + 2)`, and the threshold
-    /// falls below 1 once `P * (P + 2) > C^2 * 4`, at 6 pairs.
+    /// Every pair won 2-0: with the pseudo-pairs, `sigma_hat` is `sqrt(P + 1) / (P + 2)`, and the
+    /// threshold falls below 1 once `P * (P + 2)^2 > 4 * C^2 * (P + 1)`, at 5 pairs.
     #[test]
-    fn no_engine_can_win_before_six_pairs() {
-        assert_eq!(duel_of(&[1.0; 10]).outcome(), None, "5 pairs 2-0 are not enough");
-        assert_eq!(duel_of(&[1.0; 12]).outcome(), Some(Outcome::ChallengerWins), "6 pairs 2-0 are the earliest win");
+    fn no_engine_can_win_before_five_pairs() {
+        assert_eq!(duel_of(&[1.0; 8]).outcome(), None, "4 pairs 2-0 are not enough");
+        assert_eq!(duel_of(&[1.0; 10]).outcome(), Some(Outcome::ChallengerWins), "5 pairs 2-0 are the earliest win");
     }
 
     #[test]

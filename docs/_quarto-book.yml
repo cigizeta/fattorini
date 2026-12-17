@@ -72,6 +72,7 @@ book:
         - tuning/spsa.md
     - part: "Trials"
       chapters:
+        - trials/games-between-engines.md
         - trials/matches.md
         - trials/duels.md
         - trials/sprt.md

@@ -268,7 +268,7 @@ impl DuelPairs {
         let n = (self.count + 2) as f64;
         let sum = (self.sum + 4) as f64;
         let squares = (self.squares + 16) as f64;
-        ((squares - sum * sum / n) / (n - 1.0)).max(0.0).sqrt() / 4.0
+        ((squares - sum * sum / n) / n).max(0.0).sqrt() / 4.0
     }
 
     fn mean(self) -> f64 {
@@ -694,20 +694,20 @@ mod tests {
         assert!(Spec::parse(&words("duel - aa@untuned bb@untuned", "nodes 9")).is_err());
     }
 
-    /// arena's duel's own cases: six pairs 2-0 the earliest win, an even duel (every pair 1-1)
+    /// arena's duel's own cases: five pairs 2-0 the earliest win, an even duel (every pair 1-1)
     /// curtailed before the cap.
     #[test]
     fn the_duel_decides_as_arena_s() {
         assert!((duel_threshold(100, 0.5) - 0.6545).abs() < 1e-4);
-        assert_eq!(judge(Kind::Duel, &[2; 5]).verdict, None, "5 pairs 2-0 are not enough");
-        let won = judge(Kind::Duel, &[2; 6]);
-        assert_eq!((won.verdict.as_deref(), won.games), (Some("won by the challenger"), 12));
-        assert_eq!(judge(Kind::Duel, &[-2; 6]).verdict.as_deref(), Some("won by the champion"));
+        assert_eq!(judge(Kind::Duel, &[2; 4]).verdict, None, "4 pairs 2-0 are not enough");
+        let won = judge(Kind::Duel, &[2; 5]);
+        assert_eq!((won.verdict.as_deref(), won.games), (Some("won by the challenger"), 10));
+        assert_eq!(judge(Kind::Duel, &[-2; 5]).verdict.as_deref(), Some("won by the champion"));
         assert_eq!(judge(Kind::Duel, &[0; 10]).verdict, None);
         let even = judge(Kind::Duel, &[0; 400]);
         assert!(even.verdict.unwrap().starts_with("drawn, curtailed"));
         assert!(even.games < 800, "{}", even.games);
-        assert_eq!(judge(Kind::Duel, &[2; 9]).pairs, 6, "pairs after the verdict not counted");
+        assert_eq!(judge(Kind::Duel, &[2; 9]).pairs, 5, "pairs after the verdict not counted");
     }
 
     /// A clear lead projects its crossing soon; an even score its curtailment, before the cap.

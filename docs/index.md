@@ -90,6 +90,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 ### Trials
 
+- [Games between engines](trials/games-between-engines.md)
 - [Matches](trials/matches.md)
 - [Duels](trials/duels.md)
 - [SPRT](trials/sprt.md)
