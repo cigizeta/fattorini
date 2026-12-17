@@ -1,5 +1,7 @@
 # Typed threats' update made cheaper: the implementation plan
 
+**Superseded (2026-12-17): Stockfish's threat set replaced typed threats, see stockfish-threats.md.**
+
 The design: typed-update-speed.md. **Decided (the developer, 2026-12-03):** option 1 first, its
 count before any code that cancels; the threshold for dropping it decided once the count is read.
 

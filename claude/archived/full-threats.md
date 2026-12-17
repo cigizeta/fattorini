@@ -1,5 +1,7 @@
 # Full threats: design
 
+**Superseded (2026-12-17): Stockfish's threat set replaced this line of work, see stockfish-threats.md.**
+
 Status: designed (the developer, 2026-11-30); plan in full-threats-implementation.md. Follows
 threat-defence.md, whose attempt is stopped for this one.
 

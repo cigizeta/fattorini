@@ -1,5 +1,7 @@
 # Defence in the threats: implementation plan
 
+**Superseded (2026-12-17): Stockfish's threat set replaced this line of work, see stockfish-threats.md.**
+
 Status: written 2026-11-30; steps 1, 2, 5 and 6 (the config) applied the same day (the developer:
 "yes"); tests and clippy clean the same day (the developer). Step 3 (the cost bench) written and
 measured; step 4 (incremental threat sums) written, measured slower on both networks, and reverted

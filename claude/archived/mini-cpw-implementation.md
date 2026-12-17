@@ -1,5 +1,7 @@
 # A mini CPW: implementation plan
 
+**Superseded (2026-12-17): the site is built from Markdown with Quarto, see site-from-markdown.md.**
+
 Plan for mini-cpw.md. The page list is companion-book.md's table of contents, parts 2 to 5,
 checked against the code on 2026-11-25: kept where it still holds, rewritten where the code
 changed, dropped where nothing uses it, and new techniques added.

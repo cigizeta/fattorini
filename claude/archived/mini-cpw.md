@@ -1,5 +1,7 @@
 # A mini CPW: Fattorini's techniques on GitHub Pages
 
+**Superseded (2026-12-17): the site is built from Markdown with Quarto, see site-from-markdown.md.**
+
 **Status:** design agreed 2026-11-25 (the developer); implementation plan next, no pages yet.
 Revives the dropped companion book (companion-book.md, archived), whose scope, conventions and table
 of contents it takes over, as a site instead of a Quarto book.

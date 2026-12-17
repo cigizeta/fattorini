@@ -1,5 +1,7 @@
 # Defence in the threats: design
 
+**Superseded (2026-12-17): Stockfish's threat set replaced this line of work, see stockfish-threats.md.**
+
 Status: designed (the developer, 2026-11-30), the incremental rows before the duel; plan in
 threat-defence-implementation.md. TODO.md's "Defence in the threats", next after the
 piece-count buckets (screlu-hidden-count.md, closed a draw). The plan (the developer, 2026-11-30):

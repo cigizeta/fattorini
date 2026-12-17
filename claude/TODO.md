@@ -95,9 +95,10 @@ samply needs xperf from the Windows Performance Toolkit and an administrator Git
 
 ## Housekeeping
 
-- **To move to `done/` (the developer):** fused-adamw-python.md, fused-adamw-python-implementation.md,
-  training-step-speed.md, training-step-speed-implementation.md; and many finished documents in
-  `active/` (the pairwise, dual-head, defence and typed-threats work among them), to review.
+- **`active/` reviewed 2026-12-17:** finished work moved to `done/`, the typed-threat line, the
+  books and the old site to `archived/`. Still to settle: stockfish-threats.md (and its plan),
+  site-from-markdown.md (and its plan), scaled-attempt-rounds.md, lambda-convention.md,
+  search-defaults.md.
 - **To delete on Drive and locally:** attempt 2 (`-a2`) of the typed-threat config, a scaled test;
   the scaled attempt of `lc0-halfk-threats-pairwise-dual-512-8-budget` waiting at generation 2.
 - **Leftover names, optional:** `training::Arm`, `OneArm`, `open_one_arm`, `Labelling`'s `arms`.
@@ -119,8 +120,6 @@ opening moves.
 
 - **To remove in the rewrite:** every book file, chore, command and screen; the release notes of
   that version say the engine reads no book.
-- **To move to `archived/`:** book-expansion.md, book-expansion-implementation.md, lc0-book.md,
-  each with a "superseded: books leave Fattorini, see TODO.md" note.
 
 ## After 2027.1.0
 

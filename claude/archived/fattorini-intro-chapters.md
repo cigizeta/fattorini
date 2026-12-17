@@ -1,5 +1,7 @@
 # Task: add the Introduction and Board chapters to the Fattorini docs
 
+**Archived (2026-12-17):** the book's writing now follows docs-editing.md.
+
 **Superseded in part (the developer, 2026-12-07):** the Introduction is one page,
 `docs/introduction.md`, outside any chapter (an Overview chapter of four pages was tried first and
 dropped), and no Board chapter was added. The developer writes every page

@@ -1,5 +1,7 @@
 # Book expansion -- Implementation plan
 
+**Superseded (2026-12-17): books leave Fattorini, see TODO.md.**
+
 Status: steps 1 to 10 done (2026-11-26); the amendment below written, awaiting `cargo test` and
 `cargo clippy`; then step 11's probes again.
 Changed on the way: the conversion replays the book from the initial position to learn each

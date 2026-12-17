@@ -1,5 +1,7 @@
 # Typed threats' update, its CPU side made cheaper
 
+**Superseded (2026-12-17): Stockfish's threat set replaced typed threats, see stockfish-threats.md.**
+
 **Status:** proposed 2026-12-03. Decided the same day (the developer): option 1 first, counted
 before anything cancels, its threshold decided on the count (typed-update-speed-implementation.md). Follows the graft's
 readings (typed-threats-graft.md; the run log of typed-threats-engine-implementation.md).

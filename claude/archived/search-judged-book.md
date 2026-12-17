@@ -1,5 +1,7 @@
 # A book judged by Fattorini's own search
 
+**Superseded (2026-12-17): books leave Fattorini, see TODO.md.**
+
 Status: **steps 1 to 8 done** (2026-11-13): `cargo test -p fattorini -p arena -p smithy
 --release` and `cargo clippy --workspace --all-targets` clean. Step 9, the run, waits for test 7. Changed on the way: the arena's bench node count travels in every score record
 (`bench_nodes`, benched once per player on the arena) rather than on joining, so no new message

@@ -1,5 +1,7 @@
 # Book expansion -- Design
 
+**Superseded (2026-12-17): books leave Fattorini, see TODO.md.**
+
 Status: designed (2026-11-26); no plan yet. Supersedes uci-book.md's book (the Lichess openings
 evaluated); keeps its engine, its evaluations from White's side, its Polyglot softmax (T = 20 cp)
 and its files in `data/books/`. Starts from aio64's half-design (book-expansion-v1.md in aio64),

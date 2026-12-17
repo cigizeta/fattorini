@@ -1,5 +1,7 @@
 # Typed threats in the engine: implementation plan
 
+**Superseded (2026-12-17): Stockfish's threat set replaced typed threats, see stockfish-threats.md.**
+
 Status: written 2026-12-02, for the developer to review; nothing applied. The design is
 typed-threats-engine.md; its decisions (both stages before any duel, the `Threats` enum, the
 trainer's row layout, tags 44 to 46) are not repeated here.

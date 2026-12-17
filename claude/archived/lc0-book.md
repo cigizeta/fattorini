@@ -1,5 +1,7 @@
 # Lc0's book -- Design
 
+**Superseded (2026-12-17): books leave Fattorini, see TODO.md.**
+
 Status: designing (2026-11-26); no plan yet. A second book beside Stockfish's (book-expansion.md):
 the same graph, Dijkstra, fragments and Polyglot conversion, with Lc0 as the engine and one search
 per expanded position. Built on the machine with a GPU, never beside a training.

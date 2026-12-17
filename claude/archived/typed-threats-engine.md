@@ -1,5 +1,7 @@
 # Typed threats in the engine: design
 
+**Superseded (2026-12-17): Stockfish's threat set replaced typed threats, see stockfish-threats.md.**
+
 Status: proposed 2026-12-02, for the developer to review; no plan yet. Follows full-threats.md (the
 trainer side) and threat-table-bench.md (the cost model); typed-threats-roadmap.md's step 3. Written
 while `lc0-halfk-full-threats-screlu-hidden-512-8-budget` attempt 1 trains, ahead of its verdict,

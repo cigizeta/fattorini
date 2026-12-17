@@ -1,5 +1,7 @@
 # Typed threats grafted onto the champion: a speed bench without a trained network
 
+**Superseded (2026-12-17): Stockfish's threat set replaced typed threats, see stockfish-threats.md.**
+
 **Status:** designed and written 2026-12-03, before the typed threats attempt ends. Part of
 typed-threats-engine.md's readings (its plan, typed-threats-engine-implementation.md, steps 5 and 8).
 

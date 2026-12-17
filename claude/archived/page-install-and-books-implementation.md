@@ -1,5 +1,7 @@
 # Install and book-making from the page: implementation plan
 
+**Superseded (2026-12-17): books leave Fattorini, see TODO.md.**
+
 **Status: plan, 2026-10-26, from page-install-and-books.md (design agreed the same day). Step 1
 and step 2's child done the same day, tests and clippy passing; step 3 done the same day, tests and
 clippy passing; step 4 done the same day, a dev smithy making a points and a counts book of a

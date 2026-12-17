@@ -1,5 +1,7 @@
 # Install and book-making from the smithy's page
 
+**Superseded (2026-12-17): books leave Fattorini, see TODO.md.**
+
 **Status: design agreed with the developer, 2026-10-26. Implementation plan next; nothing
 implemented.**
 

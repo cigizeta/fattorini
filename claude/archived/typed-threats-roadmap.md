@@ -1,5 +1,7 @@
 # Typed threats: the plan, step by step
 
+**Superseded (2026-12-17): Stockfish's threat set replaced typed threats, see stockfish-threats.md.**
+
 Status: agreed 2026-12-01 (the developer). The order of work from today until typed threats are
 either dropped or fast enough to play. Each step's design and run log live in its own document;
 this one holds the order and the gates between steps.

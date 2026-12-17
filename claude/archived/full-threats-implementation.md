@@ -1,5 +1,7 @@
 # Full threats: implementation plan
 
+**Superseded (2026-12-17): Stockfish's threat set replaced this line of work, see stockfish-threats.md.**
+
 Design: full-threats.md. Status: planned 2026-11-30; the loss-only part applied the same day (run
 log).
 
