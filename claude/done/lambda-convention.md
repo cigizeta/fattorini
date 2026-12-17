@@ -6,7 +6,8 @@
 Awaiting `cargo test`, then the developer's manual conversion of every `polyline.txt`.
 
 **Conversion, 2026-12-10:** Drive's files converted (checked: Lc0's first value 0.988356), and the
-local `data/` of the machine they were converted from. **Left: the training machine's own `data/`,**
+local `data/` of the machine they were converted from. **The training machine's own `data/` converted
+too (the developer, 2026-12-17): nothing left; never run the conversion again.** It was to be done
 once, after pulling the flip and before any training there. Not Drive again: a second run turns
 the values back. In Git Bash, at the repository root:
 

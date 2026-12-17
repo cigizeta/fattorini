@@ -92,7 +92,9 @@ developer): nothing on disk needs the epoch names any more.
   a test that a scaled budget is 16 rounds at 1/16 and 1/1024, on 1G and 10G positions alike.
 - The page says "over 16 rounds (a scaled attempt)" in place of the epochs.
 
-Tests and clippy clean, committed and pushed (the developer). **The end-to-end check waits for the
+**Seen working (the developer, 2026-12-17):** many scaled runs since the simplification's step 2.
+
+Tests and clippy clean, committed and pushed (the developer). **The end-to-end check waited for the
 simplification's step 2:** `configs/` now holds only `lc0-psq-v1` and `lc0-halfk-v1` in the new
 keys, which this build cannot read, so no forge config is left to scale. The smithy tests that read
 the deleted configs now write their own (`PESTO_FORGE`, `LC0_FORGE`, `scratch_config`).

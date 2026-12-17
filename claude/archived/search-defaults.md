@@ -1,5 +1,8 @@
 # Search defaults, and what the forge searches with
 
+**Archived (the developer, 2026-12-17):** today's defaults stand for 2027.1.0. The question returns
+with the 2027 search redesign (TODO.md, Search).
+
 **Status:** open, 2026-11-08. Two questions, no decision yet. Prompted by the lc0 network's first
 real tune (`lc0-psq-threats-screlu-g1-r1`, 16,384 pairs at 10+0.1) and by an outside proposal
 (claude_context_fattorini_spsa_tuning_search_defaults.md, archived), whose table of new defaults

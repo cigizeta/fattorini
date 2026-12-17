@@ -11,26 +11,10 @@ file before the commit that pruned it. The documents in `claude/` keep their own
 Chess, and Fattorini from 2026-11-07 (fattorini-rename.md). Older documents use the older names and
 paths.
 
-## Now: Stockfish's threat set (stockfish-threats.md, its plan stockfish-threats-implementation.md)
+## Stockfish's threat set: done (stockfish-threats.md, 2026-12-17)
 
-The threat inputs follow Stockfish's 59,808 rows, the threat weights bounded to `i8` by the trainer
-(i8-threat-rows.md). **`lc0-halfk-v1-a1` has finished training** (592 rounds, begun 2026-12-04);
-its time tune runs since 2026-12-11. Its readings below are not yet recorded here. In order (the
-plan's step 4):
-
-1. Its final test loss against the old champion's, `lc0-halfk-threats-screlu-hidden-512-8-budget`
-   attempt 1: best 0.614117 at round 590 of 592 (on Lc0's whole corpus, the same test set). The
-   earlier halfk run's readings (in the plan) cover only rounds 9 to 40.
-2. Its speed: the final round exported, `network_bench --search 12` on our 49 positions against
-   Stockfish's 1,591,155 nodes a second (same machine, one thread, depth 12).
-3. **Elo: a1 against release 2026.11.0**, two binaries over UCI through cutechess-cli (the arena
-   cannot load 2026.11.0's network). Before it, a match plan in `claude/active/`: time control and
-   game count agreed with the developer.
-   The duel is a1 untuned against 2026.11.0's tuned network: a loss within the tunes' worth (a few
-   tens of Elo) is no verdict on the threat set.
-4. Then psq v1 from scratch, on the training machine.
-5. **Perhaps search work before a1's tunes (the developer, 2026-12-05):** the search before any
-   SPSA, since a tune fits the search it runs on.
+The threats follow Stockfish's 59,808 rows; `lc0-halfk-v1-g1-a1`, trained and tuned on them, is
+the network of 2027.1.0, whose gauntlet measures its strength (release-2027-1-0.md).
 
 **Purge on every other machine, before its next arena run:** the arena reads a machine's own
 `data/networks/...` before Drive's (`arena/src/match_player.rs`), so a leftover copy of the purged
@@ -96,9 +80,7 @@ samply needs xperf from the Windows Performance Toolkit and an administrator Git
 ## Housekeeping
 
 - **`active/` reviewed 2026-12-17:** finished work moved to `done/`, the typed-threat line, the
-  books and the old site to `archived/`. Still to settle: stockfish-threats.md (and its plan),
-  site-from-markdown.md (and its plan), scaled-attempt-rounds.md, lambda-convention.md,
-  search-defaults.md.
+  books and the old site to `archived/`.
 - **To delete on Drive and locally:** attempt 2 (`-a2`) of the typed-threat config, a scaled test;
   the scaled attempt of `lc0-halfk-threats-pairwise-dual-512-8-budget` waiting at generation 2.
 - **Leftover names, optional:** `training::Arm`, `OneArm`, `open_one_arm`, `Labelling`'s `arms`.
@@ -185,7 +167,7 @@ Each to confirm the first time it happens:
 - A test's Stop from its screen, having opened the Trials list first (fixed 2026-11-19).
 - A failed arena claim's reason on the page, and the 1 min backoff cap (written 2026-11-18).
 - The site deployed by a published release, from its tag, and a manual run deploying the latest
-  release's tag (release-book-and-site.md).
+  release's tag (release-book-and-site.md); then site-from-markdown.md and its plan to `done/`.
 - The UCI `nps` at 8 threads, about 16M on the next snapshot (threaded-node-count.md).
 
 ## To design
@@ -214,6 +196,7 @@ Each to confirm the first time it happens:
   rows in `i8` as well as its threat rows; ours are `i16`, threats alone `i8`. First check how
   Reckless (piece rows `i16`, read 2026-12-09) and Stockfish store theirs, then one duel against
   `i16` piece rows. The sums and outputs stay `i16`.
+- **psq v1 from scratch,** on the training machine, on Stockfish's threat set.
 - **Width 512 on psq** (psq-threats-screlu-512.md): its state is there.
 - **The transformer track, later** (rotor-transformer.md): not before the NNUEs are its baseline;
   MCTS, PUCT with certainty propagation, a policy head (lc0-policy.md, mcts-nnue.md).
@@ -228,7 +211,7 @@ Each to confirm the first time it happens:
   2026-12-10):** a sensible set, as independent of centipawns as possible, so that an untuned
   network (a round robin's candidates) searches sensibly without translation; then the pawn scale
   removed for good (`network/pawn_scale.rs`, `SearchParameters::translated` and their callers).
-  Reread expected-score-margins.md first. Not in 2026.12.0, whose book no longer explains the pawn
+  Reread expected-score-margins.md and search-defaults.md first. Not in 2026.12.0, whose book no longer explains the pawn
   scale.
 - **With generational or continuous training, Stockfish's way:** a new network starts from the
   tuned parameters of the one it replaces (nnue-pytorch's `run_games.py` changes only `EvalFile`).
