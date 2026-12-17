@@ -84,9 +84,9 @@ samply needs xperf from the Windows Performance Toolkit and an administrator Git
 - **To delete on Drive and locally:** attempt 2 (`-a2`) of the typed-threat config, a scaled test;
   the scaled attempt of `lc0-halfk-threats-pairwise-dual-512-8-budget` waiting at generation 2.
 - **Leftover names, optional:** `training::Arm`, `OneArm`, `open_one_arm`, `Labelling`'s `arms`.
-- **Atan support:** deprecated by the 2026-11-05 verdict (training-corrections.md); to remove after
-  checking nothing still needs it. The Tests form's network select, if still there, goes with the
-  grid, already removed.
+- **Atan stays (checked 2026-12-17):** the 2026-11-05 verdict (training-corrections.md) dropped it
+  for our own labels, but Lc0's corpus is read through Lc0's atan curve (`Curve::Atan(LC0_FILES)`
+  in smithy's Lc0 conversion, buckets and freeze). Not to remove while that corpus is used.
 - **Lichess:** the `temper-chess` account to close.
 - **CCRL:** watch for results and ratings of new versions.
 
