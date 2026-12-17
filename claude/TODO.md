@@ -20,6 +20,9 @@ filled in from it, then main, the tag and the release. Also before it reaches ma
 
 ## The other machines
 
+**Ordo on the main machine** (DEV.md, "Setting up a machine"), before the gauntlet: Claude reminds
+the developer. Installed on one machine 2026-12-17.
+
 Before a machine's next arena run (the arena reads a machine's own `data/networks/` before Drive's):
 `ls data/networks` and remove every folder but `lc0-halfk-v1` and `lc0-alpha-pieces*`, and any
 `data/halfk-v1-r40.nnue`. Drive and this machine are clean (2026-12-17).

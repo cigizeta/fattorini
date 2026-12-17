@@ -142,6 +142,23 @@ The opening positions and the Syzygy tablebases (about 150 GB), into the reposit
 ./bin/syzygy.sh
 ```
 
+Ordo, which turns a gauntlet's games into ratings, on the machine that reads a release's gauntlet:
+its author's Windows build, version 1.2.6, into `data/ordo/`:
+
+```bash
+gh release download v1.2.6 --repo michiguel/Ordo --pattern 'ordo-1.2.6-win.zip' --pattern 'MANUAL.pdf' --dir data/ordo
+```
+
+```bash
+unzip -d data/ordo data/ordo/ordo-1.2.6-win.zip
+```
+
+It runs as `data/ordo/ordo-1.2.6-win/ordo-win64.exe`; its sample games check it:
+
+```bash
+data/ordo/ordo-1.2.6-win/ordo-win64.exe -p data/ordo/ordo-1.2.6-win/games.pgn -W -s 100
+```
+
 Google Drive for desktop, in streaming mode with My Drive on `G:`, on every machine, the arenas'
 included: Drive is Fattorini's store, `G:/My Drive/fattorini`, the same tree as the repository's `data/`. A file
 is made on the local disk and reaches Drive only whole, never written or appended there in place:
@@ -361,7 +378,9 @@ in `data/tournaments/<id>/config.yaml` (gitignored); `examples/tournament.yaml` 
 ```
 
 - **gauntlet:** every player against every anchor, each anchor rated on a published list: each
-  player's estimate on that list, and the players' differences. The release's strength estimate.
+  player's estimate on that list, and the players' differences. The release's strength estimate
+  comes from Ordo over the gauntlet's games, the anchors loose (`-y`) at their published rating and
+  error, with `-W -D -s 1000`; the report's own figures are a check beside it.
 - **round-robin:** every two players; ratings fitted to every game, fixed to any rated player.
 - **knockout:** the players in seeding order, best first; round 1 pairs seed `s` with
   `size + 1 - s`, a missing seed a bye, then a fixed bracket; a level pairing plays tie-break pairs
