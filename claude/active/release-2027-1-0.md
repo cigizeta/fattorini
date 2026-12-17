@@ -26,9 +26,9 @@ The checklist to follow; the sections below give the reasons and the details.
 
 **B. The candidate, on the working branch**
 
-6. **First, on the machine that releases (not the one step 5 was written on):**
-   `rustup component add llvm-tools`, for PGO (pgo-release.md); Quarto, `cargo about` and
-   `gh auth login` there too (DEV.md, "Releases"). Then commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
+6. **First, on whichever machine releases (any will do, the developer, 2026-12-17):** the tools
+   DEV.md's "Releases" lists, `rustup component add llvm-tools` (for PGO, pgo-release.md),
+   Quarto, `cargo about` and `gh auth login`; `arena release` names any missing. Then commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
    a draft with the `.exe`, the PDF and the EPUB. Candidates may be made in December: the month
    check refuses only the final tag (the developer, 2026-12-17), so only step 12 waits for January.
 7. **The cheap trials,** on the `.exe` downloaded from the draft: the release checks

@@ -132,9 +132,9 @@ opening moves.
 
 ## Before the next release
 
-- **On the machine that releases, before the first candidate:** `rustup component add llvm-tools`
-  for PGO (pgo-release.md), and Quarto for the book. Claude reminds the developer at step 6 of
-  release-2027-1-0.md.
+- **On whichever machine releases, before the first candidate:** `rustup component add
+  llvm-tools` for PGO (pgo-release.md), and Quarto for the book; `arena release` names any tool
+  missing. Claude reminds the developer at step 6 of release-2027-1-0.md.
 
 - **PGO:** measured by every `arena release`, not shipped (2026-12-17: about -0.6%,
   pgo-release.md). To try again after the search rewrite; samply on both builds would say why.
