@@ -2,7 +2,7 @@
 title: Games between engines
 ---
 
-Every change to an engine, whether to its evaluation, its search, or its clock, is judged the same way in the end: by games against another engine, often the same engine before the change. The next three chapters describe three trials, the match, the duel, and SPRT, which differ in when they stop and in what they conclude. They play their games the same way, though, and read the results on the same scale. This chapter describes what they share: how to make the games fair, and what their score means.
+Every change to an engine, whether to its evaluation, its search, or its clock, is judged the same way in the end: by games against another engine, often the same engine before the change. The engine to beat is the champion, and the engine under test is the challenger. The champion always comes first and the challenger second, and every score in this part is the champion's, so a positive difference in Elo means the champion is stronger. The next three chapters describe three trials, the match, the duel, and SPRT, which differ in when they stop and in what they conclude. They play their games the same way, though, and read the results on the same scale. This chapter describes what they share: how to make the games fair, and what their score means.
 
 ## Openings
 
@@ -14,7 +14,7 @@ Balanced books, whose positions are roughly equal, produce many draws between st
 
 A position from a book is never perfectly equal, and an unbalanced one is unequal by design. Each opening is therefore played twice, with the colors reversed: each engine plays both sides of it. The edge of the opening then cancels, and what remains is the difference between the engines.
 
-The two games of a pair share an opening, so they are not independent: the side with the edge tends to win both times, and the pair ends one game each more often than two independent games would. A trial counts its result by pairs, not by games. A pair has five outcomes for the first engine: 0, 1/2, 1, 3/2, or 2 points.
+The two games of a pair share an opening, so they are not independent: the side with the edge tends to win both times, and the pair ends one game each more often than two independent games would. A trial counts its result by pairs, not by games. A pair has five outcomes for the champion: 0, 1/2, 1, 3/2, or 2 points.
 
 ## Equal footing
 
@@ -28,7 +28,7 @@ Some games may end before checkmate or a draw by the rules, to save time. Common
 
 ## The score in Elo
 
-The score of a set of games is the share of the points the first engine won: wins plus half the draws, divided by the games. The Elo formula, read backward, turns a score s into a rating difference:
+The score of a set of games is the share of the points the champion won: wins plus half the draws, divided by the games. The Elo formula, read backward, turns a score s into a rating difference:
 
 ```
 d = -400 × log10(1 / s - 1)

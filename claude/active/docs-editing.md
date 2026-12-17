@@ -87,6 +87,10 @@ the developer's own.
   passant capture can be made on it, as the rules of chess see it, never merely after a double
   step, as FEN records it. The board representation chapter states it as an invariant among the
   five facts, and the difference from FEN at FEN; later chapters assume it without restating it.
+- **Champion and challenger** (the developer, 2026-12-17): in a trial, the champion is the engine
+  to beat and always comes first; the challenger is the engine under test and always comes second.
+  Every score, pair outcome, and Elo difference is the champion's, so a positive Elo means the
+  champion is stronger. The Games between engines chapter introduces both terms.
 - **Payoff and expected score** (the developer, 2026-12-10), each from its own literature: a
   game's payoff is +1, 0, or -1 for a side (game theory, zero-sum); the expected payoff runs from
   -1 to 1 (Lc0's Q is one); the expected score runs from 0 to 1, as Elo uses it, and equals

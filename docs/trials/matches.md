@@ -2,7 +2,7 @@
 title: Matches
 ---
 
-A match is the simplest trial: two engines play a number of games fixed in advance. Its score, read in Elo with its error, says which is stronger. A result of +12 ± 5 says that the difference lies between +7 and +17 Elo: both ends are above zero, so the first engine is stronger. A result of +3 ± 5 says that it lies between -2 and +8: zero is inside, so the match cannot tell the engines apart.
+A match is the simplest trial: two engines play a number of games fixed in advance. Its score, read in Elo with its error, says which is stronger. A result of +12 ± 5 says that the difference lies between +7 and +17 Elo: both ends are above zero, so the champion is stronger. A result of +3 ± 5 says that it lies between -2 and +8: zero is inside, so the match cannot tell the engines apart.
 
 ## Choosing the length
 
