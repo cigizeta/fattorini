@@ -123,4 +123,12 @@ Its six fields, separated by spaces, are the six parts of a position:
 5. **The halfmove clock.**
 6. **The fullmove number.**
 
-FEN is how positions travel between programs: test suites list positions in it, and the UCI protocol sends a position to an engine as a FEN followed by the moves played since. An engine reads FEN into its board representation, and writes it back to report or record a position.
+FEN is how positions travel between programs: test suites list positions in it, and the UCI protocol, below, sends a position to an engine as a FEN followed by the moves played since. An engine reads FEN into its board representation, and writes it back to report or record a position.
+
+## PGN
+
+FEN writes a position; [Portable Game Notation](https://en.wikipedia.org/wiki/Portable_Game_Notation), PGN for short, writes a whole game. A game in PGN is a few tags, such as the players, the date, and the result, then the moves as a player writes them, Nf3 or exd5. A game that does not start from the starting position carries its first position as a FEN, in a tag of its own. Collections of games, opening books, and the games engines play against each other are kept in PGN.
+
+## UCI
+
+The [Universal Chess Interface](https://en.wikipedia.org/wiki/Universal_Chess_Interface), UCI for short, is how an engine talks to the program that keeps the game: that program sends the position and asks for a move, and the engine answers with it. UCI writes a move by its squares, g1f3 or e7e8q, as engines store it. The chapter on UCI explains the protocol.
