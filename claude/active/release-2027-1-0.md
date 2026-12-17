@@ -80,6 +80,11 @@ for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays,
 9. **The double gauntlet,** the same build, on one idle machine plugged in. Its `bench` node
    count recorded here: **4415727** (the snapshot of step 6, 2026-12-17; the release dry runs
    counted the same); the release proves its `.exe` searches the same (step 13).
+   **If needed, a second gauntlet (the developer, 2026-12-17):** D = +230 came from a head-to-head
+   match at a fast control, likely an overestimate. If the first gauntlet lands well below the band's
+   centre, six new anchors are chosen in a narrower band around its estimate, by the same rules
+   (CCRL 40/15, GitHub releases), and played the same way; January leaves the time. Whether both
+   versions play it again, and how the two gauntlets combine, decided once the first is read.
 10. **The README and RELEASE-NOTES:** what does not depend on the gauntlet first (the README's
     Inside, the released network named), then its figures; no `<...>` blank left; committed.
 
