@@ -198,9 +198,16 @@ thread, 6-piece Syzygy for both sides, UHO openings in colour-reversed pairs.
 - **2026.11.0 on CCRL (2026-12-04):** no Blitz rating yet; on 40/15, 3222 +- 66 from 44 games
   (+6 -10 =28), against opponents from 3090 to 3419. So 2026.11.0 calibrates through its own
   estimate for now, and through CCRL's figure once one is firm.
-- **The estimate:** each match's score to an Elo difference added to the anchor's rating, combined
-  by inverse variance, as for 2026.11.0; 2026.11.0's own figure from the same anchors reported
-  beside it.
+- **The estimate: Ordo** (the developer, 2026-12-17), one fit over every game of both versions,
+  in place of the matches combined by inverse variance by hand. The author's 64-bit Windows build,
+  `ordo-win64.exe` from release `v1.2.6` of `github.com/michiguel/Ordo` (GPL-3.0), in
+  `data/ordo/ordo-1.2.6-win/` with its MANUAL.pdf; checked on its sample games 2026-12-17. The
+  anchors are **loose** (`-y`): a file of rows `"Name",Rating,Uncertainty`, each anchor's CCRL 40/15
+  rating and ± of the gauntlet's day, so the reported error includes the anchors' own. The command's
+  form: `-p` the gauntlet's PGNs, `-y` that file, `-W` and `-D` (White's advantage and the draw rate
+  fitted), `-s 1000` (errors by simulation), `-o` the table. To confirm on a trial before the
+  gauntlet: that loose anchors alone set the scale (no `-a` needed), and that the PGNs' player names
+  match the file's. 2026.11.0's figure from the same fit reported beside the new version's.
 
 ## The README
 
