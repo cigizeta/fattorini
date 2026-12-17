@@ -522,7 +522,9 @@ idle (no build, training, self-play or replay).
    Each paragraph and list item on one line, unwrapped: a release page turns every newline into a
    line break.
 4. Commit, then tag and push the tag: `v<version>`, or a candidate `v<version>-rc.<n>` first.
-5. `./bin/arena release <player>@search-time-tuned --dry-run` once, then without `--dry-run`. Every check runs
+5. `./bin/arena release <player>@search-time-tuned --bench-nodes <n> --dry-run` once, then without
+   `--dry-run`; `<n>` the `bench` node count of the build the gauntlet played, required on a final
+   tag, a different count refusing the release. Every check runs
    before the upload: the version's month, HEAD at the tag, the tree clean, the tag matching the version, the notes
    naming it, no release of the tag yet, the `.exe` free of `VCRUNTIME140.dll`, its `about` and
    `bench`, the PGO build's nodes equal to its own, the book's PDF and EPUB rendered and not empty.

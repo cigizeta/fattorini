@@ -24,32 +24,41 @@ The checklist to follow; the sections below give the reasons and the details.
    shipped** (pgo-release.md): about -0.6% on this engine, so 2027.1.0 ships the plain build, and
    every release measures PGO again.
 
-**B. The candidate, on the working branch**
+**No tag before main (the developer, 2026-12-17):** the gauntlet runs, the README is fixed, the
+branch is squash-merged, and only then is a tag made, on main. No candidates: B and C below
+replace the earlier candidate plan (Release candidates, below, kept for its reasons). The code
+for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays, unused.
 
-6. **First, on whichever machine releases (any will do, the developer, 2026-12-17):** the tools
-   DEV.md's "Releases" lists, `rustup component add llvm-tools` (for PGO, pgo-release.md),
-   Quarto, `cargo about` and `gh auth login`; `arena release` names any missing. Then commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
-   a draft with the `.exe`, the PDF and the EPUB. Candidates may be made in December: the month
-   check refuses only the final tag (the developer, 2026-12-17), so only step 12 waits for January.
-7. **The cheap trials,** on the `.exe` downloaded from the draft: the release checks
-   (release-checks.md), the GUI matrix, the Lichess soak (Release candidates, below).
+**B. On the working branch, no tag**
+
+6. **The code frozen:** a commit; from here, a change to the code means the trials and the
+   gauntlet again; a change to text alone does not.
+7. **The cheap trials,** on a local build of that commit, the snapshot the gauntlet plays: the
+   release checks (release-checks.md), the GUI matrix, the Lichess soak. A fault is fixed on the
+   branch, from step 6.
 8. **The anchors chosen** from the CCRL 40/15 list of that day (The double gauntlet, below).
-9. **The double gauntlet, last,** on the candidate's own `.exe`. A fix to the code anywhere in B
-   makes `rc.2`, from step 6; a fix to text alone keeps what was played.
-10. **The README and RELEASE-NOTES filled** from the gauntlet: no `<...>` blank left; committed.
+9. **The double gauntlet,** the same build, on one idle machine plugged in. Its `bench` node
+   count recorded here: `<BENCH NODES>`; the release proves its `.exe` searches the same (step 13).
+10. **The README and RELEASE-NOTES:** what does not depend on the gauntlet first (the README's
+    Inside, the released network named), then its figures; no `<...>` blank left; committed.
+
 **C. The release, on main**
 
 11. Squash-merge the branch into main; main changes only here.
-12. On main: tag `v2027.1.0` and push the tag; `arena release <player> --dry-run`, then without.
-13. Read the draft on GitHub (notes, three files), then publish it: `site.yml` deploys the site
+12. **On whichever machine releases (any will do, the developer, 2026-12-17):** the tools DEV.md's
+    "Releases" lists, `rustup component add llvm-tools` (for PGO, pgo-release.md), Quarto,
+    `cargo about` and `gh auth login`; `arena release` names any missing. In January: the final tag
+    alone must be of its month.
+13. On main: tag `v2027.1.0` and push the tag; `arena release <player> --bench-nodes <n> --dry-run`,
+    then without, `<n>` from step 9: a `bench` counting other nodes refuses the release.
+14. Read the draft on GitHub (notes, three files), then publish it: `site.yml` deploys the site
     from the tag.
-14. Check the site online, and the release page's three files. Delete the candidates' drafts.
-15. **Move the version on at once:** `2027.1.1` (DEV.md, "Releases", step 7).
-16. **The announcement:** the CCRL topic and TalkChess (step 6 below).
+15. Check the site online, and the release page's three files.
+16. **Move the version on at once:** `2027.1.1` (DEV.md, "Releases", step 7).
+17. **The announcement:** the CCRL topic and TalkChess (step 6 below).
 
-**Open:** the site workflow's manual "Run workflow" button: dropped, or kept but pinned to the
-latest release's tag (proposed). Both settled 2026-12-17: the button kept, pinned to the latest
-release's tag (release-book-and-site-implementation.md); candidates exempt from the month check.
+**`--bench-nodes <n>`** in `arena release`, required on a final tag (the developer, 2026-12-17):
+implemented 2026-12-17.
 
 ## Earlier plan (2026-12-05)
 

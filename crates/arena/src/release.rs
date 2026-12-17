@@ -1,5 +1,11 @@
-//! `arena release <player>@<suffix> [--dry-run]`: a binary release, built here and uploaded
-//! to GitHub as a draft with `gh`, the developer's own login. Hidden like `snapshot`: not in the usage.
+//! `arena release <player>@<suffix> [--bench-nodes <n>] [--dry-run]`: a binary release, built here
+//! and uploaded to GitHub as a draft with `gh`, the developer's own login. Hidden like `snapshot`:
+//! not in the usage.
+//!
+//! The gauntlet that measures a release plays a local build of the commit, before any tag. On a
+//! final tag, `--bench-nodes` gives that build's `bench` count, and the release is refused if its own
+//! `.exe` counts otherwise: the same count proves the same search. Optional on a dry run or a
+//! candidate, checked when given.
 //!
 //! A release is a snapshot's build (`snapshot::build_embedded`, the snapshot's rule) made at a tag,
 //! with three differences: the description says the tag where a snapshot says the commit; the C
@@ -88,23 +94,36 @@ const SHIP_PGO: bool = false;
 /// How many times each `.exe` benches for the speed check, alternating, the best of each compared.
 const SPEED_RUNS: usize = 3;
 
-/// `arena release <player>@<suffix> [--dry-run]`: makes the draft, or says why not and exits.
+/// `arena release <player>@<suffix> [--bench-nodes <n>] [--dry-run]`: makes the draft, or says why
+/// not and exits.
 pub(crate) fn command(rest: &[String]) {
-    let (name, dry_run) = match rest {
-        [name] => (name, false),
-        [name, flag] if flag == "--dry-run" => (name, true),
-        _ => {
-            eprintln!("usage: arena release <player>@<untuned|search-tuned|search-time-tuned> [--dry-run], the player pesto or a generation's winner");
-            process::exit(2);
-        }
+    let usage = || -> ! {
+        eprintln!(
+            "usage: arena release <player>@<untuned|search-tuned|search-time-tuned> [--bench-nodes <n>] [--dry-run], the player pesto or a generation's winner; --bench-nodes the gauntlet binary's bench count, required on a final tag"
+        );
+        process::exit(2);
     };
-    if let Err(message) = release(name, dry_run) {
+    let [name, flags @ ..] = rest else { usage() };
+    let mut dry_run = false;
+    let mut bench_nodes = None;
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "--dry-run" => dry_run = true,
+            "--bench-nodes" => match flags.next().map(|n| n.parse::<u64>()) {
+                Some(Ok(n)) => bench_nodes = Some(n),
+                _ => usage(),
+            },
+            _ => usage(),
+        }
+    }
+    if let Err(message) = release(name, dry_run, bench_nodes) {
         eprintln!("{message}");
         process::exit(1);
     }
 }
 
-fn release(name: &str, dry_run: bool) -> Result<(), String> {
+fn release(name: &str, dry_run: bool, bench_nodes: Option<u64>) -> Result<(), String> {
     // 1. The player, as a snapshot's.
     let Some((player, _)) = name.split_once('@') else {
         return Err(format!("{name:?}: say what it plays with, as {name}@search-tuned"));
@@ -125,6 +144,11 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
         check_tag(&tag, VERSION)?;
         if !names_version(&notes, VERSION) {
             return Err(format!("{NOTES} does not name {VERSION}: still the previous release's?"));
+        }
+        if !is_candidate(&tag) && bench_nodes.is_none() {
+            return Err(format!(
+                "{tag} is a final tag: give --bench-nodes <n>, the bench count of the binary the gauntlet played, so the release is proven to search as it did"
+            ));
         }
         tag
     };
@@ -212,7 +236,15 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
         return Err(format!("{exe} about says {about:?}, not the description {description:?}"));
     }
     println!("{about}");
-    compare_speed(&exe, &pgo_exe)?;
+    let nodes = compare_speed(&plain_exe, &pgo_exe)?;
+    // The gauntlet played a local build of the same commit, not this `.exe`: equal `bench` nodes
+    // prove this one searches as that one did (the developer, 2026-12-17).
+    if let Some(expected) = bench_nodes {
+        if nodes != expected {
+            return Err(format!("{exe} bench counts {nodes} nodes, not the gauntlet binary's {expected}: not the engine the gauntlet measured"));
+        }
+        println!("bench counts {nodes} nodes, as the gauntlet binary did");
+    }
 
     // 8. The book, rendered here at the tag. The previous render's files go first, so a render that
     // fails to write them can never leave older ones to be copied.
@@ -327,8 +359,8 @@ fn certutil_hash(output: &str) -> Option<String> {
 /// Benches the plain and the PGO `.exe`, alternating, `SPEED_RUNS` times each. Every run must count
 /// the same nodes: PGO changes speed, never the search, so a difference is a fault of the compiler
 /// and refuses the release. A PGO build slower than the plain one refuses the release if it ships
-/// (`SHIP_PGO`), and is reported loudly otherwise.
-fn compare_speed(plain_exe: &str, pgo_exe: &str) -> Result<(), String> {
+/// (`SHIP_PGO`), and is reported loudly otherwise. Returns the nodes every run counted.
+fn compare_speed(plain_exe: &str, pgo_exe: &str) -> Result<u64, String> {
     let mut nodes = None;
     let (mut plain_best, mut pgo_best) = (0, 0);
     for run in 1..=SPEED_RUNS {
@@ -356,7 +388,7 @@ fn compare_speed(plain_exe: &str, pgo_exe: &str) -> Result<(), String> {
         (false, true) => eprintln!("WARNING: the PGO build is slower than the plain one ({gain:+.1}%); the plain build ships"),
         (false, false) => println!("PGO gains {gain:+.1}%: the plain build ships all the same (SHIP_PGO is false)"),
     }
-    Ok(())
+    Ok(nodes.unwrap_or(0))
 }
 
 /// The nodes and the nps of `bench`'s last line, `<n> nodes <n> nps`.
