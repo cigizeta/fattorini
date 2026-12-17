@@ -28,12 +28,12 @@ Notice that the formula can be rewritten:
 
 ```
 E = 1 / (1 + 10 ** (-d / 400))
-  = 1 / (1 + (e ** (ln 10)) ** (-d / 400))
-  = 1 / (1 + e ** (-d × ln 10 / 400))
+  = 1 / (1 + (e ** (log 10)) ** (-d / 400))
+  = 1 / (1 + e ** (-d × log 10 / 400))
   = 1 / (1 + e ** (-d / S))
 ```
 
-where [e](https://en.wikipedia.org/wiki/E_(mathematical_constant)) is Euler's number and `S = 400 / ln 10`, about 173.7 centipawns. The last line is the [logistic function](https://en.wikipedia.org/wiki/Logistic_function) of d / S.
+where [e](https://en.wikipedia.org/wiki/E_(mathematical_constant)) is Euler's number and `S = 400 / log 10`, about 173.7 centipawns. The last line is the [logistic function](https://en.wikipedia.org/wiki/Logistic_function) of d / S.
 
 The expected score corresponding to d = 100 centipawns is approximately 64%:
 

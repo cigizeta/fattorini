@@ -57,6 +57,8 @@ the developer's own.
   EPUB: a long condition or call is wrapped in parentheses, its continuation lines indented.
 - **Never ^ for a power** (the developer, 2026-12-14): Python's `**`, as expected-score.md writes
   `10 ** (-d / 400)`.
+- **log is the natural logarithm, never ln** (the developer, 2026-12-17): formulas write `log`, as
+  Python's `math.log` does; base 10 is written `log10`.
 - **Binary units for sizes** (the developer, 2026-12-14): KiB, MiB, GiB, TiB, PiB, never kB, MB,
   GB, TB, PB; a source's decimal figure is converted.
 - **No inventors' names** (the developer, 2026-12-15): a technique is not tied to the person who

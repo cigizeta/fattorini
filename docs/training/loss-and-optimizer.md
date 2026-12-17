@@ -11,7 +11,7 @@ The network outputs an evaluation y, in centipawns, while its label t is an esti
 ```
 E = sigma(y / S)
 T = (t + 1) / 2
-loss = -(T × ln(E) + (1 - T) × ln(1 - E))
+loss = -(T × log(E) + (1 - T) × log(1 - E))
 ```
 
 This is binary cross entropy. Its gradient with respect to the evaluation is simple:
