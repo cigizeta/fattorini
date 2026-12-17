@@ -1,6 +1,9 @@
 # The book and the site with each release: implementation
 
-**Status:** applied (2026-12-17), not yet tested; step 4 of release-2027-1-0.md. Implements release-book-and-site.md,
+**Status:** done 2026-12-17: the tests pass, `bin/site` refuses an unknown option, the dry run
+renders the PDF and the EPUB (both covers saying "Version 2027.1.0"); the `github-pages` environment
+allows tags `v*` beside `main` (a manual run is checked against its branch, a release against its
+tag). The site's deploy is seen working only at the first published release. This is step 4 of release-2027-1-0.md. Implements release-book-and-site.md,
 "To change"; its items 2 (the version shown) and part of 1 (the version read and passed) are done.
 
 ## Decided while planning (the developer, 2026-12-17)

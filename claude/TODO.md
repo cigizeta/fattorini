@@ -182,6 +182,8 @@ Each to confirm the first time it happens:
   `done/`.
 - A test's Stop from its screen, having opened the Trials list first (fixed 2026-11-19).
 - A failed arena claim's reason on the page, and the 1 min backoff cap (written 2026-11-18).
+- The site deployed by a published release, from its tag, and a manual run deploying the latest
+  release's tag (release-book-and-site.md).
 - The UCI `nps` at 8 threads, about 16M on the next snapshot (threaded-node-count.md).
 
 ## To design

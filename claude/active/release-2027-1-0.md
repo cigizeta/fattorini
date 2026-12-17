@@ -18,7 +18,8 @@ The checklist to follow; the sections below give the reasons and the details.
 4. **The release code** (release-book-and-site.md, "To change"): `bin/site --book`; `arena release`
    checking Quarto, rendering the book, naming and checking the PDF and the EPUB, uploading the
    three files; `site.yml` deploying on a published release, from its tag; binary-release.md and
-   DEV.md amended. Tested with `arena release --dry-run`.
+   DEV.md amended. Tested with `arena release --dry-run`. **Done 2026-12-17**
+   (release-book-and-site-implementation.md); a dry run now only warns on the month.
 5. **PGO in `arena release`** (TODO.md, decided 2026-12-04): to design first. The release on main
    is built with the candidate's own profile, so the two builds are the same engine.
 

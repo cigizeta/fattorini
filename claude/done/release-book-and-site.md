@@ -1,6 +1,7 @@
 # The book and the site with each release
 
-**Status:** design settled (2026-12-15), to implement for 2027.1.0. Amends binary-release.md, decision 9 ("only the `.exe`
+**Status:** done 2026-12-17 (release-book-and-site-implementation.md); the site's deploy is seen
+working only at the first published release. Amends binary-release.md, decision 9 ("only the `.exe`
 is uploaded").
 
 ## Decisions (the developer, 2026-12-09)
