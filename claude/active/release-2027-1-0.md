@@ -173,16 +173,16 @@ above 2026.11.0's CCRL 40/15 rating.
 ## The double gauntlet (the developer, 2026-12-05)
 
 Both 2026.11.0 and 2026.12.0 play the same anchors, under the same conditions, on the same idle
-machine, through `arena tournament` (a gauntlet). The README's method otherwise: 200 games a
-pairing, all played, CCRL
-Blitz's 2'+1" scaled by Stockfish 10's `bench` re-measured on that machine, 128 MB hash, one
-thread, 6-piece Syzygy for both sides, UHO openings in colour-reversed pairs.
+machine, through `arena tournament` (a gauntlet). **400 games a pairing at 10+0.1 (STC), all
+played** (the developer, 2026-12-17; before, 200 games at CCRL Blitz's control scaled), 128 MB
+hash, one thread, 6-piece Syzygy for both sides, UHO openings in colour-reversed pairs: 4,800
+games in all.
 
-- **Why double:** 2026.11.0's own estimate (3251 +- 18, README) and, once CCRL rates it, its CCRL
-  rating calibrate the gauntlet. The two versions' difference against the same anchors is free of
-  what the matches share (machine, book, load), which a single gauntlet cannot remove.
-- **The anchors:** six, 200 games each (the developer, 2026-12-05: more anchors at the same total,
-  2,400 games, so the anchors' own CCRL errors average down and no one engine weighs much). Chosen
+- **Why double:** both versions in one Ordo fit, so their difference against the same anchors is
+  free of what the matches share (machine, book, load); 2026.11.0's own figure from the fit, set
+  beside its CCRL rating, checks the method.
+- **The anchors:** six (the developer, 2026-12-05: more anchors, so the anchors' own CCRL errors
+  average down and no one engine weighs much). Chosen
   on CCRL 40/15, where 2026.11.0 is rated, though the gauntlet plays at the release's control:
   single CPU. **Binaries only** (the developer, 2026-12-05): each anchor runs its author's released
   Windows `.exe`, as 2026.11.0 runs its release, never a build from source; an engine with no such

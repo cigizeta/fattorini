@@ -34,25 +34,27 @@ CCRL estimate below.
 
 Version 2026.11.0, on one CPU, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
 
-Version 2027.1.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**: 2026.11.0's
-rating above, plus the gain of 2027.1.0 over it, **<GAIN ± ERROR> Elo**. The gain comes from a
-double gauntlet: 2027.1.0 and 2026.11.0 each played full matches against the same six engines,
-their official Windows builds. Version 2027.1.0's precise rating is for the CCRL testers to give.
+Version 2027.1.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**, a gain of
+**<GAIN ± ERROR> Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
+2026.11.0 each played full matches against the same six engines, their official Windows builds,
+and every game was rated together, the six engines held near their CCRL 40/15 ratings. The same
+fit puts 2026.11.0 at <ESTIMATE ± ERROR>, beside its CCRL rating above: a check on the method.
+Version 2027.1.0's precise rating is for the CCRL testers to give.
 
-| Anchor | Version | Games | Wins - Losses - Draws | Score | Elo vs anchor | Gain |
-|---|---|---|---|---|---|---|
-| <ANCHOR 1> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
-| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 2> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
-| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 3> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
-| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 4> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
-| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 5> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
-| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
-| <ANCHOR 6> | 2027.1.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | <GAIN ± ERROR> |
-| | 2026.11.0 | 500 | <W - L - D> | <SCORE> | <ELO ± ERROR> | |
+| Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score |
+|---|---|---|---|---|---|
+| <ANCHOR 1> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
+| <ANCHOR 2> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
+| <ANCHOR 3> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
+| <ANCHOR 4> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
+| <ANCHOR 5> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
+| <ANCHOR 6> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
 
 How it was measured:
 
@@ -66,13 +68,14 @@ How it was measured:
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
   <GAMES AT ONCE> games at once, each pair on its own physical core, every pairing's games
   interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
-- **The gain:** each match's score turned into an Elo difference against its anchor, and each
-  anchor's gain the difference between the two versions' figures; the six gains combined weighted
-  by the inverse of their variance.
-- **Why double:** both versions faced the same anchors under the same conditions, so the anchors'
-  own ratings drop out of the gain, and so does what the matches share (the machine, the book, the
-  load). A match between the two versions alone would overstate their gap.
-- **The margins:** 95%, counting the gain's statistical error and 2026.11.0's own CCRL error.
+- **The ratings:** every game of both versions rated in one fit by
+  [Ordo](https://github.com/michiguel/Ordo) 1.2.6, each anchor a prior at its CCRL 40/15 rating
+  and error on the list of <YYYYMMDD>, White's advantage and the draw rate fitted
+  (`-y anchors.csv -W -D -s 1000`).
+- **Why double:** both versions faced the same anchors under the same conditions, so their gain is
+  free of what the matches share (the machine, the book, the load). A match between the two
+  versions alone would overstate their gap.
+- **The margins:** 95%, from 1,000 simulations, counting the anchors' own CCRL errors.
 
 ## Running Fattorini
 
