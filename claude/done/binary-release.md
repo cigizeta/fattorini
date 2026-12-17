@@ -36,7 +36,8 @@ the static C runtime, the notices, debugging while private.
    a broken one's draft deleted; `v0.1.0` tagged on the candidate that worked. A tag seen by anyone
    is never moved nor reused.
 9. **Only the `.exe` is uploaded** (the developer, 2026-11-06), not the network. The notes and any
-   accompanying text need a design of their own (below).
+   accompanying text need a design of their own (below). **Amended 2026-12-09:** the book's PDF and
+   EPUB are uploaded beside it, three files in all, rendered at the tag (release-book-and-site.md).
 
 10. **Superseded (the developer, 2026-11-11):** Stockfish's Skill Level is a poor anchor, a
     handicapped search rather than an engine of a known strength, and appears nowhere in the

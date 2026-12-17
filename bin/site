@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Renders docs/ with Quarto: the site into docs/_site/ (the `website` profile), then the EPUB and
 # the PDF into docs/_book/ (the `book` profile, the PDF by Typst, never LaTeX). Nothing rendered is
-# committed; GitHub Pages gets the site from the `site` workflow on every push to main. Needs Quarto
-# on the PATH (`winget install Posit.Quarto`). `--site` renders the site alone.
+# committed; GitHub Pages gets the site from the `site` workflow when a release is published, and
+# `arena release` renders the book itself (`--book`) to upload it with the `.exe`. Needs Quarto on
+# the PATH (`winget install Posit.Quarto`). `--site` renders the site alone, `--book` the book alone.
 set -euo pipefail
+
+case "${1:-}" in
+    "") site=1; book=1 ;;
+    --site) site=1; book=0 ;;
+    --book) site=0; book=1 ;;
+    *)
+        echo "usage: bin/site [--site | --book]" >&2
+        exit 2
+        ;;
+esac
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -23,8 +34,10 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-quarto render docs --profile website -M "version:$VERSION"
-if [ "${1:-}" != "--site" ]; then
+if [ "$site" = 1 ]; then
+    quarto render docs --profile website -M "version:$VERSION"
+fi
+if [ "$book" = 1 ]; then
     # The EPUB's cover, a PNG rendered from logo/cover.svg (docs/cover.typ), never committed; the
     # version drawn over it.
     quarto typst compile docs/cover.typ docs/logo/cover.png --ppi 72 --input "version=$VERSION"

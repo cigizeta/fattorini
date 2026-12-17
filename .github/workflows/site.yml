@@ -1,11 +1,15 @@
-# The site: on every push to main, docs/ rendered by Quarto through bin/site (the site alone, not
-# the EPUB nor the PDF) and deployed to GitHub Pages. Nothing rendered is committed: the Markdown is
-# the only source of truth. On Windows, the project's only platform.
+# The site: docs/ rendered by Quarto through bin/site (the site alone, not the EPUB nor the PDF) and
+# deployed to GitHub Pages when a release is published, never on a push: the site changes only at a
+# release, so what a reader finds online is what the released engine is. It is built from the
+# release's tag, as `arena release` builds the PDF and the EPUB. A candidate is a draft, which
+# publishes nothing; a pre-release, never made, is skipped all the same. A manual run redeploys the
+# latest published release's tag, never the branch it was started from. Nothing rendered is
+# committed: the Markdown is the only source of truth. On Windows, the project's only platform.
 name: site
 
 on:
-  push:
-    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -13,16 +17,32 @@ permissions:
   pages: write
   id-token: write
 
-# One deploy at a time; a newer push waits rather than cancelling one under way.
+# One deploy at a time; a newer one waits rather than cancelling one under way.
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
   build:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: windows-latest
     steps:
+      - name: The tag to build
+        id: tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+              tag="$RELEASE_TAG"
+          else
+              tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
       - uses: quarto-dev/quarto-actions/setup@v2
       - name: Render
         shell: bash

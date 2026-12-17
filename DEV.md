@@ -489,13 +489,17 @@ Actions" in the repository's settings.
 ## Releases
 
 A release is a snapshot built at a tag: the C runtime static, the third-party notices embedded
-(`fattorini licenses`), uploaded to GitHub as a draft. Only the `.exe` is uploaded; the release's
-text is `RELEASE-NOTES.md`, passed as it is. Once, on the machine that releases: `cargo install
-cargo-about --locked --features cli` (without `cli`, 0.9.3 installs no binary), GitHub's `gh` installed, and `gh auth login`.
+(`fattorini licenses`), uploaded to GitHub as a draft. Three files are uploaded: the `.exe`, and the
+book's PDF and EPUB, which `arena release` renders at the tag (`bin/site --book`), each named by the
+tag. The release's text is `RELEASE-NOTES.md`, passed as it is. The site is deployed by the `site`
+workflow when the draft is published, from the release's tag, never on a push. Once, on the machine
+that releases: `cargo install cargo-about --locked --features cli` (without `cli`, 0.9.3 installs no
+binary), Quarto (`winget install Posit.Quarto`), GitHub's `gh` installed, and `gh auth login`.
 
 1. The version in `Cargo.toml`'s `[workspace.package]`, CalVer `YYYY.M.N`: the year, the month
    without a leading zero, N counting that month's releases from 0 (`2026.11.0`, then `2026.11.1`,
-   then `2026.12.0`). `arena release` refuses a version not of the current UTC month.
+   then `2026.12.0`). `arena release` refuses a version not of the current UTC month; a dry run
+   only warns.
 2. The CCRL Blitz estimate, if the network or the search changed: a full match against each CCRL
    anchor at CCRL Blitz scaled to the machine, 400 games each, all played, both sides with the
    Syzygy tables:
@@ -512,8 +516,9 @@ cargo-about --locked --features cli` (without `cli`, 0.9.3 installs no binary), 
 5. `./bin/arena release <player>@search-time-tuned --dry-run` once, then without `--dry-run`. Every check runs
    before the upload: the version's month, HEAD at the tag, the tree clean, the tag matching the version, the notes
    naming it, no release of the tag yet, the `.exe` free of `VCRUNTIME140.dll`, its `about` and
-   `bench`.
-6. Read the draft on GitHub, then publish it there. A candidate that proves broken: delete its draft
+   `bench`, the book's PDF and EPUB rendered and not empty. The dry run prints the three files'
+   paths: read the PDF and the EPUB there.
+6. Read the draft on GitHub (the notes, three files), then publish it there; the site follows. A candidate that proves broken: delete its draft
    and tag the next candidate, never moving a tag anyone has seen.
 7. Once published, the version moved on at once to the month's next (`2026.11.0` released, then
    `2026.11.1`), so every later build, named `Fattorini <version>-dev`, never reads as a build from

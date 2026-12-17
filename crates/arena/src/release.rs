@@ -4,24 +4,32 @@
 //! A release is a snapshot's build (`snapshot::build_embedded`, the snapshot's rule) made at a tag,
 //! with three differences: the description says the tag where a snapshot says the commit; the C
 //! runtime is linked statically, so no Visual C++ Redistributable is needed where it runs; and the
-//! third-party notices are embedded, `fattorini licenses` printing them. Only the `.exe` is
-//! uploaded; the release's text is `RELEASE-NOTES.md`, committed before the tag and passed as it is.
+//! third-party notices are embedded, `fattorini licenses` printing them. Three files are uploaded:
+//! the `.exe`, and the book's PDF and EPUB, rendered here at the tag by `bin/site --book` (never
+//! picked up from an earlier render), each named by the tag as the `.exe` is. The release's text is
+//! `RELEASE-NOTES.md`, committed before the tag and passed as it is. The site is not deployed here:
+//! the `site` workflow deploys it when the draft is published.
+//!
+//! `bin/site` is Bash, run through the Git Bash that `bin/arena` names in `FATTORINI_BASH`: given a
+//! bare `bash`, `Command` searches System32 before the PATH, and may start WSL's bash there instead.
 //!
 //! The version is CalVer, `YYYY.M.N`: the year, the month without a leading zero (Cargo refuses
-//! one), and N counting that month's releases from 0. It must be the current UTC month's, dry run
-//! included, so a release prepared in one month and published in the next cannot carry the old one.
+//! one), and N counting that month's releases from 0. It must be the current UTC month's, so a
+//! release prepared in one month and published in the next cannot carry the old one. A dry run only
+//! warns, so the release can be tried before the month it is for.
 //!
 //! Every check comes before the upload, each refusal saying why: the player; the version's month;
 //! HEAD exactly at a tag,
 //! the tree unmodified, the tag `v<version>` or a candidate `v<version>-rc.<n>` of the workspace's
 //! version (so `id name` and the tag never disagree), the notes naming that version (so a release
-//! never carries the previous one's); `cargo about` and `gh` there, no release of the tag yet; then
-//! the build, the `.exe` importing no `VCRUNTIME140.dll`, its `about` saying the description and its
-//! `bench` passing. `gh release create --verify-tag` refuses a tag not yet pushed, rather than
+//! never carries the previous one's); `cargo about`, Quarto and `gh` there, no release of the tag
+//! yet; then the build, the `.exe` importing no `VCRUNTIME140.dll`, its `about` saying the
+//! description and its `bench` passing; then the book, the PDF and the EPUB each there and not empty. `gh release create --verify-tag` refuses a tag not yet pushed, rather than
 //! creating one from the default branch. A tag seen by anyone is never moved nor reused: a broken
 //! candidate's draft is deleted and the next candidate tagged.
 //!
-//! `--dry-run` builds and checks everything it can with no tag and no upload, as `v0.0.0-dry-run`.
+//! `--dry-run` builds, renders and checks everything it can with no tag and no upload, as
+//! `v0.0.0-dry-run`, and prints the three files' paths, to be read before any tag.
 
 use std::process;
 
@@ -37,6 +45,13 @@ const NOTES: &str = "RELEASE-NOTES.md";
 
 /// What a dry run calls itself, in place of a tag.
 const DRY_RUN_TAG: &str = "v0.0.0-dry-run";
+
+/// Where `bin/site --book` writes the book, its stem `output-file` in `docs/_quarto-book.yml`.
+const BOOK_PDF: &str = "docs/_book/fattorini.pdf";
+const BOOK_EPUB: &str = "docs/_book/fattorini.epub";
+
+/// The Git Bash that `bin/arena` exports, as a Windows path.
+const BASH_VARIABLE: &str = "FATTORINI_BASH";
 
 /// The version every crate of the workspace shares (`[workspace.package]`), the engine's `id name`.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -67,7 +82,12 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
 
     // 2. The version's month, then the tag and the notes.
     let now = time::OffsetDateTime::now_utc();
-    check_month(VERSION, now.year(), u8::from(now.month()))?;
+    if let Err(message) = check_month(VERSION, now.year(), u8::from(now.month())) {
+        if !dry_run {
+            return Err(message);
+        }
+        eprintln!("warning, a real release would stop here: {message}");
+    }
     let notes = std::fs::read_to_string(NOTES).map_err(|error| format!("{NOTES}: {error}"))?;
     let tag = if dry_run {
         DRY_RUN_TAG.to_string()
@@ -86,6 +106,9 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
 
     // 3. The tools, and no release of the tag yet.
     output("cargo", &["about", "--version"]).map_err(|error| format!("cargo-about is needed for the notices: {error}"))?;
+    output("quarto", &["--version"]).map_err(|error| format!("Quarto is needed for the book (winget install Posit.Quarto): {error}"))?;
+    let bash = std::env::var(BASH_VARIABLE)
+        .map_err(|_| format!("{BASH_VARIABLE} is unset: run the arena through bin/arena, which names its Git Bash there"))?;
     if !dry_run {
         output("gh", &["--version"]).map_err(|error| format!("gh is needed for the upload: {error}"))?;
         if output("gh", &["release", "view", &tag]).is_ok() {
@@ -134,14 +157,41 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
     let bench = output(&exe, &["bench"])?;
     println!("{bench}");
 
-    // 7. The draft.
+    // 7. The book, rendered here at the tag. The previous render's files go first, so a render that
+    // fails to write them can never leave older ones to be copied.
+    for book in [BOOK_PDF, BOOK_EPUB] {
+        match std::fs::remove_file(book) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("failed to remove the previous {book}: {error}")),
+        }
+    }
+    println!("rendering the book: bin/site --book");
+    let status = process::Command::new(&bash)
+        .args(["bin/site", "--book"])
+        .status()
+        .map_err(|error| format!("failed to run {bash}: {error}"))?;
+    if !status.success() {
+        return Err(format!("bin/site --book failed ({status}): no draft made"));
+    }
+    let pdf = format!("{RELEASE_TARGET_DIR}/{stem}.pdf");
+    let epub = format!("{RELEASE_TARGET_DIR}/{stem}.epub");
+    for (from, to) in [(BOOK_PDF, &pdf), (BOOK_EPUB, &epub)] {
+        let size = std::fs::metadata(from).map_err(|error| format!("{from}, not rendered: {error}"))?.len();
+        if size == 0 {
+            return Err(format!("{from} is empty: no draft made"));
+        }
+        std::fs::copy(from, to).map_err(|error| format!("failed to copy {from} to {to}: {error}"))?;
+    }
+
+    // 8. The draft.
     if dry_run {
-        println!("dry run passed: {exe}, not uploaded");
+        println!("dry run passed, nothing uploaded; read them before any tag:\n  {exe}\n  {pdf}\n  {epub}");
         return Ok(());
     }
     let title = format!("Fattorini {tag}");
     let status = process::Command::new("gh")
-        .args(["release", "create", &tag, &exe, "--draft", "--verify-tag", "--title", &title, "--notes-file", NOTES])
+        .args(["release", "create", &tag, &exe, &pdf, &epub, "--draft", "--verify-tag", "--title", &title, "--notes-file", NOTES])
         .status()
         .map_err(|error| format!("failed to run gh: {error}"))?;
     if !status.success() {
