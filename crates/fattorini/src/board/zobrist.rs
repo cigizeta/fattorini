@@ -55,12 +55,10 @@ const PIECE_SQUARE: [[u64; 64]; 12] = {
 /// rights one at a time rather than by comparing whole before/after snapshots.
 const CASTLING: [u64; 4] = fill(0x9E37_79B9_7F4A_7C16);
 
-/// One random value per square, XORed in whenever `en_passant_square` is `Some` --
-/// unconditionally, regardless of whether an en passant capture is actually legal for the
-/// side to move right now. Checking legality (an enemy pawn actually positioned to capture,
-/// and not pinned) would be real extra work for a case that's vanishingly rare in practice,
-/// and being imprecise here can only ever cause a missed repetition, never a false one -- a
-/// safe direction to be wrong in, if it's wrong at all.
+/// One random value per square, XORed in whenever `en_passant_square` is `Some`. The board
+/// records that square only when a legal en passant capture onto it exists (`make_move`), so
+/// the hash counts it exactly when it changes the moves possible, and two positions the rules
+/// call the same share a hash.
 const EN_PASSANT: [u64; 64] = fill(0x9E37_79B9_7F4A_7C17);
 
 /// One random value, XORed in whenever it's Black's turn to move -- in effect, toggled once

@@ -88,9 +88,10 @@ pub(crate) fn play_game_pgn(
 /// adjudication of any kind (developer decision, 2026-09-22). A dead position
 /// (`is_insufficient_material`) is a draw by the rules, not an adjudication. The one deliberate
 /// deviation from the real rules: twofold repetition ends the game a draw, not threefold -- checked
-/// below via `ancestor_hashes`. `None` means `stop_requested` tripped before the game finished -- the
-/// caller drops it entirely. No hard ply cap: the fifty-move rule (checked unconditionally below)
-/// already guarantees this loop terminates on its own.
+/// below via `ancestor_positions`, the hashes confirmed by the positions themselves. `None` means
+/// `stop_requested` tripped before the game finished -- the caller drops it entirely. No hard ply
+/// cap: the fifty-move rule (checked unconditionally below) already guarantees this loop terminates
+/// on its own.
 ///
 /// `tt` is the game's one table, both sides' searches alike. `parameters`, when given, replace the
 /// network's own tuning in every search.
@@ -102,6 +103,9 @@ fn play_one_game(
     let (mut board, _fullmove_number) =
         Board::from_fen(starting_fen).unwrap_or_else(|error| panic!("opening book gave an invalid FEN {starting_fen:?}: {error:?}"));
     let mut ancestor_hashes = vec![board.hash()];
+    // The positions themselves, beside their hashes: a repetition ends the game only once the
+    // positions confirm what the hashes suggest (`Board::repetition_count`).
+    let mut ancestor_positions = vec![board];
     let mut moves: Vec<MoveAnnotation> = Vec::new();
     let mut ply: u32 = 0;
 
@@ -129,7 +133,7 @@ fn play_one_game(
         if board.halfmove_clock() >= 100 {
             return Some(SelfPlayGame { result: 0.5, termination: Termination::FiftyMoveRule, moves });
         }
-        if ancestor_hashes.iter().filter(|&&hash| hash == board.hash()).count() >= 2 {
+        if board.repetition_count(&ancestor_positions) >= 2 {
             return Some(SelfPlayGame { result: 0.5, termination: Termination::Repetition, moves });
         }
         if stop_requested.load(Ordering::SeqCst) {
@@ -186,6 +190,7 @@ fn play_one_game(
         });
         board.make_move(mv);
         ancestor_hashes.push(board.hash());
+        ancestor_positions.push(board);
         ply += 1;
     }
 }

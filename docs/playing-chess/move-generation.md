@@ -153,7 +153,7 @@ Together the two parts hold every pseudo-legal move exactly once. The quiet move
 
 ## Legal moves
 
-A pseudo-legal move is legal if it does not leave the side's own king in check. The simplest test plays the move, asks whether that king is attacked, and takes the move back. `position.make_move(move)` plays a move, and `position.unmake_move(move)` takes it back; the next chapter, on making moves, explains both.
+A pseudo-legal move is legal if it does not leave the side's own king in check. The simplest test plays the move, asks whether that king is attacked, and takes the move back. `position.make_move(move)` plays a move, and `position.unmake_move(move)` takes it back; the chapter on making moves explains both.
 
 The names `own` and `enemy` follow the side to move, and playing a move changes the side to move. Suppose White moves. Before the move, White's pieces are `position.own`; after it, Black is to move, and the same white pieces are `position.enemies`, White's king `position.enemy_pieces(KING)`. The black pieces, which may now attack that king, are `position.own`. So after the move, the code finds the mover's king among the enemy pieces, and its attackers among the own pieces:
 

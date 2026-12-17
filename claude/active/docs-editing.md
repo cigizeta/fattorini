@@ -83,6 +83,10 @@ the developer's own.
   Counts are in plies, except those chess itself defines in pairs (move numbers, the fifty-move
   rule), named as chess names them. The Search part makes this clear to the reader, where depth
   first appears.
+- **The en passant square** (the developer, 2026-12-17): a position has one only when a legal en
+  passant capture can be made on it, as the rules of chess see it, never merely after a double
+  step, as FEN records it. The board representation chapter states it as an invariant among the
+  five facts, and the difference from FEN at FEN; later chapters assume it without restating it.
 - **Payoff and expected score** (the developer, 2026-12-10), each from its own literature: a
   game's payoff is +1, 0, or -1 for a side (game theory, zero-sum); the expected payoff runs from
   -1 to 1 (Lc0's Q is one); the expected score runs from 0 to 1, as Elo uses it, and equals

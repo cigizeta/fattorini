@@ -37,8 +37,8 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 - [Attacks](playing-chess/attacks.md)
 - [Sliding attacks](playing-chess/sliding-attacks.md)
 - [Move generation](playing-chess/move-generation.md)
-- [Making and unmaking moves](playing-chess/making-moves.md)
 - [Zobrist hashing](playing-chess/zobrist-hashing.md)
+- [Making and unmaking moves](playing-chess/making-moves.md)
 - [Perft](playing-chess/perft.md)
 - [The Universal Chess Interface](playing-chess/uci.md)
 

@@ -192,6 +192,7 @@ impl Board {
             hash: 0,
             correction_keys: [0; 3],
         };
+        board.drop_unusable_en_passant_square();
         board.hash = zobrist::compute(&board);
         board.correction_keys = zobrist::compute_correction_keys(&board);
 

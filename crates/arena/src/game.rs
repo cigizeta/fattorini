@@ -198,6 +198,9 @@ pub fn play_one_game(
     let (mut board, mut fullmove_number) =
         Board::from_fen(starting_fen).unwrap_or_else(|error| panic!("opening book gave an invalid FEN {starting_fen:?}: {error:?}"));
     let mut ancestor_hashes = vec![board.hash()];
+    // The positions themselves, beside their hashes: a repetition ends the game only once the
+    // positions confirm what the hashes suggest (`Board::repetition_count`).
+    let mut ancestor_positions = vec![board];
     let mut moves_uci: Vec<String> = Vec::new();
     let mut annotations: Vec<MoveAnnotation> = Vec::new();
     // `None` under a fixed depth: there is no clock to run, so there is also no time forfeit and
@@ -242,7 +245,7 @@ pub fn play_one_game(
         // Threefold, the real rule -- unlike self-play's own deliberate twofold deviation
         // (`self_play.rs`'s own doc comment covers why), tournaments follow the rules of chess
         // strictly, so this stays untouched.
-        if ancestor_hashes.iter().filter(|&&hash| hash == board.hash()).count() >= 3 {
+        if board.repetition_count(&ancestor_positions) >= 3 {
             break PlyOutcome::Decided(GameOutcome { result: 0.5, termination: Termination::Repetition, ply_count: ply, moves: annotations });
         }
         if let Some(result) = early_stop.and_then(|tablebase| {
@@ -345,6 +348,7 @@ pub fn play_one_game(
         moves_uci.push(mv_uci);
         board.make_move(mv);
         ancestor_hashes.push(board.hash());
+        ancestor_positions.push(board);
         ply += 1;
 
         if early_stop.is_some() {

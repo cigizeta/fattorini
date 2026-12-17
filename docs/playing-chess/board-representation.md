@@ -10,11 +10,11 @@ The pieces alone do not make a position. Two boards with the same pieces on the 
 
 - **The side to move.**
 - **The castling rights:** whether each side may still [castle](https://en.wikipedia.org/wiki/Castling) kingside and queenside. A right is lost for good once the king or that rook moves, even if it returns to its square.
-- **The en passant square:** after a pawn advances two squares, the square it passed over, where an enemy pawn may capture it [en passant](https://en.wikipedia.org/wiki/En_passant) on the very next move, and only then.
+- **The en passant square:** after a pawn advances two squares, the square it passed over, where an enemy pawn may capture it [en passant](https://en.wikipedia.org/wiki/En_passant) on the very next move, and only then. The position records the square only when such a capture is legal, and otherwise records none; the rest of the book assumes it.
 - **The halfmove clock:** the plies since the last capture or pawn move. Under the [fifty-move rule](https://en.wikipedia.org/wiki/Fifty-move_rule), a game is drawn once fifty moves by each side, 100 plies, pass with neither.
 - **The fullmove number:** the move number of the game, which starts at 1 and grows after each move by Black. It changes no legal move and no evaluation, and only text formats carry it.
 
-Repetitions need one fact more: the positions that came before. A position cannot tell whether it has occurred before, so the engine keeps that history beside it, as the chapter on terminal positions requires.
+[Repetitions](https://en.wikipedia.org/wiki/Threefold_repetition) need one fact more: the positions that came before. A position cannot tell whether it has occurred before, so the engine keeps that history beside it, as the chapter on terminal positions requires.
 
 ## Squares
 
@@ -119,7 +119,7 @@ Its six fields, separated by spaces, are the six parts of a position:
 1. **The pieces,** rank by rank from the eighth down to the first, each rank from the a-file to the h-file, ranks separated by slashes. A letter is a piece, uppercase for White and lowercase for Black: K, Q, R, B, N, and P for the king, the queen, the rook, the bishop, the knight, and the pawn. A digit stands for that many consecutive empty squares: 8 is a whole empty rank, as on the third to sixth ranks of the starting position, and 4P3 is a rank whose only piece is a white pawn on the e-file.
 2. **The side to move:** w or b.
 3. **The castling rights:** K and Q for White's kingside and queenside, k and q for Black's, or - for none.
-4. **The en passant square,** such as e3, or - for none.
+4. **The en passant square,** such as e3, or - for none. FEN records it after every double step, whether or not an enemy pawn can capture there; the rules of chess, which decide when two positions are the same, care only when a legal capture can be made. An engine that reads a FEN therefore drops an en passant square that no legal capture can use.
 5. **The halfmove clock.**
 6. **The fullmove number.**
 

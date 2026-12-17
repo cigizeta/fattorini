@@ -8204,12 +8204,15 @@ mod tests {
     /// cutoffs (2026-11-16): a few nodes more or less per position, every score and move the same.
     /// Re-recorded when the correction history took a fine grain (`CORRECTION_GRAIN`, 2026-11-28):
     /// 15,897 nodes in all against 16,885; the first position's move from g1f3 to e2e4, the
-    /// other moves the same.
+    /// other moves the same. Re-recorded when the board began recording an en passant square only
+    /// for a legal capture (2026-12-17), which changes the hash after some double pushes: 4,703
+    /// nodes against 4,704 in the second position, 4,797 against 4,824 in the fourth, every score
+    /// and move the same.
     const FIXED_SEARCH_EXPECTED: &[(u64, i32, &str)] = &[
         (1193, 9, "Some(Move { from: E2, to: E4, promotion: None, kind: DoublePawnPush })"),
-        (4704, -37, "Some(Move { from: E2, to: A6, promotion: None, kind: Quiet })"),
+        (4703, -37, "Some(Move { from: E2, to: A6, promotion: None, kind: Quiet })"),
         (3131, 46, "Some(Move { from: F5, to: D3, promotion: None, kind: Quiet })"),
-        (4824, -36, "Some(Move { from: H2, to: H3, promotion: None, kind: Quiet })"),
+        (4797, -36, "Some(Move { from: H2, to: H3, promotion: None, kind: Quiet })"),
         (814, -79, "Some(Move { from: E4, to: D6, promotion: None, kind: Quiet })"),
         (1231, 76, "Some(Move { from: B4, to: F4, promotion: None, kind: Quiet })"),
     ];
