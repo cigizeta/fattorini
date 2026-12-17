@@ -84,6 +84,11 @@ slower PGO build is a printed warning, not a refusal; unequal nodes still refuse
 fault). `--profile` is removed, since the shipped `.exe` depends on no profile; the fingerprint is
 still printed. Worth trying again after the search rewrite, if its code is branchier.
 
+**If PGO wins one day (the developer, 2026-12-17):** the release ships the PGO build, and fails if
+it is slower. `SHIP_PGO` in `release.rs` holds the decision, false today; set true, the PGO build
+is the uploaded `fattorini-<tag>.exe`, a slower one refuses, and the release on main must print
+the passing candidate's fingerprint (checked by eye, or `--profile` brought back).
+
 ## To check while implementing (settled 2026-12-17, see Verdict)
 
 - That `-Cprofile-generate` links with `+crt-static` on MSVC (the profiler runtime is linked in).

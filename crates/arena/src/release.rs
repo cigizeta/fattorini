@@ -6,12 +6,13 @@
 //! runtime is linked statically, so no Visual C++ Redistributable is needed where it runs; and the
 //! third-party notices are embedded, `fattorini licenses` printing them.
 //!
-//! PGO is measured at every release, never shipped (2026-12-17: about -0.6% on 2027.1.0's engine,
-//! whose hot paths are SIMD kernels bound by memory). Beside the plain build, the one uploaded, an
-//! instrumented build's `bench` counts the hot paths, and a third build is optimized from those
-//! counts. That build must count the plain one's `bench` nodes, or the release is refused: PGO
-//! changes speed, never the search. Its speed, the best of three runs each on an idle machine, is
-//! printed against the plain one's, with a warning when slower. The profile is never stored; its
+//! PGO is measured at every release, and shipped only when `SHIP_PGO` says so: not yet
+//! (2026-12-17: about -0.6% on 2027.1.0's engine, whose hot paths are SIMD kernels bound by memory).
+//! Beside the plain build, an instrumented build's `bench` counts the hot paths, and a third build
+//! is optimized from those counts. That build must count the plain one's `bench` nodes, or the
+//! release is refused: PGO changes speed, never the search. Their speeds, the best of three runs
+//! each on an idle machine, are printed; a slower PGO build refuses the release if it ships, and
+//! warns otherwise. The profile is never stored; its
 //! fingerprint, a SHA-256 of the counts as text, is printed, stable across builds of one source.
 //!
 //! Three files are uploaded:
@@ -68,7 +69,7 @@ const BASH_VARIABLE: &str = "FATTORINI_BASH";
 /// The version every crate of the workspace shares (`[workspace.package]`), the engine's `id name`.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The plain build, the one uploaded. Each build has its own directory, their flags differing, so
+/// The plain build, uploaded unless `SHIP_PGO`. Each build has its own directory, their flags differing, so
 /// none makes another rebuild everything on the next run.
 const PLAIN_TARGET_DIR: &str = "target/release-plain";
 
@@ -76,8 +77,13 @@ const PLAIN_TARGET_DIR: &str = "target/release-plain";
 const PGO_GENERATE_TARGET_DIR: &str = "target/release-pgo-generate";
 const PROFRAW_DIR: &str = "target/release-pgo-generate/profraw";
 
-/// The build optimized from the counts, measured against the plain one and never uploaded.
+/// The build optimized from the counts, measured against the plain one, uploaded if `SHIP_PGO`.
 const PGO_TARGET_DIR: &str = "target/release-pgo";
+
+/// Whether the PGO build ships, the developer's decision for a release (2026-12-17): false while
+/// PGO gains nothing (about -0.6% on 2027.1.0's engine). False: the plain build ships, a slower PGO
+/// build warns. True: the PGO build ships, and a slower one refuses the release.
+const SHIP_PGO: bool = false;
 
 /// How many times each `.exe` benches for the speed check, alternating, the best of each compared.
 const SPEED_RUNS: usize = 3;
@@ -157,7 +163,13 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
     // parameter files are removed after the last.
     let stem = format!("fattorini-{tag}");
     let exe = format!("{RELEASE_TARGET_DIR}/{stem}.exe");
-    let pgo_exe = format!("{RELEASE_TARGET_DIR}/{stem}-pgo.exe");
+    // The one shipped is `exe`; the other keeps a suffix, measured only.
+    let (plain_exe, pgo_exe) = if SHIP_PGO {
+        (format!("{RELEASE_TARGET_DIR}/{stem}-plain.exe"), exe.clone())
+    } else {
+        (exe.clone(), format!("{RELEASE_TARGET_DIR}/{stem}-pgo.exe"))
+    };
+    let measured_only = if SHIP_PGO { &plain_exe } else { &pgo_exe };
     let generate_exe = format!("{PGO_GENERATE_TARGET_DIR}/fattorini-pgo-generate.exe");
     let profdata = format!("{RELEASE_TARGET_DIR}/{stem}.profdata");
     let files = snapshot::parameter_files(entry.parameters, entry.time, RELEASE_TARGET_DIR, &stem)?;
@@ -175,20 +187,20 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
         };
         snapshot::build_embedded(&build, out)
     };
-    let built = build(PLAIN_TARGET_DIR, Pgo::None, &exe)
+    let built = build(PLAIN_TARGET_DIR, Pgo::None, &plain_exe)
         .and_then(|()| build(PGO_GENERATE_TARGET_DIR, Pgo::Generate(PROFRAW_DIR), &generate_exe))
         .and_then(|()| take_profile(&generate_exe, &llvm_profdata, &profdata))
         .and_then(|()| build(PGO_TARGET_DIR, Pgo::Use(&profdata), &pgo_exe));
     files.remove();
     built?;
 
-    // 6. The profile's fingerprint, the counts as text hashed: printed only while PGO does not ship.
-    // Should it ship one day, a release on main would check it against the candidate's, proving the
-    // same counts and so the same engine (`bench` is deterministic: same source, same counts).
+    // 6. The profile's fingerprint, the counts as text hashed. `bench` is deterministic, so the same
+    // source gives the same counts: with PGO shipped, the release on main must print the passing
+    // candidate's fingerprint, proving the same engine.
     let fingerprint = fingerprint(&llvm_profdata, &profdata, &format!("{RELEASE_TARGET_DIR}/{stem}.counts.txt"))?;
     println!("profile {fingerprint}");
 
-    // 7. The checks on the `.exe` itself, then the PGO build's nodes and speed against it.
+    // 7. The checks on the `.exe` shipped, then the two builds' nodes and speeds.
     let bytes = std::fs::read(&exe).map_err(|error| format!("{exe}: {error}"))?;
     if imports_dynamic_runtime(&bytes) {
         return Err(format!("{exe} imports VCRUNTIME140.dll: the C runtime is not static"));
@@ -230,7 +242,7 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
     // 9. The draft.
     if dry_run {
         println!(
-            "dry run passed, nothing uploaded; read them before any tag:\n  {exe}\n  {pdf}\n  {epub}\nnever uploaded: {pgo_exe}, the build with PGO, measured only\nprofile {fingerprint}"
+            "dry run passed, nothing uploaded; read them before any tag:\n  {exe}\n  {pdf}\n  {epub}\nnever uploaded: {measured_only}, measured only\nprofile {fingerprint}"
         );
         return Ok(());
     }
@@ -312,9 +324,8 @@ fn certutil_hash(output: &str) -> Option<String> {
 
 /// Benches the plain and the PGO `.exe`, alternating, `SPEED_RUNS` times each. Every run must count
 /// the same nodes: PGO changes speed, never the search, so a difference is a fault of the compiler
-/// and refuses the release. A PGO build slower than the plain one is reported loudly, not refused:
-/// it is measured, never uploaded (2026-12-17: about -0.6% on 2027.1.0's engine, so the plain build
-/// ships).
+/// and refuses the release. A PGO build slower than the plain one refuses the release if it ships
+/// (`SHIP_PGO`), and is reported loudly otherwise.
 fn compare_speed(plain_exe: &str, pgo_exe: &str) -> Result<(), String> {
     let mut nodes = None;
     let (mut plain_best, mut pgo_best) = (0, 0);
@@ -333,10 +344,15 @@ fn compare_speed(plain_exe: &str, pgo_exe: &str) -> Result<(), String> {
     }
     let gain = (pgo_best as f64 / plain_best.max(1) as f64 - 1.0) * 100.0;
     println!("best of {SPEED_RUNS}: plain {plain_best} nps, PGO {pgo_best} nps, {gain:+.1}%");
-    if pgo_best < plain_best {
-        eprintln!("WARNING: the PGO build is slower than the plain one ({gain:+.1}%); the plain build ships, as always for now");
-    } else {
-        println!("PGO gains {gain:+.1}%: the plain build ships all the same, until PGO is decided for a release");
+    match (SHIP_PGO, pgo_best < plain_best) {
+        (true, true) => {
+            return Err(format!(
+                "the PGO build, the one shipped, is slower than the plain one ({gain:+.1}%): check the machine is idle (no build, training, self-play or replay), then look at the profile"
+            ));
+        }
+        (true, false) => println!("PGO gains {gain:+.1}%: the PGO build ships"),
+        (false, true) => eprintln!("WARNING: the PGO build is slower than the plain one ({gain:+.1}%); the plain build ships"),
+        (false, false) => println!("PGO gains {gain:+.1}%: the plain build ships all the same (SHIP_PGO is false)"),
     }
     Ok(())
 }

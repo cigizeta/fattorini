@@ -497,10 +497,12 @@ that releases: `cargo install cargo-about --locked --features cli` (without `cli
 binary), Quarto (`winget install Posit.Quarto`), `rustup component add llvm-tools` (for PGO),
 GitHub's `gh` installed, and `gh auth login`.
 
-The plain build ships; PGO is measured, never shipped (2026-12-17: no gain on this engine).
+The plain build ships; PGO is measured, and ships only when `SHIP_PGO` in `release.rs` is set to
+true, the developer's decision for a release (false since 2026-12-17: no gain on this engine). With
+it true, the PGO build ships and a slower one refuses the release.
 `arena release` also builds the engine instrumented (whose `bench` counts the hot paths) and
 optimized from those counts, refuses the release if that build's `bench` counts other nodes than
-the plain one's, and prints both speeds, with a warning when PGO is slower. So the machine must be
+the plain one's, and prints both speeds, with a warning when a PGO build not shipped is slower. So the machine must be
 idle (no build, training, self-play or replay).
 
 1. The version in `Cargo.toml`'s `[workspace.package]`, CalVer `YYYY.M.N`: the year, the month
