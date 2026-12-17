@@ -31,14 +31,35 @@ for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays,
 
 **B. On the working branch, no tag**
 
-6. **The code frozen:** a commit; from here, a change to the code means the trials and the
+6. **The code frozen:** a commit. **Done 2026-12-17 at `50f41e6`:** the snapshot
+   `fattorini-lc0-halfk-v1-g1-a1-search-time-tuned-20261217-1336.exe` (Drive's `data/snapshots/`),
+   its `about` naming `50f41e6`, no `-dirty`. From here, a change to the code means the trials and the
    gauntlet again; a change to text alone does not.
-7. **The cheap trials,** on a local build of that commit, the snapshot the gauntlet plays: the
-   release checks (release-checks.md), the GUI matrix, the Lichess soak. A fault is fixed on the
-   branch, from step 6.
+7. **The cheap trials,** on the snapshot of step 6, the one the gauntlet plays (settled, the
+   developer, 2026-12-17):
+   - **The release checks** (release-checks.md): its four cutechess-cli smoke tests, on any idle
+     machine plugged in with at least 8 physical cores (for the 8-thread check). PGNs in
+     `data/checks/2027.1.0/`, apart from 2026.11.0's, since `-pgnout` appends.
+     1. 8 threads against 1, 10+0.1, 20 games: **passed 2026-12-17**, every game ended by mate or a
+        drawing rule; 8 threads +5 -1 =14 (60%).
+     2. Repeating 40/20, 16 games: **passed 2026-12-17**, every game ended by mate or a drawing
+        rule (+1 -3 =12 between the two copies).
+     3. 100 ms a move, `timemargin=0`, 20 games: **passed 2026-12-17**, no move over 100 ms, every
+        game ended by mate or a drawing rule (+3 -3 =14).
+     4. 1+0.01, `timemargin=0`, 20 games: **passed 2026-12-17**, no game lost on time, every game
+        ended by mate or a drawing rule (+4 -5 =11).
+
+     **All four passed** (read from each match's summary of how every game ended).
+   - **No GUI matrix:** cutechess-cli without errors is enough. 2026.11.0 was played by CCRL testers
+     in their own GUIs without a reported fault.
+   - **The Lichess soak: one day without a fault** (no crash, disconnect, time forfeit or illegal
+     move in lichess-bot's log), lichess-bot's `config.yml` pointed at the snapshot.
+
+   A fault is fixed on the branch, from step 6.
 8. **The anchors chosen** from the CCRL 40/15 list of that day (The double gauntlet, below).
 9. **The double gauntlet,** the same build, on one idle machine plugged in. Its `bench` node
-   count recorded here: `<BENCH NODES>`; the release proves its `.exe` searches the same (step 13).
+   count recorded here: **4415727** (the snapshot of step 6, 2026-12-17; the release dry runs
+   counted the same); the release proves its `.exe` searches the same (step 13).
 10. **The README and RELEASE-NOTES:** what does not depend on the gauntlet first (the README's
     Inside, the released network named), then its figures; no `<...>` blank left; committed.
 
@@ -101,8 +122,8 @@ first (binary-release.md, decision 8, gives the tags and the drafts).
   soak on Lichess; then, **last**, the double gauntlet (below), just before the tag, so the anchors'
   CCRL ratings are the latest when the estimate is computed (the developer, 2026-12-09). A
   candidate changing the code before that point costs no gauntlet; one after it, a new one.
-- **To decide (the developer):** the soak's length (proposed: three days without a fault); the GUI
-  matrix's clocks and options (proposed: from ccrl-conditions.md, checked first).
+- **Decided (the developer, 2026-12-17):** a soak of one day without a fault; no GUI matrix,
+  cutechess-cli without errors being enough.
 
 ## The versions' match (the developer, 2026-12-05)
 
