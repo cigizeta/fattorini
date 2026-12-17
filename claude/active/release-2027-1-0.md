@@ -57,6 +57,26 @@ for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays,
 
    A fault is fixed on the branch, from step 6.
 8. **The anchors chosen** from the CCRL 40/15 list of that day (The double gauntlet, below).
+   **Chosen 2026-12-17** (the developer), from the complete list computed 2026-12-14, single CPU:
+   2026.11.0 at R = 3231 ± 54 (68 games), so with D about +230 the targets are 3202, 3260, 3317,
+   3375, 3432 and 3490.
+
+   **GitHub releases preferred (the developer, 2026-12-17):** each anchor is installed from its
+   author's GitHub release of that version, the Windows `.exe` among its assets.
+
+   | Target | Anchor | CCRL 40/15 | Games | GitHub release, Windows asset |
+   |---|---|---|---|---|
+   | 3202 | Simbelmyne 1.10.0 | 3192 ± 8 | 3,791 | `sroelants/simbelmyne` `v1.10.0`: `simbelmyne-v1.10.0-x86_64-v3.exe` |
+   | 3260 | Princhess 0.22.0 | 3251 ± 15 | 956 | `princesslana/princhess` `0.22.0`: `princhess.exe` |
+   | 3317 | RubiChess 1.9 | 3316 ± 12 | 1,530 | `Matthies/RubiChess` `1.9`: `RubiChess-1.9-AVX2.exe` (to confirm on the page) |
+   | 3375 | Ethereal 12.75 | 3375 ± 9 | 2,660 | `AndyGrant/Ethereal` `v12.75`: `Ethereal12.75-x64-popcnt-avx2.exe` |
+   | 3432 | Tucano 12.00 | 3432 ± 10 | 2,134 | `alcides-schulz/Tucano` `12.00`: `tucano.1200.zip`, Windows `.exe` inside |
+   | 3490 | Seer 2.6.0 | 3487 ± 7 | 3,741 | `connormcmonigle/seer-nnue` `v2.6.0`: `seer_v2.6_x64_avx2_popcnt.exe` |
+
+   First chosen, then replaced for want of a GitHub release: Dark Toga 1.1 (Patreon only),
+   Cadie 2.1 (a blog's attachments), Fire 7.1 (closed source, under a GPL dispute), SlowChess
+   Blitz 2.9 (the author's site). The six rows read again on the gauntlet's day. Installed only on
+   the gauntlet's machine.
 9. **The double gauntlet,** the same build, on one idle machine plugged in. Its `bench` node
    count recorded here: **4415727** (the snapshot of step 6, 2026-12-17; the release dry runs
    counted the same); the release proves its `.exe` searches the same (step 13).
