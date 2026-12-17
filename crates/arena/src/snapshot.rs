@@ -191,18 +191,56 @@ pub(crate) struct EmbeddedBuild<'a> {
     pub(crate) static_runtime: bool,
     /// A release's alone: its UCI name without `-dev` (`FATTORINI_RELEASE`).
     pub(crate) release: bool,
+    /// A release's alone: profile-guided optimization, its counts taken or used.
+    pub(crate) pgo: Pgo<'a>,
+}
+
+/// The pass of a profile-guided build.
+#[derive(Clone, Copy)]
+pub(crate) enum Pgo<'a> {
+    None,
+    /// Instrumented: the `.exe` writes its counts as it runs, into this directory.
+    Generate(&'a str),
+    /// Optimized from this merged `.profdata`.
+    Use(&'a str),
 }
 
 impl<'a> EmbeddedBuild<'a> {
     /// A snapshot's or a match's build: in `EMBEDDED_TARGET_DIR`, no notices, the runtime dynamic.
     pub(crate) fn plain(network: Option<&'a str>, parameters: &'a ParameterFiles, description: &'a str) -> EmbeddedBuild<'a> {
-        EmbeddedBuild { network, parameters, description, notices: None, target_dir: EMBEDDED_TARGET_DIR, static_runtime: false, release: false }
+        EmbeddedBuild {
+            network,
+            parameters,
+            description,
+            notices: None,
+            target_dir: EMBEDDED_TARGET_DIR,
+            static_runtime: false,
+            release: false,
+            pgo: Pgo::None,
+        }
     }
 }
 
-/// The flags of a build with the C runtime static. `RUSTFLAGS` replaces `.cargo/config.toml`'s
-/// `rustflags` rather than adding to them, so the CPU level is said again.
-const STATIC_RUSTFLAGS: &str = "-C target-cpu=x86-64-v3 -C target-feature=+crt-static";
+/// The `RUSTFLAGS` of a build, or none to keep `.cargo/config.toml`'s. `RUSTFLAGS` replaces the
+/// config's `rustflags` rather than adding to them, so the CPU level is said again. The paths are
+/// absolute: cargo runs rustc from each crate's directory.
+fn rustflags(static_runtime: bool, pgo: Pgo, absolute: impl Fn(&str) -> String) -> Option<String> {
+    if !static_runtime && matches!(pgo, Pgo::None) {
+        return None;
+    }
+    let mut flags = String::from("-C target-cpu=x86-64-v3");
+    if static_runtime {
+        flags.push_str(" -C target-feature=+crt-static");
+    }
+    match pgo {
+        Pgo::None => {}
+        Pgo::Generate(directory) => flags.push_str(&format!(" -C profile-generate={}", absolute(directory))),
+        // LLVM warns of a function changed since the counts were taken by default; only
+        // `--no-pgo-warn-mismatch` exists, to silence it, and it is never passed.
+        Pgo::Use(file) => flags.push_str(&format!(" -C profile-use={}", absolute(file))),
+    }
+    Some(flags)
+}
 
 /// Builds `fattorini` in release as `build` says, then copies the binary to `out`. cargo's own
 /// output goes to the terminal as it builds.
@@ -235,9 +273,12 @@ pub(crate) fn build_embedded(build: &EmbeddedBuild, out: &str) -> Result<(), Str
     } else {
         command.env_remove("FATTORINI_RELEASE");
     }
-    if build.static_runtime {
-        command.env("RUSTFLAGS", STATIC_RUSTFLAGS);
-    }
+    let absolute_text = |path: &str| std::path::absolute(path).map_or_else(|_| path.to_string(), |path| path.display().to_string());
+    match rustflags(build.static_runtime, build.pgo, absolute_text) {
+        Some(flags) => command.env("RUSTFLAGS", flags),
+        // Removed, not inherited: a shell's own RUSTFLAGS would replace the config's CPU level.
+        None => command.env_remove("RUSTFLAGS"),
+    };
     let status = command.status().map_err(|error| format!("failed to run cargo: {error}"))?;
     if !status.success() {
         return Err(format!("cargo build --release --bin fattorini failed ({status}): nothing written"));
@@ -250,6 +291,21 @@ pub(crate) fn build_embedded(build: &EmbeddedBuild, out: &str) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flags_say_the_cpu_level_whenever_they_replace_the_configs() {
+        let same = |path: &str| path.to_string();
+        assert_eq!(rustflags(false, Pgo::None, same), None);
+        assert_eq!(rustflags(true, Pgo::None, same).as_deref(), Some("-C target-cpu=x86-64-v3 -C target-feature=+crt-static"));
+        assert_eq!(
+            rustflags(true, Pgo::Generate("C:/p"), same).as_deref(),
+            Some("-C target-cpu=x86-64-v3 -C target-feature=+crt-static -C profile-generate=C:/p")
+        );
+        assert_eq!(
+            rustflags(false, Pgo::Use("C:/p.profdata"), same).as_deref(),
+            Some("-C target-cpu=x86-64-v3 -C profile-use=C:/p.profdata")
+        );
+    }
 
     #[test]
     fn a_description_says_the_player_the_commit_and_what_is_embedded() {

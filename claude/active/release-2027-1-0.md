@@ -20,12 +20,15 @@ The checklist to follow; the sections below give the reasons and the details.
    three files; `site.yml` deploying on a published release, from its tag; binary-release.md and
    DEV.md amended. Tested with `arena release --dry-run`. **Done 2026-12-17**
    (release-book-and-site-implementation.md); a dry run now only warns on the month.
-5. **PGO in `arena release`** (TODO.md, decided 2026-12-04): to design first. The release on main
-   is built with the candidate's own profile, so the two builds are the same engine.
+5. **PGO in `arena release`** (TODO.md, decided 2026-12-04): **done 2026-12-17, measured, not
+   shipped** (pgo-release.md): about -0.6% on this engine, so 2027.1.0 ships the plain build, and
+   every release measures PGO again.
 
 **B. The candidate, on the working branch**
 
-6. Commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
+6. **First, on the machine that releases (not the one step 5 was written on):**
+   `rustup component add llvm-tools`, for PGO (pgo-release.md); Quarto, `cargo about` and
+   `gh auth login` there too (DEV.md, "Releases"). Then commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
    a draft with the `.exe`, the PDF and the EPUB. The version's month check needs January: the
    tag and the draft wait for it (or the check is relaxed for candidates, to decide).
 7. **The cheap trials,** on the `.exe` downloaded from the draft: the release checks
@@ -34,7 +37,6 @@ The checklist to follow; the sections below give the reasons and the details.
 9. **The double gauntlet, last,** on the candidate's own `.exe`. A fix to the code anywhere in B
    makes `rc.2`, from step 6; a fix to text alone keeps what was played.
 10. **The README and RELEASE-NOTES filled** from the gauntlet: no `<...>` blank left; committed.
-
 **C. The release, on main**
 
 11. Squash-merge the branch into main; main changes only here.

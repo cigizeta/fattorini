@@ -132,9 +132,12 @@ opening moves.
 
 ## Before the next release
 
-- **PGO for the release binary** (decided 2026-12-04: at release time, not during the speed work,
-  where each A/B side would need its own profile). Optional before then: one trial build, to know
-  how much of the gap to Stockfish is the build.
+- **On the machine that releases, before the first candidate:** `rustup component add llvm-tools`
+  for PGO (pgo-release.md), and Quarto for the book. Claude reminds the developer at step 6 of
+  release-2027-1-0.md.
+
+- **PGO:** measured by every `arena release`, not shipped (2026-12-17: about -0.6%,
+  pgo-release.md). To try again after the search rewrite; samply on both builds would say why.
 - **README** (readme-for-humans.md): Strength with its full methodology (ccrl-conditions.md), Inside
   brought to the released architecture, the opening paragraph up to date.
 - **Every page of `docs/` checked against the code** (the developer, 2026-12-06): the homepage's

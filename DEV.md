@@ -494,7 +494,14 @@ book's PDF and EPUB, which `arena release` renders at the tag (`bin/site --book`
 tag. The release's text is `RELEASE-NOTES.md`, passed as it is. The site is deployed by the `site`
 workflow when the draft is published, from the release's tag, never on a push. Once, on the machine
 that releases: `cargo install cargo-about --locked --features cli` (without `cli`, 0.9.3 installs no
-binary), Quarto (`winget install Posit.Quarto`), GitHub's `gh` installed, and `gh auth login`.
+binary), Quarto (`winget install Posit.Quarto`), `rustup component add llvm-tools` (for PGO),
+GitHub's `gh` installed, and `gh auth login`.
+
+The plain build ships; PGO is measured, never shipped (2026-12-17: no gain on this engine).
+`arena release` also builds the engine instrumented (whose `bench` counts the hot paths) and
+optimized from those counts, refuses the release if that build's `bench` counts other nodes than
+the plain one's, and prints both speeds, with a warning when PGO is slower. So the machine must be
+idle (no build, training, self-play or replay).
 
 1. The version in `Cargo.toml`'s `[workspace.package]`, CalVer `YYYY.M.N`: the year, the month
    without a leading zero, N counting that month's releases from 0 (`2026.11.0`, then `2026.11.1`,
@@ -516,8 +523,8 @@ binary), Quarto (`winget install Posit.Quarto`), GitHub's `gh` installed, and `g
 5. `./bin/arena release <player>@search-time-tuned --dry-run` once, then without `--dry-run`. Every check runs
    before the upload: the version's month, HEAD at the tag, the tree clean, the tag matching the version, the notes
    naming it, no release of the tag yet, the `.exe` free of `VCRUNTIME140.dll`, its `about` and
-   `bench`, the book's PDF and EPUB rendered and not empty. The dry run prints the three files'
-   paths: read the PDF and the EPUB there.
+   `bench`, the PGO build's nodes equal to its own, the book's PDF and EPUB rendered and not empty.
+   The dry run prints the three files' paths: read the PDF and the EPUB there.
 6. Read the draft on GitHub (the notes, three files), then publish it there; the site follows. A candidate that proves broken: delete its draft
    and tag the next candidate, never moving a tag anyone has seen.
 7. Once published, the version moved on at once to the month's next (`2026.11.0` released, then
