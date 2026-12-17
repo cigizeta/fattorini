@@ -11,8 +11,9 @@ The checklist to follow; the sections below give the reasons and the details.
 
 1. **Search tune, time tune, verifying duel:** done 2026-12-11 (step 1 below).
 2. **The versions' match:** done 2026-12-11, D about +230 (below).
-3. **The book complete:** Playing chess, Tuning (Texel tuning, SPSA), Trials (Matches, Duels,
-   SPRT); every mention of Fattorini reviewed (TODO.md); every page checked against the code;
+3. **The book complete:** done 2026-12-17 by the developer's word. Playing chess, Tuning (Tuning
+   hand-crafted evaluations, SPSA), Trials (Games between engines, Matches, Duels, SPRT); the PDF
+   and the EPUB checked by eye; every mention of Fattorini reviewed (TODO.md); every page checked against the code;
    `bin/site` run, the title's fit on both covers and the site's links checked.
 4. **The release code** (release-book-and-site.md, "To change"): `bin/site --book`; `arena release`
    checking Quarto, rendering the book, naming and checking the PDF and the EPUB, uploading the
