@@ -507,8 +507,8 @@ idle (no build, training, self-play or replay).
 
 1. The version in `Cargo.toml`'s `[workspace.package]`, CalVer `YYYY.M.N`: the year, the month
    without a leading zero, N counting that month's releases from 0 (`2026.11.0`, then `2026.11.1`,
-   then `2026.12.0`). `arena release` refuses a version not of the current UTC month; a dry run
-   only warns.
+   then `2026.12.0`). `arena release` refuses a version not of the current UTC month on the final
+   tag; a candidate (`-rc.<n>`) or a dry run only warns, so candidates may come the month before.
 2. The CCRL Blitz estimate, if the network or the search changed: a full match against each CCRL
    anchor at CCRL Blitz scaled to the machine, 400 games each, all played, both sides with the
    Syzygy tables:

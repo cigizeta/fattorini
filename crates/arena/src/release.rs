@@ -26,14 +26,14 @@
 //!
 //! The version is CalVer, `YYYY.M.N`: the year, the month without a leading zero (Cargo refuses
 //! one), and N counting that month's releases from 0. It must be the current UTC month's, so a
-//! release prepared in one month and published in the next cannot carry the old one. A dry run only
-//! warns, so the release can be tried before the month it is for.
+//! release prepared in one month and published in the next cannot carry the old one. Only the final
+//! tag is refused: a candidate or a dry run warns, so the candidates can be proven in the month
+//! before the release.
 //!
-//! Every check comes before the upload, each refusal saying why: the player; the version's month;
-//! HEAD exactly at a tag,
+//! Every check comes before the upload, each refusal saying why: the player; HEAD exactly at a tag,
 //! the tree unmodified, the tag `v<version>` or a candidate `v<version>-rc.<n>` of the workspace's
 //! version (so `id name` and the tag never disagree), the notes naming that version (so a release
-//! never carries the previous one's); `cargo about`, Quarto, `llvm-profdata` and `gh` there, no
+//! never carries the previous one's); the version's month, on a final tag; `cargo about`, Quarto, `llvm-profdata` and `gh` there, no
 //! release of the tag yet; then the builds, the `.exe` importing no `VCRUNTIME140.dll`, its `about`
 //! saying the description, the PGO build's `bench` nodes equal to its own; then the book, the
 //! PDF and the EPUB each there and not empty. `gh release create --verify-tag` refuses a tag not yet pushed, rather than
@@ -112,14 +112,7 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
     snapshot::may_snapshot(player)?;
     let entry = match_player::resolve_player(name, false, &Engines::load()?)?;
 
-    // 2. The version's month, then the tag and the notes.
-    let now = time::OffsetDateTime::now_utc();
-    if let Err(message) = check_month(VERSION, now.year(), u8::from(now.month())) {
-        if !dry_run {
-            return Err(message);
-        }
-        eprintln!("warning, a real release would stop here: {message}");
-    }
+    // 2. The tag and the notes, then the version's month.
     let notes = std::fs::read_to_string(NOTES).map_err(|error| format!("{NOTES}: {error}"))?;
     let tag = if dry_run {
         DRY_RUN_TAG.to_string()
@@ -135,6 +128,15 @@ fn release(name: &str, dry_run: bool) -> Result<(), String> {
         }
         tag
     };
+    // Only the final tag must be of its month: a candidate may come the month before (the developer,
+    // 2026-12-17), as a dry run may.
+    let now = time::OffsetDateTime::now_utc();
+    if let Err(message) = check_month(VERSION, now.year(), u8::from(now.month())) {
+        if !dry_run && !is_candidate(&tag) {
+            return Err(message);
+        }
+        eprintln!("warning, the final tag would stop here: {message}");
+    }
 
     // 3. The tools, and no release of the tag yet.
     output("cargo", &["about", "--version"]).map_err(|error| format!("cargo-about is needed for the notices: {error}"))?;
@@ -365,6 +367,11 @@ fn parse_bench_line(line: &str) -> Option<(u64, u64)> {
     }
 }
 
+/// Whether `tag` is a release candidate, `v<version>-rc.<n>` (`check_tag` has checked its form).
+fn is_candidate(tag: &str) -> bool {
+    tag.contains("-rc.")
+}
+
 /// Whether `version` is CalVer `YYYY.M.N` of the given year and month: `2026.11.0` in November 2026,
 /// never `2026.10.3` nor `2026.011.0`.
 fn check_month(version: &str, year: i32, month: u8) -> Result<(), String> {
@@ -445,6 +452,13 @@ mod tests {
         assert!(!names_version("version 2026.11.01", "2026.11.0"));
         assert!(!names_version("version 12026.11.0", "2026.11.0"));
         assert!(!names_version("version 2026.11.0.1", "2026.11.0"));
+    }
+
+    #[test]
+    fn only_rc_tags_are_candidates() {
+        assert!(is_candidate("v2027.1.0-rc.1"));
+        assert!(!is_candidate("v2027.1.0"));
+        assert!(!is_candidate(DRY_RUN_TAG));
     }
 
     #[test]

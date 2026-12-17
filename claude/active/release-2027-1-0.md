@@ -29,8 +29,8 @@ The checklist to follow; the sections below give the reasons and the details.
 6. **First, on the machine that releases (not the one step 5 was written on):**
    `rustup component add llvm-tools`, for PGO (pgo-release.md); Quarto, `cargo about` and
    `gh auth login` there too (DEV.md, "Releases"). Then commit; tag `v2027.1.0-rc.1` and push the tag; `arena release <player> --dry-run`, then without:
-   a draft with the `.exe`, the PDF and the EPUB. The version's month check needs January: the
-   tag and the draft wait for it (or the check is relaxed for candidates, to decide).
+   a draft with the `.exe`, the PDF and the EPUB. Candidates may be made in December: the month
+   check refuses only the final tag (the developer, 2026-12-17), so only step 12 waits for January.
 7. **The cheap trials,** on the `.exe` downloaded from the draft: the release checks
    (release-checks.md), the GUI matrix, the Lichess soak (Release candidates, below).
 8. **The anchors chosen** from the CCRL 40/15 list of that day (The double gauntlet, below).
@@ -48,7 +48,8 @@ The checklist to follow; the sections below give the reasons and the details.
 16. **The announcement:** the CCRL topic and TalkChess (step 6 below).
 
 **Open:** the site workflow's manual "Run workflow" button: dropped, or kept but pinned to the
-latest release's tag (proposed). The month check against candidates tagged in December (step 6).
+latest release's tag (proposed). Both settled 2026-12-17: the button kept, pinned to the latest
+release's tag (release-book-and-site-implementation.md); candidates exempt from the month check.
 
 ## Earlier plan (2026-12-05)
 
