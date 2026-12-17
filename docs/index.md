@@ -85,7 +85,7 @@ small-capitals label with its chapters indented under it, no bullets (theme-ligh
 
 ### Tuning
 
-- [Texel tuning](tuning/texel-tuning.md)
+- [Tuning hand-crafted evaluations](tuning/hand-crafted-evaluations.md)
 - [SPSA](tuning/spsa.md)
 
 ### Trials

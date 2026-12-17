@@ -68,7 +68,7 @@ book:
         - search/time-management.md
     - part: "Tuning"
       chapters:
-        - tuning/texel-tuning.md
+        - tuning/hand-crafted-evaluations.md
         - tuning/spsa.md
     - part: "Trials"
       chapters:
