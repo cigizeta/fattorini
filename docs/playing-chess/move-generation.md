@@ -16,8 +16,8 @@ The chapter builds on the two previous ones: a piece's moves start from its atta
 
 A move has five fields:
 
-- `move.from_square` is the square the move leaves.
-- `move.to_square` is the square the move reaches.
+- `move.from_square` is the move's origin, the square it leaves.
+- `move.to_square` is the move's destination, the square it reaches.
 - `move.promotion` is the piece type a pawn promotes to, or `None` if the move does not promote.
 - `move.castles` is `True` if the move castles, `False` otherwise.
 - `move.en_passant` is `True` if the move captures en passant, `False` otherwise.
@@ -26,9 +26,9 @@ A move has five fields:
 
 ## What a move is
 
-Move generation produces moves, and every later chapter stores, compares, and plays them. Each engine [encodes a move](https://www.chessprogramming.org/Encoding_Moves) in its own format, but most formats share a backbone: the square the move leaves and the square it reaches, plus a few flags. The flags specify what the two squares cannot say, the piece a pawn promotes to, and what they say only with the position's help: whether the move castles or captures en passant. Some engines also flag a capture or a pawn's double step, which the position could tell but a flag tells faster. Many engines fit the whole move in 16 bits: 6 for each square, 4 for the flags.
+Move generation produces moves, and every later chapter stores, compares, and plays them. Each engine [encodes a move](https://www.chessprogramming.org/Encoding_Moves) in its own format, but most formats share a backbone: the origin and the destination, plus a few flags. The flags specify what the two squares cannot say, the piece a pawn promotes to, and what they say only with the position's help: whether the move castles or captures en passant. Some engines also flag a capture or a pawn's double step, which the position could tell but a flag tells faster. Many engines fit the whole move in 16 bits: 6 for each square, 4 for the flags.
 
-A move rarely records the piece that moves, or the side that moves it. The position supplies both: the piece is the one on the square the move leaves, and the side is the side to move. A move is thus what UCI writes, g1f3 or e7e8q, and not what a player writes, Nf3: it names squares, not pieces.
+A move rarely records the piece that moves, or the side that moves it. The position supplies both: the piece is the one on the origin, and the side is the side to move. A move is thus what UCI writes, g1f3 or e7e8q, and not what a player writes, Nf3: it names squares, not pieces.
 
 A move therefore means something only in a position. The same g1f3 moves a knight in one position, a queen in another, and is illegal in a third, where g1 is empty. A move generated in a position is legal there; a move carried from another position, as the search does when it remembers a move, must be checked before it is played.
 
@@ -87,12 +87,12 @@ right_captures = up(right(white_pawns)) & position.enemies  # toward the h-file
 
 `single` holds every empty square one step ahead of a pawn. A double step is a single step that lands on the third rank, `RANK_3` being 0xFF0000, taken again onto an empty square: a pawn on its starting rank, the second, lands there after one step. The captures are the diagonal steps onto enemy pieces. En passant is a capture too, but onto an empty square, so these sets miss it; it comes after them.
 
-The sets give the squares the pawns reach, but a move also needs the square each pawn leaves. All the moves of one set cover the same distance, `offset`, between the square a pawn leaves and the square it reaches: a single step adds 8 to the square number, a double step 16, a capture toward the a-file 7, and one toward the h-file 9. The square a pawn leaves is therefore the square it reaches less that offset. `add_pawn_moves` turns a set into moves this way, and makes four moves of each square on the last rank:
+The sets give the destinations of the pawns, but a move also needs its origin. All the moves of one set cover the same distance, `offset`, from origin to destination: a single step adds 8 to the square number, a double step 16, a capture toward the a-file 7, and one toward the h-file 9. The origin is therefore the destination less that offset. `add_pawn_moves` turns a set into moves this way, and makes four moves of each square on the last rank:
 
 ```python
 def add_pawn_moves(moves, to_squares, offset):
-    for to_square in squares(to_squares):  # each square a pawn reaches
-        from_square = to_square - offset   # the square that pawn leaves
+    for to_square in squares(to_squares):  # each destination
+        from_square = to_square - offset   # the origin of that pawn
         if (1 << to_square) & RANK_8:      # onto the last rank: a promotion
             for piece_type in (KNIGHT, BISHOP, ROOK, QUEEN):
                 moves.append(Move(from_square, to_square, promotion=piece_type))
@@ -202,7 +202,7 @@ def is_pseudo_legal(position, move):
         return False  # pawn moves only, and pawns were handled above
     attacks = attacks_from(piece.piece_type, move.from_square,
                            position.occupied)
-    # the piece attacks the square it reaches, which holds no piece of its own
+    # the piece attacks the destination, which holds no piece of its own
     return (attacks & ~position.own & (1 << move.to_square)) != 0
 ```
 
