@@ -81,8 +81,9 @@ samply needs xperf from the Windows Performance Toolkit and an administrator Git
 
 - **`active/` reviewed 2026-12-17:** finished work moved to `done/`, the typed-threat line, the
   books and the old site to `archived/`.
-- **To delete on Drive and locally:** attempt 2 (`-a2`) of the typed-threat config, a scaled test;
-  the scaled attempt of `lc0-halfk-threats-pairwise-dual-512-8-budget` waiting at generation 2.
+- **Old attempts, on the other machines only (gone from Drive and one machine, 2026-12-17):** the
+  typed-threat attempt 2 and the pairwise-dual scaled attempt. On each machine, `ls data/networks`
+  and remove any folder that is not `lc0-halfk-v1` or `lc0-alpha-pieces*`.
 - **Leftover names, optional:** `training::Arm`, `OneArm`, `open_one_arm`, `Labelling`'s `arms`.
 - **Atan stays (checked 2026-12-17):** the 2026-11-05 verdict (training-corrections.md) dropped it
   for our own labels, but Lc0's corpus is read through Lc0's atan curve (`Curve::Atan(LC0_FILES)`
