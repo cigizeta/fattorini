@@ -16,7 +16,6 @@ filled in from it, then main, the tag and the release. Also before it reaches ma
   rethought (docs-editing.md). Claude reminds the developer before the release.
 - **Say what ships:** the README and RELEASE-NOTES name the network plainly; Lc0's data credited
   (`about.hbs`, RELEASE-NOTES).
-- **The final network duels the previous release** before the gauntlet, if not yet done.
 - Reaching testers with this release: the 100 ms Move Overhead and the short `id name` (dev-name.md).
 
 ## The other machines
