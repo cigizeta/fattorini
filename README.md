@@ -70,7 +70,8 @@ How it was measured:
   interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
 - **The ratings:** every game of both versions rated in one fit by
   [Ordo](https://github.com/michiguel/Ordo) 1.2.6, each anchor a prior at its CCRL 40/15 rating
-  and error on the list of <YYYYMMDD>, White's advantage and the draw rate fitted
+  on the list of <YYYYMMDD>, its standard error that list's error taken as a 95% interval (divided
+  by 1.96), White's advantage and the draw rate fitted
   (`-y anchors.csv -W -D -s 1000`).
 - **Why double:** both versions faced the same anchors under the same conditions, so their gain is
   free of what the matches share (the machine, the book, the load). A match between the two

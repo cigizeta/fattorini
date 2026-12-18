@@ -212,7 +212,11 @@ games in all.
   `ordo-win64.exe` from release `v1.2.6` of `github.com/michiguel/Ordo` (GPL-3.0), in
   `data/ordo/ordo-1.2.6-win/` with its MANUAL.pdf; checked on its sample games 2026-12-17. The
   anchors are **loose** (`-y`): a file of rows `"Name",Rating,Uncertainty`, each anchor's CCRL 40/15
-  rating and ± of the gauntlet's day, so the reported error includes the anchors' own. The command's
+  rating and ± of the gauntlet's day, so the reported error includes the anchors' own.
+  **The uncertainty is ± / 1.96** (the developer, 2026-12-18): Ordo's `-y` takes a standard error
+  (MANUAL.pdf, "Loose anchors": 68% within ±), while CCRL computes its list with Bayeselo, whose ±
+  is taken as a 95% interval, its default; no CCRL page states it, and precision here matters
+  little, the Elo figures being what counts. The file: `data/tournaments/release-2027-1-0/anchors.csv`. The command's
   form: `-p` the gauntlet's PGNs, `-y` that file, `-W` and `-D` (White's advantage and the draw rate
   fitted), `-s 1000` (errors by simulation), `-o` the table. To confirm on a trial before the
   gauntlet: that loose anchors alone set the scale (no `-a` needed), and that the PGNs' player names
