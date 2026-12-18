@@ -1,30 +1,32 @@
-name: stockfish-skill-ladder
-format: single-elimination
+# A tournament, an example: copy it to data/tournaments/<id>/config.yaml (gitignored), set its
+# players, and play it on this machine with `./bin/arena tournament <id>`. Started again after a
+# stop, it resumes. The clock is played as written: a tournament runs on one machine.
+#
+# A player is anything `arena match` takes: an engine of data/engines.yaml, stockfish-<level>, or a
+# Fattorini player with its suffix (lc0-halfk-v1-g1-a1@search-time-tuned).
 
-participants:
-  - stockfish-skill-20
-  - stockfish-skill-19
-  - stockfish-skill-18
-  - stockfish-skill-17
-  - stockfish-skill-16
-  - stockfish-skill-15
-  - stockfish-skill-14
-  - stockfish-skill-13
-  - stockfish-skill-12
-  - stockfish-skill-11
-  - stockfish-skill-10
-  - stockfish-skill-9
-  - stockfish-skill-8
-  - stockfish-skill-7
-  - stockfish-skill-6
-  - stockfish-skill-5
-  - stockfish-skill-4
-  - stockfish-skill-3
-  - stockfish-skill-2
-  - stockfish-skill-1
-  - stockfish-skill-0
+# gauntlet: every player against every anchor. Each anchor carries its rating on a published list,
+# and each player gets an estimate on that list. round-robin: every two players, any of them
+# optionally rated. knockout: the players in seeding order, best first, and a tiebreak control.
+format: gauntlet
 
-match:
-  base_time_control: 180+2
-  tiebreak_time_control: 120+1
-  best_of: 2
+players:
+  - lc0-halfk-v1-g1-a1@search-time-tuned
+  - fattorini-2026-11-0
+
+anchors:
+  - { player: <engine 1>, rating: 3250, error: 15, list: "CCRL 40/15, <date>" }
+  - { player: <engine 2>, rating: 3350, error: 15, list: "CCRL 40/15, <date>" }
+  - { player: <engine 3>, rating: 3450, error: 15, list: "CCRL 40/15, <date>" }
+
+# Per pairing, even: all played in a gauntlet and a round robin, a knockout's best of.
+games: 400
+
+# Exactly one of time (a clock, base+increment in seconds) and depth (1 to 12).
+time: 60+0.5
+
+# Every player's table, in MB.
+hash: 128
+
+# A knockout only: the control of the pairs that settle a level pairing.
+# tiebreak: 10+0.1

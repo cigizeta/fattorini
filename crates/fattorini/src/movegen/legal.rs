@@ -163,7 +163,8 @@ mod tests {
     #[test]
     fn legality_equals_making_the_move_on_hand_picked_positions() {
         let fens = [
-            // En passant that would open the fifth rank onto the king.
+            // En passant that would open the fifth rank onto the king: the board drops c6 on reading,
+            // since no legal capture can use it, so no en passant move is generated at all.
             "8/8/8/K1pP3r/8/8/8/7k w - c6 0 1",
             // A pinned bishop along its diagonal and a pinned knight; a pinned rook taking its pinner.
             "4k3/8/8/1b6/8/3B4/4N3/r1R1K2q w - - 0 1",

@@ -96,7 +96,7 @@ impl MovePicker {
     /// tried right after the TT move, would have to score them.
     #[cfg(feature = "node-stats")]
     pub fn went_past_tt_move(&self) -> bool {
-        return self.stage != Stage::Tt && self.stage != self.after_tt;
+        self.stage != Stage::Tt && self.stage != self.after_tt
     }
 
     /// Whether a quiet stage must pass over `mv`: the TT move or a killer already returned.
@@ -253,6 +253,8 @@ impl MovePicker {
 
 /// Insertion sort of `moves[from..until]` by `scores`, highest first, keeping the two in step:
 /// Stockfish's `partial_insertion_sort` with no limit. Stable, so equal scores keep generation order.
+/// A sort of packed `u64` keys by `sort_unstable`, the same order, measured no faster (2026-12-03):
+/// a stage's moves are few, where insertion is about as fast as any sort.
 fn sort_descending(moves: &mut [Move], scores: &mut [i32], from: usize, until: usize) {
     for i in (from + 1)..until {
         let mv = moves[i];

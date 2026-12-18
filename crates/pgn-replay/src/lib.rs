@@ -2,8 +2,7 @@
 //! `arena replay`. Lives here rather than in the `fattorini` library crate: `shakmaty`/
 //! `pgn-reader` must never link into the shipped `fattorini` engine binary (CLAUDE.md rule 1), and the
 //! library crate is exactly what that binary links against. Its own crate, so both binaries depend
-//! on one source rather than two hand-copied implementations kept in sync by hand. `nnue_bench`
-//! `#[path]`-includes this file instead, since a dependency of `fattorini` on it would be a cycle.
+//! on one source rather than two hand-copied implementations kept in sync by hand.
 
 use shakmaty::san::San;
 use shakmaty::{CastlingSide as ShakmatyCastlingSide, Role, Square as ShakmatySquare};

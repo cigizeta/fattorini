@@ -5,15 +5,13 @@ use crate::board::piece::Piece;
 use crate::board::piece_type::PieceType;
 use crate::board::square::Square;
 use crate::board::Board;
-use crate::movegen::sliding::SlidingAttackTable;
-use std::sync::LazyLock;
+use crate::movegen::sliding::{SlidingAttackTable, BISHOP_PATTERNS};
 
 /// The 4 directions a bishop rays out along: the 4 diagonals.
 const BISHOP_DIRECTIONS: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
 
-/// Built once and cached forever -- same reasoning as `ROOK_ATTACK_TABLE`.
-static BISHOP_ATTACK_TABLE: LazyLock<SlidingAttackTable> =
-    LazyLock::new(|| SlidingAttackTable::build(BISHOP_DIRECTIONS));
+/// Built at compile time -- same reasoning as `ROOK_ATTACK_TABLE`.
+static BISHOP_ATTACK_TABLE: SlidingAttackTable<BISHOP_PATTERNS> = SlidingAttackTable::build(BISHOP_DIRECTIONS);
 
 /// The set of squares a bishop on `square` attacks, given the actual board `occupancy`.
 pub fn bishop_attacks(square: Square, occupancy: Bitboard) -> Bitboard {

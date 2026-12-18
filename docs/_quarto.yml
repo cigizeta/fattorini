@@ -1,0 +1,10 @@
+# Fattorini's site, EPUB and PDF, rendered by Quarto from the Markdown pages beside this file
+# (`bin/site`). Two profiles read the same pages: `website` (the default) is the site, a Quarto
+# website with a top bar; `book` is the EPUB and the PDF, by Typst, never LaTeX. Nothing rendered is
+# committed: `_site/` and `_book/` are gitignored, and GitHub Pages gets the site from a workflow on
+# every push to main.
+profile:
+  default: website
+
+# Pages are not numbered: a page is a technique, read in any order.
+number-sections: false

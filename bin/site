@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Renders docs/ with Quarto: the site into docs/_site/ (the `website` profile), then the EPUB and
+# the PDF into docs/_book/ (the `book` profile, the PDF by Typst, never LaTeX). Nothing rendered is
+# committed; GitHub Pages gets the site from the `site` workflow when a release is published, and
+# `arena release` renders the book itself (`--book`) to upload it with the `.exe`. Needs Quarto on
+# the PATH (`winget install Posit.Quarto`). `--site` renders the site alone, `--book` the book alone.
+set -euo pipefail
+
+case "${1:-}" in
+    "") site=1; book=1 ;;
+    --site) site=1; book=0 ;;
+    --book) site=0; book=1 ;;
+    *)
+        echo "usage: bin/site [--site | --book]" >&2
+        exit 2
+        ;;
+esac
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+# The repository writes --, never an em or en dash; Quarto would publish one without a word.
+if grep -rn --include='*.md' --include='*.qmd' -e $'—' -e $'–' docs; then
+    echo "site: an em or en dash above; write -- instead" >&2
+    exit 1
+fi
+
+# The edition: the site, the PDF, and the EPUB each show the release's version, Cargo.toml's
+# (`[workspace.package]`), the one a release's tag must match; nothing types it twice.
+VERSION="$(awk '/^\[workspace\.package\]/ { in_package = 1; next } /^\[/ { in_package = 0 }
+    in_package && /^version *=/ { gsub(/[" ]/, "", $0); sub(/^version=/, "", $0); print; exit }' Cargo.toml)"
+if [ -z "$VERSION" ]; then
+    echo "site: no version in Cargo.toml's [workspace.package]" >&2
+    exit 1
+fi
+
+if [ "$site" = 1 ]; then
+    quarto render docs --profile website -M "version:$VERSION"
+fi
+if [ "$book" = 1 ]; then
+    # The EPUB's cover, a PNG rendered from logo/cover.svg (docs/cover.typ), never committed; the
+    # version drawn over it.
+    quarto typst compile docs/cover.typ docs/logo/cover.png --ppi 72 --input "version=$VERSION"
+    # No generated title page in the EPUB: its cover carries the title and the author. Passed on
+    # the command line, which Quarto hands to Pandoc; in YAML Quarto drops the option silently.
+    # Pandoc's Typst writer ignores it.
+    quarto render docs --profile book --epub-title-page=false -M "version:$VERSION"
+fi

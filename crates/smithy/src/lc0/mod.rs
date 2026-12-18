@@ -10,8 +10,9 @@
 //! its start, next time.
 //!
 //! **Whole tars only.** Tars are taken in date order from `configs/lc0.yaml`'s `from`. Before one is
-//! downloaded, its output is predicted from its listed size and the largest ratio of PGN bytes to tar
-//! bytes seen so far; if that would take the corpus past `cap_bytes`, the run stops there, and raising
+//! downloaded, its training positions are predicted from its listed size and the largest ratio of
+//! positions to tar bytes seen so far; if that would take `train/` past `cap_positions` (training sees
+//! positions, not bytes; the test tars do not count), the run stops there, and raising
 //! the cap later resumes with that same tar. A started tar always finishes, so a low prediction
 //! overshoots by its error on one tar. The first tar has nothing to predict from and always converts.
 //! A corpus always has a training tar too: while none is in `train/`, the next tar goes there whatever
@@ -100,9 +101,14 @@ struct Lc0Config {
     prefix: String,
     /// The first tar's date, `YYYYMMDD-HHMM`.
     from: String,
-    cap_bytes: u64,
+    /// The training positions `train/` stops at, the test tars not counted.
+    cap_positions: u64,
     /// The tars allowed in staging at once, downloaded or downloading but not yet converted.
     staging_bytes: u64,
+    /// The largest tar downloaded; a larger one is passed over, at every run. A tar of tens of GiB
+    /// blocks the conversion, which goes in date order, for hours on one connection, and fills much of
+    /// the cap from one moment of Lc0's run (the developer, 2026-11-22).
+    max_tar_bytes: u64,
     test: TestConfig,
     segment: u64,
     /// The frozen test set every `lc0-` run's generation 1 is judged on, drawn from `test/`.
@@ -131,9 +137,11 @@ struct TarRow {
     segments: u64,
 }
 
-/// The download workers, one connection each: about 2 MB/s each from storage.lczero.org, within
-/// the home line's 5 MB/s (the developer, 2026-10-17). The page's `CONVERT_CONNECTIONS` follows it.
-const CONNECTIONS: usize = 2;
+/// The download workers, one connection each: about 2 MB/s each from storage.lczero.org, the server's
+/// limit per connection. Three since 2026-11-19 (the developer): two used about 32 Mbit/s and a speed
+/// test beside them still found about 19 free, a line of about 50 Mbit/s, so a third fits within it.
+/// The page's `CONVERT_CONNECTIONS` follows it.
+const CONNECTIONS: usize = 3;
 
 /// How often a download's bar reads its `.tmp`'s size: curl runs silent, so the file is the
 /// only measure of its progress.
@@ -238,7 +246,8 @@ enum Slot {
     Approved(u64),
     /// In staging, or empty: ready to convert.
     Ready(u64),
-    /// Too slow (`SKIP_AFTER`): recorded in `SKIPPED_PATH`, passed over without a row.
+    /// Too slow (`SKIP_AFTER`): recorded in `SKIPPED_PATH`, passed over without a row. Or too large
+    /// (`too_large`): passed over without a row or a record.
     Skipped(u64),
 }
 
@@ -270,7 +279,7 @@ struct Shared {
 }
 
 impl Shared {
-    /// The predicted output of the tars approved and not yet converted.
+    /// The predicted training positions of the tars approved and not yet converted.
     fn ahead(&self) -> u64 {
         self.slots[self.converting..self.next_approve]
             .iter()
@@ -319,6 +328,10 @@ struct Line {
     total: u64,
     rate: Option<f64>,
     eta_seconds: Option<f64>,
+    /// The conversion's share of its tar done, by time (`Flow::conversion_line`); `None` elsewhere
+    /// and before the run's rate is known.
+    #[serde(default)]
+    fraction: Option<f64>,
 }
 
 /// One place's counts: `done` of `total` bytes, `from` where they stood at `started`.
@@ -339,19 +352,42 @@ impl Flow {
         let (observed, seconds) = (self.done.saturating_sub(self.from), self.started.elapsed().as_secs_f64());
         let rate = (observed > 0 && seconds > 0.0).then(|| observed as f64 / seconds);
         let eta_seconds = rate.map(|rate| self.total.saturating_sub(self.done) as f64 / rate);
-        Line { tar: self.tar.clone(), done: self.done, total: self.total, rate, eta_seconds }
+        Line { tar: self.tar.clone(), done: self.done, total: self.total, rate, eta_seconds, fraction: None }
+    }
+
+    /// The conversion's line, measured by time, not by bytes read: its rate the run's whole tars'
+    /// (`converted_bytes` over `converting`), seals and uploads included, its `fraction` the time
+    /// spent on the tar over the tar's whole conversion at that rate, held under 1 until the tar is
+    /// done, and its ETA the rest of that time, `None` once spent. The bytes read ran three times
+    /// faster than whole tars (2026-11-19): a seal reads no byte, and a tar's last one runs at 100%.
+    fn conversion_line(&self, converted_bytes: u64, converting: Duration) -> Line {
+        let seconds = converting.as_secs_f64();
+        let rate = (converted_bytes > 0 && seconds > 0.0).then(|| converted_bytes as f64 / seconds);
+        let (expected, spent) = (rate.map(|rate| self.total as f64 / rate), self.started.elapsed().as_secs_f64());
+        let eta_seconds = expected.map(|expected| expected - spent).filter(|eta| *eta > 0.0);
+        let fraction = expected.map(|expected| (spent / expected.max(f64::MIN_POSITIVE)).min(0.99));
+        Line { tar: self.tar.clone(), done: self.done, total: self.total, rate, eta_seconds, fraction }
     }
 }
 
 /// The counts behind the child's `Lc0Live`: each worker writes its own download's place, the
-/// converter the conversion's and the cap's, the bytes the cap rule counts.
+/// converter the conversion's and the cap's, the training positions the cap rule counts, and the
+/// run's whole tars converted (`converted_bytes`) in `converting`.
 struct Board {
     downloads: [Option<Flow>; CONNECTIONS],
     conversion: Option<Flow>,
     cap: Option<Flow>,
+    converted_bytes: u64,
+    converting: Duration,
 }
 
-static BOARD: Mutex<Board> = Mutex::new(Board { downloads: [const { None }; CONNECTIONS], conversion: None, cap: None });
+static BOARD: Mutex<Board> = Mutex::new(Board {
+    downloads: [const { None }; CONNECTIONS],
+    conversion: None,
+    cap: None,
+    converted_bytes: 0,
+    converting: Duration::ZERO,
+});
 
 fn board() -> std::sync::MutexGuard<'static, Board> {
     BOARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -362,7 +398,7 @@ fn board_live() -> Option<Lc0Live> {
     let board = board();
     Some(Lc0Live {
         downloads: board.downloads.iter().map(|flow| flow.as_ref().map(Flow::line)).collect(),
-        conversion: board.conversion.as_ref().map(Flow::line),
+        conversion: board.conversion.as_ref().map(|flow| flow.conversion_line(board.converted_bytes, board.converting)),
         cap: board.cap.as_ref()?.line(),
     })
 }
@@ -402,6 +438,7 @@ pub(crate) fn run(rest: &[String]) {
         [] => {}
         _ => fail(format!("{CHILD_COMMAND} takes nothing: everything is in {CONFIG_PATH}")),
     }
+    kill_children_on_exit();
     if let Err(error) = remote::check_mounted() {
         fail(error.to_string());
     }
@@ -454,13 +491,14 @@ pub(crate) fn run(rest: &[String]) {
     .unwrap_or_else(|error| fail(format!("failed to install the Ctrl+C handler: {error}")));
 
     let rows = read_rows();
-    let used: u64 = rows.iter().map(|row| row.pgn_bytes).sum();
-    board().cap = Some(Flow::new("", used, config.cap_bytes));
+    board().cap = Some(Flow::new("", train_positions(&rows), config.cap_positions));
     let given_up = read_given_up();
     if !given_up.is_empty() {
+        // A count, not the names: the list grows past a hundred tars and floods the log. The names are
+        // in the file.
         println!(
-            "passed over, skipped as too slow before ({SKIPPED_PATH}, delete their rows to try them again): {}",
-            given_up.join(", ")
+            "passed over {} tars skipped as too slow before ({SKIPPED_PATH} lists them; delete their rows to try them again)",
+            given_up.len()
         );
     }
     let pending: Arc<Vec<String>> = Arc::new(
@@ -485,8 +523,9 @@ pub(crate) fn run(rest: &[String]) {
     // resumes its own `.tmp`s alone.
     for worker in 0..CONNECTIONS {
         let (pipeline, pending) = (Arc::clone(&pipeline), Arc::clone(&pending));
-        let (url, prefix, cap_bytes, staging_bytes) = (config.url.clone(), config.prefix.clone(), config.cap_bytes, config.staging_bytes);
-        std::thread::spawn(move || fetch_tars(worker, &pipeline, &pending, &url, &prefix, cap_bytes, staging_bytes));
+        let (url, prefix) = (config.url.clone(), config.prefix.clone());
+        let limits = Limits { cap_positions: config.cap_positions, staging_bytes: config.staging_bytes, max_tar_bytes: config.max_tar_bytes };
+        std::thread::spawn(move || fetch_tars(worker, &pipeline, &pending, &url, &prefix, limits));
     }
 
     // The converter takes the tars in date order: the earliest are the test set.
@@ -496,16 +535,24 @@ pub(crate) fn run(rest: &[String]) {
     for (index, stem) in pending.iter().enumerate() {
         let shared = wake.wait_while(locked(lock), |shared| shared.slots[index] == Slot::Unclaimed).expect("a worker panicked");
         let tar_bytes = shared.slots[index].tar_bytes().expect("a claimed tar has its size");
+        // Too large: its worker passes it over at its turn, which comes, every tar before it done. No
+        // `decide` first: its prediction alone could stop the run.
+        if too_large(tar_bytes, config.max_tar_bytes) {
+            let mut shared = wake.wait_while(shared, |shared| !matches!(shared.slots[index], Slot::Skipped(_))).expect("a worker panicked");
+            shared.converting = index + 1;
+            wake.notify_all();
+            continue;
+        }
         let mut dir = "none";
         if tar_bytes != EMPTY_TAR_BYTES {
-            match decide(&shared.rows, tar_bytes, config.cap_bytes, config.test.games) {
+            match decide(&shared.rows, tar_bytes, config.cap_positions, config.test.games) {
                 Decision::Stop { used, predicted } => {
                     let mut shared = shared;
                     shared.stopped = true;
                     wake.notify_all();
                     println!(
-                        "stopping before {stem}: data/lc0 holds {used} bytes, and its predicted {predicted} would pass the cap of {}",
-                        config.cap_bytes
+                        "stopping before {stem}: data/lc0 holds {used} training positions, and its predicted {predicted} would pass the cap of {}",
+                        config.cap_positions
                     );
                     write_complete(&shared.rows);
                     // The tars downloaded ahead on their predicted outputs are never converted: a
@@ -540,10 +587,11 @@ pub(crate) fn run(rest: &[String]) {
         }
         drop(shared);
 
-        let used_before: u64 = locked(lock).rows.iter().map(|row| row.pgn_bytes).sum();
-        let row = convert_tar(&config, &table, stem, dir, tar_bytes, &mut invariance_printed, |pgn_bytes| {
-            if let Some(cap) = board().cap.as_mut() {
-                cap.done = used_before + pgn_bytes;
+        let used_before = train_positions(&locked(lock).rows);
+        let row = convert_tar(&config, &table, stem, dir, tar_bytes, &mut invariance_printed, |positions| {
+            // A test tar's positions do not count towards the cap.
+            if let Some(cap) = board().cap.as_mut().filter(|_| dir == "train") {
+                cap.done = used_before + positions;
             }
         });
         let line = format!(
@@ -555,10 +603,11 @@ pub(crate) fn run(rest: &[String]) {
         shared.staged_bytes -= tar_bytes;
         shared.converting = index + 1;
         wake.notify_all();
-        // The bytes the cap rule counts (`passes_cap`), this tar's included: 100% is where the run stops.
-        let used: u64 = shared.rows.iter().map(|row| row.pgn_bytes).sum();
+        // The training positions the cap rule counts (`passes_cap`), this tar's included: 100% is where
+        // the run stops.
+        let used = train_positions(&shared.rows);
         drop(shared);
-        println!("{line} ({:.1}% of the cap)", 100.0 * used as f64 / config.cap_bytes as f64);
+        println!("{line} ({:.1}% of the cap)", 100.0 * used as f64 / config.cap_positions as f64);
     }
     if skipped.is_empty() {
         println!("every tar from {} on is converted", config.from);
@@ -632,7 +681,7 @@ fn locked(lock: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
 /// One download worker, number `worker` on the board: takes the next tar in date order, reads its
 /// size, waits for its turn to be approved, downloads it, and takes the next, until every tar is
 /// taken or the converter stops.
-fn fetch_tars(worker: usize, pipeline: &Pipeline, pending: &[String], url: &str, prefix: &str, cap_bytes: u64, staging_bytes: u64) {
+fn fetch_tars(worker: usize, pipeline: &Pipeline, pending: &[String], url: &str, prefix: &str, limits: Limits) {
     let (lock, wake) = &**pipeline;
     loop {
         let index = {
@@ -649,6 +698,9 @@ fn fetch_tars(worker: usize, pipeline: &Pipeline, pending: &[String], url: &str,
         let tar_path = format!("{}/{stem}.tar", staging_dir());
         // An empty tar, or one left whole in staging by an earlier run, needs no connection.
         let fetch = tar_bytes != EMPTY_TAR_BYTES && !Path::new(&tar_path).exists();
+        // Never fetched, so not waited on either: at its turn it is passed over, or every tar after
+        // it would wait for good.
+        let large = too_large(tar_bytes, limits.max_tar_bytes);
 
         let mut shared = locked(lock);
         shared.slots[index] = Slot::Sized(tar_bytes);
@@ -657,13 +709,24 @@ fn fetch_tars(worker: usize, pipeline: &Pipeline, pending: &[String], url: &str,
             .wait_while(shared, |shared| {
                 let turn = shared.next_approve == index;
                 !shared.stopped
-                    && !(turn && (!fetch || may_fetch(&shared.rows, shared.ahead(), shared.staged_bytes, tar_bytes, cap_bytes, staging_bytes)))
+                    && !(turn && (large || !fetch || may_fetch(&shared.rows, shared.ahead(), shared.staged_bytes, tar_bytes, limits)))
             })
             .expect("a worker panicked");
         if shared.stopped {
             return;
         }
         shared.next_approve += 1;
+        if large {
+            println!(
+                "{}: skipped, {:.2} GiB, larger than max_tar_bytes ({:.2} GiB)",
+                &stem[prefix.len()..],
+                tar_bytes as f64 / GIB,
+                limits.max_tar_bytes as f64 / GIB
+            );
+            shared.slots[index] = Slot::Skipped(tar_bytes);
+            wake.notify_all();
+            continue;
+        }
         if tar_bytes != EMPTY_TAR_BYTES {
             shared.staged_bytes += tar_bytes;
         }
@@ -694,19 +757,40 @@ fn fetch_tars(worker: usize, pipeline: &Pipeline, pending: &[String], url: &str,
     }
 }
 
-/// Whether a tar of `tar_bytes` may be downloaded now: its predicted output fits under `cap_bytes`
-/// beside `rows` and the `ahead` predicted for the approved tars before it, and staging, holding
-/// `staged_bytes`, has room for it within `staging_bytes`. An empty staging always has room, so a
-/// tar larger than `staging_bytes` cannot stall the run. With no training tar yet and none approved
-/// before it, it is the one `decide` sends to `train` whatever the cap, and may be fetched.
-fn may_fetch(rows: &[TarRow], ahead: u64, staged_bytes: u64, tar_bytes: u64, cap_bytes: u64, staging_bytes: u64) -> bool {
-    let fits = !passes_cap(rows, ahead, tar_bytes, cap_bytes) || (ahead == 0 && !has_train(rows));
-    fits && (staged_bytes == 0 || staged_bytes + tar_bytes <= staging_bytes)
+const GIB: f64 = (1u64 << 30) as f64;
+
+/// The config's limits on what the workers download.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    cap_positions: u64,
+    staging_bytes: u64,
+    max_tar_bytes: u64,
+}
+
+/// Whether a tar of `tar_bytes` is larger than `max_tar_bytes`: never downloaded. An empty tar never is.
+fn too_large(tar_bytes: u64, max_tar_bytes: u64) -> bool {
+    tar_bytes != EMPTY_TAR_BYTES && tar_bytes > max_tar_bytes
+}
+
+/// Whether a tar of `tar_bytes` may be downloaded now: it is not `too_large`, its predicted training
+/// positions fit under `cap_positions` beside `rows` and the `ahead` predicted for the approved tars
+/// before it, and staging, holding `staged_bytes`, has room for it within `staging_bytes`. An empty
+/// staging always has room, so a tar larger than `staging_bytes` cannot stall the run. With no
+/// training tar yet and none approved before it, it is the one `decide` sends to `train` whatever
+/// the cap, and may be fetched.
+fn may_fetch(rows: &[TarRow], ahead: u64, staged_bytes: u64, tar_bytes: u64, limits: Limits) -> bool {
+    let fits = !passes_cap(rows, ahead, tar_bytes, limits.cap_positions) || (ahead == 0 && !has_train(rows));
+    !too_large(tar_bytes, limits.max_tar_bytes) && fits && (staged_bytes == 0 || staged_bytes + tar_bytes <= limits.staging_bytes)
 }
 
 /// Whether a tar has gone to `train`.
 fn has_train(rows: &[TarRow]) -> bool {
     rows.iter().any(|row| row.dir == "train")
+}
+
+/// The positions in `train`, what the cap counts.
+fn train_positions(rows: &[TarRow]) -> u64 {
+    rows.iter().filter(|row| row.dir == "train").map(|row| row.positions).sum()
 }
 
 /// Deletes every file in staging ending in `.{extension}`, and whether none is left: `tmp` for the
@@ -739,6 +823,37 @@ fn fail(message: String) -> ! {
     process::exit(1);
 }
 
+/// Puts this process in a Job Object that kills its members once its last handle closes: when this
+/// process ends, however it ends, so do the curls it spawned, which join the job. Without it a
+/// `fail` left a download's curl running, holding the smithy's pipe of this job's output open, and
+/// the job looked alive until that curl gave up (2026-11-19, seven minutes).
+fn kill_children_on_exit() {
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    // SAFETY: null attributes and name make an unnamed job with default security.
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        fail(format!("CreateJobObjectW: {}", std::io::Error::last_os_error()));
+    }
+    // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is a valid "no limits" record.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+    // SAFETY: `info` is the record the class names, `size` bytes long, alive for the call.
+    if unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, std::ptr::addr_of!(info).cast(), size) } == 0 {
+        fail(format!("SetInformationJobObject: {}", std::io::Error::last_os_error()));
+    }
+    // SAFETY: `job` is a valid job handle and the pseudo-handle names this process. The handle is
+    // never closed: the process's exit closes it, which is what kills the job.
+    if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } == 0 {
+        fail(format!("AssignProcessToJobObject: {}", std::io::Error::last_os_error()));
+    }
+}
+
 /// Whether the corpus, `LC0_ROOT`, has stopped at its cap, so its `train` no longer grows: a training
 /// run's epoch is fixed at its first round, and a run never resumes over another.
 pub(crate) fn is_complete() -> bool {
@@ -768,9 +883,23 @@ fn load_config(path: &str) -> Lc0Config {
 /// scaled: a scaled run reads a share of it.
 fn read_config(path: &str) -> Result<Lc0Config, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("failed to read {path}: {error}"))?;
-    let config: Lc0Config = serde_yaml::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
-    if config.segment == 0 || config.test.games == 0 || config.staging_bytes == 0 || config.test_positions == 0 || !config.url.ends_with('/') {
-        return Err(format!("{path}: segment, test.games, test_positions and staging_bytes must be positive, and url must end with /"));
+    check_config(serde_yaml::from_str(&text).map_err(|error| format!("{path}: {error}"))?).map_err(|message| format!("{path}: {message}"))
+}
+
+/// `config` if its counts are positive and its url ends with `/`.
+fn check_config(config: Lc0Config) -> Result<Lc0Config, String> {
+    if config.cap_positions == 0
+        || config.segment == 0
+        || config.test.games == 0
+        || config.staging_bytes == 0
+        || config.max_tar_bytes == 0
+        || config.test_positions == 0
+        || !config.url.ends_with('/')
+    {
+        return Err(
+            "cap_positions, segment, test.games, test_positions, staging_bytes and max_tar_bytes must be positive, and url must end with /"
+                .to_string(),
+        );
     }
     Ok(config)
 }
@@ -799,22 +928,20 @@ fn summary_line(rows: &[TarRow], staged: Option<usize>, complete: bool) -> Strin
     let tars = rows.iter().filter(|row| row.games > 0).count();
     let state = if complete { "complete" } else { "not complete" };
     match staged {
-        // A converted tar is deleted from staging, so the downloads are the rows plus the tars staged.
-        Some(staged) => format!(
-            "the Convert's {LC0_ROOT}, with visit counts, {state}: {} tars downloaded, {tars} converted",
-            rows.len() + staged
-        ),
+        // A converted tar is deleted from staging, so the downloads are the converted plus the tars
+        // staged. An empty tar's row is neither: it is never downloaded (`EMPTY_TAR_BYTES`).
+        Some(staged) => format!("the Convert's {LC0_ROOT}, with visit counts, {state}: {} tars downloaded, {tars} converted", tars + staged),
         None => format!("the Convert's {LC0_ROOT}, with visit counts, {state}: {} tars converted", progress::grouped(tars)),
     }
 }
 
-/// The corpus's bytes the cap rule counts, and the cap, as `tars.tsv` has them: the page's corpus line
-/// and bar while no Convert runs, so a finished corpus still shows how much of the cap it filled.
-/// `None` when either cannot be read; `summary` says why.
-pub(crate) fn cap_bytes() -> Option<(u64, u64)> {
+/// The corpus's training positions the cap rule counts, and the cap, as `tars.tsv` has them: the
+/// page's corpus line and bar while no Convert runs, so a finished corpus still shows how much of the
+/// cap it filled. `None` when either cannot be read; `summary` says why.
+pub(crate) fn cap_positions() -> Option<(u64, u64)> {
     let config = read_config(CONFIG_PATH).ok()?;
     let rows = remote_rows().ok()?;
-    Some((rows.iter().map(|row| row.pgn_bytes).sum(), config.cap_bytes))
+    Some((train_positions(&rows), config.cap_positions))
 }
 
 /// `tars.tsv`'s rows on the remote, none before the first tar is done.
@@ -840,12 +967,12 @@ fn staged_tars() -> usize {
 /// training tar (the developer, 2026-10-23): the first tar always converts, into `test`, and while no
 /// tar is in `train` the next goes there whatever the cap, so a small cap (a dev Convert's, scaled)
 /// cannot end with nothing to train on.
-fn decide(rows: &[TarRow], tar_bytes: u64, cap_bytes: u64, test_games: u64) -> Decision {
-    if passes_cap(rows, 0, tar_bytes, cap_bytes) {
+fn decide(rows: &[TarRow], tar_bytes: u64, cap_positions: u64, test_games: u64) -> Decision {
+    if passes_cap(rows, 0, tar_bytes, cap_positions) {
         if !has_train(rows) {
             return Decision::Convert { dir: "train" };
         }
-        let used: u64 = rows.iter().map(|row| row.pgn_bytes).sum();
+        let used = train_positions(rows);
         let predicted = predicted(rows, tar_bytes).expect("a tar passes the cap only by a prediction");
         return Decision::Stop { used, predicted };
     }
@@ -853,22 +980,23 @@ fn decide(rows: &[TarRow], tar_bytes: u64, cap_bytes: u64, test_games: u64) -> D
     Decision::Convert { dir: if games_in_test < test_games { "test" } else { "train" } }
 }
 
-/// A tar's predicted PGN bytes: its size times the largest ratio of PGN bytes to tar bytes in
-/// `rows`; `None` before any tar with games is converted.
+/// A tar's predicted positions: its size times the largest ratio of positions to tar bytes in
+/// `rows`, test tars' too; `None` before any tar with games is converted.
 fn predicted(rows: &[TarRow], tar_bytes: u64) -> Option<u64> {
     let ratio = rows
         .iter()
         .filter(|row| row.tar_bytes > 0 && row.games > 0)
-        .map(|row| row.pgn_bytes as f64 / row.tar_bytes as f64)
+        .map(|row| row.positions as f64 / row.tar_bytes as f64)
         .fold(None, |largest: Option<f64>, ratio| Some(largest.map_or(ratio, |largest| largest.max(ratio))));
     ratio.map(|ratio| (tar_bytes as f64 * ratio).ceil() as u64)
 }
 
-/// Whether a tar of `tar_bytes` would take `data/lc0` past `cap_bytes`, beside what `rows` hold and
-/// `ahead` more bytes predicted for the tars before it. Never with nothing to predict from.
-fn passes_cap(rows: &[TarRow], ahead: u64, tar_bytes: u64, cap_bytes: u64) -> bool {
-    let used: u64 = rows.iter().map(|row| row.pgn_bytes).sum();
-    predicted(rows, tar_bytes).is_some_and(|predicted| used + ahead + predicted > cap_bytes)
+/// Whether a tar of `tar_bytes` would take `train/` past `cap_positions`, beside the training
+/// positions `rows` hold and `ahead` more predicted for the tars before it. Never with nothing to
+/// predict from.
+fn passes_cap(rows: &[TarRow], ahead: u64, tar_bytes: u64, cap_positions: u64) -> bool {
+    let used = train_positions(rows);
+    predicted(rows, tar_bytes).is_some_and(|predicted| used + ahead + predicted > cap_positions)
 }
 
 /// The tars of the listing from `from` on, by name, which is date order.
@@ -911,16 +1039,28 @@ fn remote_size(url: &str) -> u64 {
     length.unwrap_or_else(|| fail(format!("{url} gave no Content-Length")))
 }
 
-/// `curl.exe`'s output, or a stop with its error.
+/// `curl.exe`'s output, or a stop with its error once `RETRIES` retries, `RETRY_DELAY` apart, failed
+/// too: storage.lczero.org sometimes answers a single request with a Cloudflare 525 (its origin's
+/// TLS handshake failed, 2026-11-19) and the next one normally, and one such answer to a tar's size
+/// query used to end the whole run.
 fn curl_text(args: &[&str]) -> String {
-    let output = Command::new("curl.exe")
-        .args(args)
-        .output()
-        .unwrap_or_else(|error| fail(format!("failed to run curl.exe: {error}")));
-    if !output.status.success() {
-        fail(format!("curl.exe {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr)));
+    let mut failures = 0;
+    loop {
+        let output = Command::new("curl.exe")
+            .args(args)
+            .output()
+            .unwrap_or_else(|error| fail(format!("failed to run curl.exe: {error}")));
+        if output.status.success() {
+            return String::from_utf8_lossy(&output.stdout).into_owned();
+        }
+        let error = format!("curl.exe {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim_end());
+        failures += 1;
+        if failures > RETRIES {
+            fail(error);
+        }
+        println!("{error}; retry {failures} of {RETRIES} in {} s", RETRY_DELAY.as_secs());
+        std::thread::sleep(RETRY_DELAY);
     }
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// Downloads `url`, a tar of `tar_bytes` dated `date`, to `path`, through `{path}.tmp`, with curl
@@ -1046,7 +1186,7 @@ fn remove_tmp(tmp_path: &str) {
 }
 
 /// Converts and uploads one tar, already downloaded to staging, and returns its row; `sealed` is
-/// told the tar's PGN bytes so far at each segment sealed, for the cap's place on the board.
+/// told the tar's positions so far at each segment sealed, for the cap's place on the board.
 fn convert_tar(
     config: &Lc0Config, table: &[moves::IndexedMove], stem: &str, dir: &'static str, tar_bytes: u64,
     invariance_printed: &mut bool, sealed: impl Fn(u64),
@@ -1067,9 +1207,13 @@ fn convert_tar(
     while let Some((name, gzipped)) = archive.next_file().unwrap_or_else(|message| fail(format!("{stem}: {message}"))) {
         let Some(game_id) = game_id(&name) else { continue };
         let mut game = Vec::new();
-        flate2::read::GzDecoder::new(&gzipped[..])
-            .read_to_end(&mut game)
-            .unwrap_or_else(|error| fail(format!("{stem}: {name}: failed to gunzip: {error}")));
+        // Lc0's own tars hold the odd damaged game (2026-11-19, `training-run2-test91-20260124-1917`
+        // whole by its Content-Length, one member "incomplete deflate stream"): that game is passed
+        // over, not the run ended. A broken tar or a game that fails to convert still stops it.
+        if let Err(error) = flate2::read::GzDecoder::new(&gzipped[..]).read_to_end(&mut game) {
+            println!("{stem}: {name}: failed to gunzip, the game skipped: {error}");
+            continue;
+        }
         let converted = convert::convert_game(game_id, &game, table, true).unwrap_or_else(|message| fail(format!("{stem}: {name}: {message}")));
         let Some(converted) = converted else {
             row.skipped += 1;
@@ -1084,14 +1228,18 @@ fn convert_tar(
         segment.positions += converted.positions;
         if segment.positions >= config.segment {
             seal_and_upload(&local_dir, &remote_dir, &format!("{stem}-{:02}", row.segments), &mut segment, &mut row);
-            sealed(row.pgn_bytes);
+            sealed(row.positions);
         }
     }
     if segment.games > 0 {
         seal_and_upload(&local_dir, &remote_dir, &format!("{stem}-{:02}", row.segments), &mut segment, &mut row);
-        sealed(row.pgn_bytes);
+        sealed(row.positions);
     }
-    board().conversion = None;
+    let mut board = board();
+    board.converted_bytes += tar_bytes;
+    let spent = board.conversion.take().map_or(Duration::ZERO, |flow| flow.started.elapsed());
+    board.converting += spent;
+    drop(board);
     fs::remove_file(&tar_path).unwrap_or_else(|error| fail(format!("failed to remove {tar_path}: {error}")));
     row
 }
@@ -1207,8 +1355,9 @@ fn append_row(rows: &mut Vec<TarRow>, row: TarRow) {
 mod tests {
     use super::*;
 
-    fn row(dir: &str, tar_bytes: u64, pgn_bytes: u64, games: u64) -> TarRow {
-        TarRow { tar: "t".to_string(), dir: dir.to_string(), tar_bytes, pgn_bytes, games, skipped: 3, positions: 0, segments: 1 }
+    /// A row of `positions`, written as as many PGN bytes: the cap reads the positions alone.
+    fn row(dir: &str, tar_bytes: u64, positions: u64, games: u64) -> TarRow {
+        TarRow { tar: "t".to_string(), dir: dir.to_string(), tar_bytes, pgn_bytes: positions, games, skipped: 3, positions, segments: 1 }
     }
 
     #[test]
@@ -1216,7 +1365,7 @@ mod tests {
         let rows = [row("test", 10, 5, 2), row("train", 10, 5, 3), row("none", 10, 0, 0)];
         assert_eq!(
             summary_line(&rows, Some(4), false),
-            format!("the Convert's {LC0_ROOT}, with visit counts, not complete: 7 tars downloaded, 2 converted")
+            format!("the Convert's {LC0_ROOT}, with visit counts, not complete: 6 tars downloaded, 2 converted")
         );
         assert_eq!(summary_line(&rows, None, true), format!("the Convert's {LC0_ROOT}, with visit counts, complete: 2 tars converted"));
     }
@@ -1304,20 +1453,43 @@ mod tests {
 
     #[test]
     fn a_tar_predicted_past_the_cap_stops_the_run_before_its_download() {
-        // A ratio of 0.1 and 0.2: the larger predicts.
+        // A ratio of 0.1 and 0.2: the larger predicts; 200 training positions used.
         let rows = [row("test", 1000, 100, 65_536), row("train", 1000, 200, 10)];
-        assert_eq!(decide(&rows, 1000, 500, 65_536), Decision::Convert { dir: "train" });
-        assert_eq!(decide(&rows, 1001, 500, 65_536), Decision::Stop { used: 300, predicted: 201 });
+        assert_eq!(decide(&rows, 1000, 400, 65_536), Decision::Convert { dir: "train" });
+        assert_eq!(decide(&rows, 1001, 400, 65_536), Decision::Stop { used: 200, predicted: 201 });
+    }
+
+    #[test]
+    fn the_test_tars_positions_do_not_count_towards_the_cap() {
+        // A ratio of 1: a tar of 100 predicts 100, beside the 100 training positions.
+        let rows = [row("test", 1000, 1000, 65_536), row("train", 1000, 100, 10)];
+        assert_eq!(decide(&rows, 100, 200, 65_536), Decision::Convert { dir: "train" });
+        assert!(passes_cap(&rows, 0, 101, 200));
+    }
+
+    #[test]
+    fn a_config_with_the_old_byte_cap_is_refused() {
+        let config = |cap: &str| {
+            format!(
+                "url: https://x/\nprefix: p-\nfrom: 20260101-0017\n{cap}\nstaging_bytes: 1\nmax_tar_bytes: 1\ntest:\n  games: 1\nsegment: 1\ntest_positions: 1\n"
+            )
+        };
+        let read = |text: String| serde_yaml::from_str::<Lc0Config>(&text).map_err(|error| error.to_string()).and_then(check_config);
+        assert!(read(config("cap_positions: 4294967296")).is_ok());
+        assert!(read(config("cap_bytes: 25769803776")).is_err(), "a stale key is refused, not ignored");
+        assert!(read(config("cap_positions: 0")).is_err());
+        assert!(read(config("cap_positions: 1").replace("max_tar_bytes: 1\n", "")).is_err(), "max_tar_bytes is required");
+        assert!(read(config("cap_positions: 1").replace("max_tar_bytes: 1", "max_tar_bytes: 0")).is_err());
     }
 
     #[test]
     fn a_corpus_always_gets_a_training_tar_whatever_the_cap() {
-        // The test tar alone fills the cap, its test set short or not: the next tar still trains.
+        // The next tar alone passes the cap, the test set short or not: it still trains.
         for test_games in [10, 65_536] {
             let rows = [row("test", 1000, 300, test_games)];
-            assert_eq!(decide(&rows, 1000, 300, 65_536), Decision::Convert { dir: "train" });
-            assert!(may_fetch(&rows, 0, 0, 1000, 300, 3000), "fetched for it");
-            assert!(!may_fetch(&rows, 1, 0, 1000, 300, 3000), "but not a second one, behind it");
+            assert_eq!(decide(&rows, 1000, 299, 65_536), Decision::Convert { dir: "train" });
+            assert!(may_fetch(&rows, 0, 0, 1000, limits(299, 3000)), "fetched for it");
+            assert!(!may_fetch(&rows, 1, 0, 1000, limits(299, 3000)), "but not a second one, behind it");
         }
         let rows = [row("test", 1000, 300, 65_536), row("train", 1000, 300, 10)];
         assert!(matches!(decide(&rows, 1000, 300, 65_536), Decision::Stop { .. }), "once it has one, the cap holds");
@@ -1325,21 +1497,34 @@ mod tests {
 
     #[test]
     fn a_tar_is_fetched_ahead_only_if_it_fits_beside_the_tars_before_it() {
-        // Ratio 0.1, 300 bytes used: a tar of 1000 predicts 100.
+        // Ratio 0.1, no training position yet: a tar of 1000 predicts 100.
         let rows = [row("test", 1000, 100, 10), row("test", 2000, 200, 10)];
-        assert!(!passes_cap(&rows, 0, 1000, 400));
-        assert!(passes_cap(&rows, 1, 1000, 400), "one byte more ahead in the queue tips it over");
+        assert!(!passes_cap(&rows, 0, 1000, 100));
+        assert!(passes_cap(&rows, 1, 1000, 100), "one position more ahead in the queue tips it over");
         assert!(!passes_cap(&[], u64::MAX / 2, 1000, 0), "nothing to predict from: never past the cap");
     }
 
     #[test]
     fn a_tar_is_downloaded_only_within_the_cap_and_staging() {
-        // Ratio 0.1, 300 bytes used: a tar of 1000 predicts 100.
-        let rows = [row("test", 1000, 100, 10), row("test", 2000, 200, 10)];
-        assert!(may_fetch(&rows, 0, 2000, 1000, 400, 3000));
-        assert!(!may_fetch(&rows, 1, 2000, 1000, 400, 3000), "past the cap");
-        assert!(!may_fetch(&rows, 0, 2001, 1000, 400, 3000), "past staging");
-        assert!(may_fetch(&rows, 0, 0, 5000, 400 + 500, 3000), "an empty staging takes even a tar larger than it");
+        // Ratio 0.1, 100 training positions used: a tar of 1000 predicts 100.
+        let rows = [row("test", 1000, 100, 10), row("train", 2000, 100, 10)];
+        assert!(may_fetch(&rows, 0, 2000, 1000, limits(200, 3000)));
+        assert!(!may_fetch(&rows, 1, 2000, 1000, limits(200, 3000)), "past the cap");
+        assert!(!may_fetch(&rows, 0, 2001, 1000, limits(200, 3000)), "past staging");
+        assert!(may_fetch(&rows, 0, 0, 5000, limits(100 + 500, 3000)), "an empty staging takes even a tar larger than it");
+    }
+
+    /// `cap_positions` and `staging_bytes`, with no tar too large.
+    fn limits(cap_positions: u64, staging_bytes: u64) -> Limits {
+        Limits { cap_positions, staging_bytes, max_tar_bytes: u64::MAX }
+    }
+
+    #[test]
+    fn a_tar_larger_than_max_tar_bytes_is_never_fetched() {
+        let max = Limits { max_tar_bytes: 1000, ..limits(u64::MAX, u64::MAX) };
+        assert!(may_fetch(&[], 0, 0, 1000, max), "at the limit, fetched");
+        assert!(!may_fetch(&[], 0, 0, 1001, max), "past it, not even into an empty staging, before any training tar");
+        assert!(!too_large(EMPTY_TAR_BYTES, 1), "an empty tar never is too large");
     }
 
     #[test]

@@ -1,21 +1,22 @@
 use crate::board::chess_move::Move;
+use crate::board::color::Color;
 use crate::board::file::File;
 use crate::board::piece_type::PieceType;
 use crate::board::rank::Rank;
 use crate::board::square::Square;
 use crate::board::Board;
 use crate::movegen::legal::legal_moves;
-use crate::nnue::Network;
+use crate::network::engine::Network;
 use crate::perft::perft;
 use crate::search::{
-    choose_best_move_multipv_with_progress, choose_best_move_with_parameters, choose_best_move_with_progress,
+    choose_best_move_multipv_with_progress, choose_best_move_threaded,
     root_reported_score, select_best_result, single_move_limit, time_limit, IterationReport, PonderState,
-    SearchParameters, DEFAULT_MOVE_OVERHEAD_MS, MATE_SCORE, MAX_PLY,
+    SearchParameters, TimeParameters, DEFAULT_MOVE_OVERHEAD_MS, MATE_SCORE, MAX_PLY,
 };
 use crate::tablebase::{SyzygyTablebase, TbResult};
 use crate::tt::TranspositionTable;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -467,7 +468,8 @@ pub fn split_score(score: i32) -> (Option<i32>, Option<i32>) {
 /// at that same call site (`TranspositionTable::hashfull`'s own doc comment), not computed here
 /// -- this function only ever formats data it's handed, never reaches back into search state.
 /// `root` is the root's tablebase result, `None` outside the tables: the score shown goes through
-/// `root_reported_score`, the report's own score staying the search's.
+/// `root_reported_score`, the report's own score staying the search's. Every network's centipawns
+/// are Elo's, shown as they are.
 fn format_info_line(r: &IterationReport, root: Option<TbResult>, hashfull: u32) -> String {
     let pv = r.pv.iter().map(|&mv| format_move(mv)).collect::<Vec<_>>().join(" ");
     // nps: multiply by 1000 before dividing, not the other way around, so a sub-second
@@ -537,8 +539,11 @@ pub struct Engine {
     /// The `Ponder` option: whether `bestmove` offers a ponder move. False until a GUI sets it.
     ponder: bool,
     /// The `Move Overhead` option, in milliseconds: `DEFAULT_MOVE_OVERHEAD_MS` until a GUI sets
-    /// it, kept across `ucinewgame` as `Hash` is.
+    /// it. Kept across `ucinewgame` as `Hash` is.
     move_overhead_ms: u64,
+    /// The game's full-move number at `board` (FEN field 6, one more per Black move played since),
+    /// which the soft bound grows with (`TimeLimit::with_fullmove`).
+    fullmove: u32,
     /// The most recently started search's own background thread, if it (or an earlier one)
     /// hasn't been joined yet -- `None` once joined, or before any `go` has ever run. See
     /// `join_running_search`'s own doc comment for when and why this gets joined.
@@ -573,17 +578,23 @@ pub struct Engine {
     /// the PeSTO evaluation. `Arc` for the same reason as `tt`: the search's background thread
     /// outlives the `handle` call that spawns it.
     evaluator: Option<Arc<Network>>,
-    /// The search parameters every search uses: the embedded ones (`embedded_parameters`), then any
-    /// field a `setoption` of its UCI name sets.
-    parameters: SearchParameters,
-    /// What the build is (`embedded_description`), said in `id name`; empty for a development build.
+    /// The search parameters every search uses: the embedded ones (`embedded_parameters`), or `None`
+    /// for an untuned build, whose search takes the defaults in its evaluator's unit
+    /// (`search::default_parameters_for`).
+    parameters: Option<SearchParameters>,
+    /// The time parameters every clock is planned with: the embedded ones
+    /// (`embedded_time_parameters`), no option setting them; `None` for an untuned build, whose clock
+    /// takes the defaults in its evaluator's unit (`TimeParameters::untuned_for`).
+    time_parameters: Option<TimeParameters>,
+    /// What the build is (`embedded_description`), said by the startup `info string`, never in
+    /// `id name`; empty for a development build.
     description: String,
     /// Whether the next `go` pins this process to a core group (`core_pinning.rs`): set by `run`
     /// under `--lichess`, cleared by the first `go`, so the engine pins at most once. At a `go`,
     /// not at startup, because the group's size comes from `Threads`, sent before the first `go`.
     pin_at_next_go: bool,
     /// The final score of this engine's last played search in the game, from its own side: the
-    /// previous move's score the clock target's falling-score factor compares against
+    /// previous move's score the time manager's score trend compares against
     /// (`TimeLimit::with_previous_score`). Cleared by `ucinewgame`; never written by a ponder search
     /// the GUI stopped, whose move is not played. `Arc` for the same reason as `tt`.
     last_score: Arc<Mutex<Option<i32>>>,
@@ -622,12 +633,14 @@ impl Engine {
             multipv: DEFAULT_MULTIPV,
             ponder: false,
             move_overhead_ms: DEFAULT_MOVE_OVERHEAD_MS,
+            fullmove: 1,
             running_search: None,
             stdout_lock: Arc::new(Mutex::new(())),
             last_search_output: Arc::new(Mutex::new(Vec::new())),
             tablebase: Arc::new(SyzygyTablebase::new()),
             evaluator: None,
-            parameters: SearchParameters::DEFAULT,
+            parameters: None,
+            time_parameters: None,
             description: String::new(),
             pin_at_next_go: false,
             last_score: Arc::new(Mutex::new(None)),
@@ -639,6 +652,7 @@ impl Engine {
         let mut engine = Engine::new();
         engine.evaluator = embedded_evaluator();
         engine.parameters = embedded_parameters();
+        engine.time_parameters = embedded_time_parameters();
         engine.description = embedded_description();
         engine
     }
@@ -696,13 +710,11 @@ impl Engine {
         match command {
             UciCommand::Uci => {
                 vec![
-                    // Named by the workspace's version, which every crate inherits, then by what the
-                    // build embeds, so a GUI and Lichess show which snapshot plays.
-                    if self.description.is_empty() {
-                        format!("id name Fattorini {}", env!("CARGO_PKG_VERSION"))
-                    } else {
-                        format!("id name Fattorini {} {}", env!("CARGO_PKG_VERSION"), self.description)
-                    },
+                    // Named by the workspace's version, `-dev` but in a release (`engine_name`): a
+                    // rating list's PGNs carry the whole name as the player's (the developer,
+                    // 2026-11-14), so what the build embeds is said by the startup `info string`
+                    // and `about` instead, never here.
+                    format!("id name {}", engine_name(RELEASE_BUILD)),
                     "id author Calogero Zarba".to_string(),
                     format!("option name Hash type spin default {DEFAULT_HASH_MB} min {HASH_MB_MIN} max {HASH_MB_MAX}"),
                     format!(
@@ -766,6 +778,7 @@ impl Engine {
                 let (board, _) = Board::from_fen(STARTPOS_FEN).unwrap();
                 self.board = board;
                 self.ancestors = Vec::new();
+                self.fullmove = 1;
                 // A new game means every remembered position is from an unrelated game and
                 // must not be trusted -- but the table's own size is a separate setting
                 // (`setoption name Hash`) that a fresh game has no reason to disturb, so this
@@ -828,12 +841,13 @@ impl Engine {
     /// robustness rule ("ignore and continue") applied to a multi-step command: whatever
     /// state was reached before the bad step is what's kept, no attempt to guess past it.
     fn set_position(&mut self, fen: &str, moves: &[String]) {
-        let board = match Board::from_fen(fen) {
-            Ok((board, _)) => board,
+        let (board, fullmove) = match Board::from_fen(fen) {
+            Ok(parsed) => parsed,
             Err(_) => return,
         };
         self.board = board;
         self.ancestors = Vec::new();
+        self.fullmove = fullmove;
 
         for text in moves {
             let color = self.board.side_to_move();
@@ -849,6 +863,9 @@ impl Engine {
             // comment for why `ancestors` never includes the current position).
             self.ancestors.push(self.board.hash());
             self.board.make_move(mv);
+            if color == Color::Black {
+                self.fullmove += 1;
+            }
         }
     }
 
@@ -926,10 +943,21 @@ impl Engine {
         infinite: bool,
         ponder: bool,
     ) -> Vec<String> {
-        let limit =
-            time_limit(&self.board, wtime, btime, winc, binc, movestogo, movetime, infinite, self.move_overhead_ms);
-        // A game move with one legal move is capped (`single_move_limit`); `infinite` is not. A
-        // ponder search is the game move's search, so it is capped too, from `ponderhit` on.
+        let limit = time_limit(
+            &self.board,
+            wtime,
+            btime,
+            winc,
+            binc,
+            movestogo,
+            movetime,
+            infinite,
+            self.move_overhead_ms,
+            self.time_parameters.unwrap_or_else(|| TimeParameters::untuned_for(self.evaluator.as_deref())),
+        )
+        .map(|limit| limit.with_fullmove(self.fullmove));
+        // A game move with one legal move searches depth 1 (`single_move_limit`); `infinite` does
+        // not. A ponder search is the game move's search, so it is limited too, from `ponderhit` on.
         let limit = if infinite { limit } else { single_move_limit(&self.board, limit) };
         // No depth ceiling of its own here -- an explicit `go depth N` is passed through exactly
         // as requested, and a `go` with no `depth` at all asks for as far as it can go
@@ -981,6 +1009,9 @@ impl Engine {
         let multipv = self.multipv;
         let stop_signal = Arc::new(AtomicBool::new(false));
         let running_stop_signal = Arc::clone(&stop_signal);
+        // The helper threads' nodes, which thread 0 adds to its own in every `info` line
+        // (`choose_best_move_threaded`); 0 throughout with one thread.
+        let helper_nodes = Arc::new(AtomicU64::new(0));
         let stdout_lock = Arc::clone(&self.stdout_lock);
         let last_search_output = Arc::clone(&self.last_search_output);
         let offers_ponder_move = self.ponder;
@@ -1000,6 +1031,7 @@ impl Engine {
             let tablebase = &tablebase;
             let evaluator = evaluator.as_deref();
             let stop_signal = &*stop_signal;
+            let helper_nodes = &*helper_nodes;
             let ponder_state = ponder_state.as_deref();
             // The root's tablebase result, once per search, for the scores shown
             // (`root_reported_score`); `None` outside the tables.
@@ -1021,7 +1053,7 @@ impl Engine {
                             let stdout_lock = Arc::clone(&stdout_lock);
                             let last_search_output = Arc::clone(&last_search_output);
                             scope.spawn(move || run_main_thread(stop_signal, || {
-                                // multipv <= 1 keeps calling choose_best_move_with_progress
+                                // multipv <= 1 keeps calling choose_best_move_threaded
                                 // exactly as before this option existed -- MultiPV search adds a
                                 // real, extra cost (one full-window search per additional rank),
                                 // so the common, default case pays nothing for a feature it isn't
@@ -1058,9 +1090,9 @@ impl Engine {
                                         },
                                     )
                                 } else {
-                                    choose_best_move_with_progress(
+                                    choose_best_move_threaded(
                                         board, target_depth, limit, ancestors, tt, tablebase, evaluator,
-                                        Some(parameters), thread_idx, stop_signal, ponder_state,
+                                        parameters, thread_idx, stop_signal, helper_nodes, ponder_state,
                                         move |report| {
                                             let line = format_info_line(report, root_tablebase, tt.hashfull());
                                             // Pushed before the print, not after -- see
@@ -1087,9 +1119,9 @@ impl Engine {
                             }))
                         } else {
                             scope.spawn(move || {
-                                choose_best_move_with_parameters(
+                                choose_best_move_threaded(
                                     board, target_depth, limit, ancestors, tt, tablebase, evaluator, parameters,
-                                    thread_idx, stop_signal,
+                                    thread_idx, stop_signal, helper_nodes, None, |_| {},
                                 )
                             })
                         }
@@ -1192,8 +1224,24 @@ fn ponder_move(board: &Board, pv: &[Move], tt: &TranspositionTable) -> Option<Mo
 /// option nor file beside the binary chooses a network.
 const EMBEDDED_NETWORK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded.nnue"));
 
-/// The `parameters.txt` a build embeds (`FATTORINI_PARAMETERS`), empty for the untuned defaults.
-const EMBEDDED_PARAMETERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded-parameters.txt"));
+/// The `search-parameters.txt` a build embeds (`FATTORINI_SEARCH_PARAMETERS`), empty for the
+/// untuned defaults.
+const EMBEDDED_PARAMETERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded-search-parameters.txt"));
+
+/// The `time-parameters.txt` a build embeds (`FATTORINI_TIME_PARAMETERS`), empty for the untuned
+/// defaults.
+const EMBEDDED_TIME_PARAMETERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded-time-parameters.txt"));
+
+/// Whether this build is a release (`FATTORINI_RELEASE`, set by `arena release` alone).
+const RELEASE_BUILD: bool = !env!("FATTORINI_RELEASE_BUILD").is_empty();
+
+/// The engine's name in `id name`: `Fattorini <version>` for a release, `Fattorini <version>-dev`
+/// for every other build (the developer, 2026-11-16), since the version only moves at a release and
+/// a later build would otherwise claim to be it.
+fn engine_name(release: bool) -> String {
+    let dev = if release { "" } else { "-dev" };
+    format!("Fattorini {}{dev}", env!("CARGO_PKG_VERSION"))
+}
 
 /// What the build is (`FATTORINI_DESCRIPTION`), one line, empty for a development build.
 const EMBEDDED_DESCRIPTION: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded-description.txt"));
@@ -1214,17 +1262,30 @@ pub fn embedded_evaluator() -> Option<Arc<Network>> {
     }
 }
 
-/// The embedded parameters, `SearchParameters::DEFAULT` when the build has none; malformed ones end
-/// the process, as a bad network does.
-pub fn embedded_parameters() -> SearchParameters {
+/// The embedded parameters, in the network's unit, `None` when the build has none; malformed ones,
+/// or an old, classical tune, end the process, as a bad network does.
+pub fn embedded_parameters() -> Option<SearchParameters> {
     if EMBEDDED_PARAMETERS.is_empty() {
-        return SearchParameters::DEFAULT;
+        return None;
     }
     let text = String::from_utf8_lossy(EMBEDDED_PARAMETERS);
-    SearchParameters::parse_file_text("the embedded parameters", &text).unwrap_or_else(|error| {
+    Some(SearchParameters::parse_file_text("the embedded parameters", &text).unwrap_or_else(|error| {
         eprintln!("{error}");
         std::process::exit(1);
-    })
+    }))
+}
+
+/// The embedded time parameters, in the network's unit, `None` when the build has none; malformed
+/// ones, or an old, classical tune, end the process, as bad search parameters do.
+pub fn embedded_time_parameters() -> Option<TimeParameters> {
+    if EMBEDDED_TIME_PARAMETERS.is_empty() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(EMBEDDED_TIME_PARAMETERS);
+    Some(TimeParameters::parse_file_text("the embedded time parameters", &text).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }))
 }
 
 /// What the build is, empty for a development build.
@@ -1492,7 +1553,7 @@ mod tests {
 
     #[test]
     fn a_search_parameter_is_no_uci_option() {
-        // Set only by the `parameters.txt` beside the network, so no GUI can disagree with it.
+        // Set only by the `search-parameters.txt` beside the network, so no GUI can disagree with it.
         assert_eq!(parse_command("setoption name RazoringMargin value 150"), UciCommand::Unknown);
     }
 
@@ -1698,34 +1759,41 @@ mod tests {
         assert_eq!(
             engine.handle(UciCommand::Uci),
             vec![
-                format!("id name Fattorini {}", env!("CARGO_PKG_VERSION")),
+                format!("id name Fattorini {}-dev", env!("CARGO_PKG_VERSION")),
                 "id author Calogero Zarba".to_string(),
                 "option name Hash type spin default 16 min 1 max 1024".to_string(),
                 "option name Threads type spin default 1 min 1 max 128".to_string(),
                 "option name SyzygyPath type string default <empty>".to_string(),
                 "option name MultiPV type spin default 1 min 1 max 500".to_string(),
                 "option name Ponder type check default false".to_string(),
-                "option name Move Overhead type spin default 20 min 0 max 5000".to_string(),
+                "option name Move Overhead type spin default 100 min 0 max 5000".to_string(),
                 "uciok".to_string(),
             ]
         );
     }
 
     #[test]
-    fn a_described_build_says_what_it_is_in_its_name() {
+    fn a_described_build_keeps_its_description_out_of_its_name() {
         let mut engine = Engine::new();
         engine.description = "pesto@untuned, commit abc".to_string();
         let replies = engine.handle(UciCommand::Uci);
-        assert_eq!(replies[0], format!("id name Fattorini {} pesto@untuned, commit abc", env!("CARGO_PKG_VERSION")));
+        assert_eq!(replies[0], format!("id name Fattorini {}-dev", env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn only_a_release_is_named_without_dev() {
+        assert_eq!(engine_name(true), format!("Fattorini {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(engine_name(false), format!("Fattorini {}-dev", env!("CARGO_PKG_VERSION")));
+        const { assert!(!RELEASE_BUILD, "tests never build a release") };
     }
 
     #[test]
     fn a_search_with_a_network_plays_a_legal_move() {
-        // The network's values do not matter here, only that the search runs with it and answers:
-        // nnue.rs's own small fixture, given to the engine as a build would embed it.
+        // The network's values do not matter here, only that the search runs with it and answers: a
+        // small random network, written and loaded as a file.
         let path = std::env::temp_dir().join(format!("fattorini-uci-network-test-{}.nnue", std::process::id()));
         let path = path.to_str().unwrap().to_string();
-        crate::nnue::tests::sample_network(8, &[4]).write(&path).expect("failed to write the test network");
+        crate::network::testing::write_sample(&path).expect("failed to write the test network");
 
         let mut engine = Engine::new();
         engine.evaluator = Some(Arc::new(Network::load(&path).expect("the test network loads")));
@@ -1741,7 +1809,7 @@ mod tests {
         // `cargo test` builds with no `FATTORINI_*` set.
         let engine = Engine::embedded();
         assert!(engine.evaluator.is_none());
-        assert_eq!(engine.parameters, SearchParameters::DEFAULT);
+        assert_eq!(engine.parameters, None, "untuned: the search takes the defaults in its evaluator's unit");
         assert!(engine.description.is_empty());
         assert!(embedded_notices().is_empty());
     }
@@ -1818,12 +1886,12 @@ mod tests {
         let offered = |pv: &[Move]| ponder_move(&board, pv, &tt).map(format_move);
         assert_eq!(offered(&[e2e4]), None, "nothing stored, nothing offered");
 
-        tt.store(after.hash(), Move::new(Square::E7, Square::E5, None), 1, 0, crate::tt::Bound::Exact);
+        tt.store(after.hash(), Move::new(Square::E7, Square::E5, None), 1, 0, crate::tt::Bound::Exact, None);
         assert_eq!(offered(&[e2e4]), Some("e7e5".to_string()));
         let d7d5 = parse_move("d7d5", &legal_moves(&after, after.side_to_move())).unwrap();
         assert_eq!(offered(&[e2e4, d7d5]), Some("d7d5".to_string()), "a longer PV's second move comes first");
 
-        tt.store(after.hash(), Move::new(Square::E7, Square::E4, None), 2, 0, crate::tt::Bound::Exact);
+        tt.store(after.hash(), Move::new(Square::E7, Square::E4, None), 2, 0, crate::tt::Bound::Exact, None);
         assert_eq!(offered(&[e2e4]), None, "a stored move illegal there is not offered");
     }
 
@@ -1879,8 +1947,8 @@ mod tests {
     #[test]
     fn ponderhit_after_a_ponder_past_the_target_answers_at_once_from_the_same_search() {
         let mut engine = Engine::new();
-        // Target about 300 ms (`clock_target_ms` at full instability), well under the second spent
-        // pondering.
+        // A hard bound of a few tens of ms (`time_bounds_ms` on 2 s at move 1), well under the
+        // second spent pondering.
         engine.handle(parse_command("go ponder wtime 2000 btime 2000"));
         std::thread::sleep(Duration::from_millis(1_000));
         assert!(bestmoves(&engine.last_search_output.lock().unwrap()).is_empty(), "no bestmove while pondering");
@@ -2332,6 +2400,27 @@ mod tests {
         assert_eq!(engine.move_overhead_ms, MOVE_OVERHEAD_MS_MAX);
         engine.handle(UciCommand::UciNewGame);
         assert_eq!(engine.move_overhead_ms, MOVE_OVERHEAD_MS_MAX, "kept across ucinewgame");
+    }
+
+    #[test]
+    fn set_position_counts_the_full_move_number() {
+        let mut engine = Engine::new();
+        assert_eq!(engine.fullmove, 1);
+        engine.handle(parse_command("position startpos moves e2e4"));
+        assert_eq!(engine.fullmove, 1, "after White's move, still move 1");
+        engine.handle(parse_command("position startpos moves e2e4 e7e5"));
+        assert_eq!(engine.fullmove, 2, "after Black's");
+        engine.handle(parse_command("position fen 4k3/8/8/8/8/8/8/4K3 b - - 0 40 moves e8d8 e1d1"));
+        assert_eq!(engine.fullmove, 41, "from the FEN's field 6");
+        engine.handle(UciCommand::UciNewGame);
+        assert_eq!(engine.fullmove, 1);
+    }
+
+    /// The option of the time management duels is gone: a GUI or lichess-bot config still sending
+    /// it gets the unknown-option treatment, ignored.
+    #[test]
+    fn the_retired_time_management_option_is_unknown() {
+        assert_eq!(parse_command("setoption name TimeManagement value Classic"), UciCommand::Unknown);
     }
 
     #[test]

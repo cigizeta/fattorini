@@ -1,19 +1,21 @@
-# (780 -> 256) x 2 -> 1: 768 piece-square rows plus castling rights and the en passant file, seen
-# from both sides through one shared transform of width 256, concatenated to 512, straight to the
-# output.
+# (91,164 +> 256) * 2 -> 1, screlu: psq's 768 piece rows, the 12 castling and en passant rows and
+# the 90,384 typed threat rows, seen from both sides through one shared table of width 256, each lane
+# clipped and squared, joined to 512, straight to the output.
 architecture:
-  kind: psq
+  core: psq
+  threats: true
   embedding_dim: 256
-  value_head:
+  transform_output: screlu
+  head:
     hidden_dim: []
+    piece_counts: false
 
 training:
-  # Training starts at the first rate and moves to the next after 8 rounds without a new best test
-  # loss, counted from the latest of the last best, the last switch and the end of warmup; the last
-  # rate running out of patience ends the run. A scalar is a single rate.
-  learning_rate: [1.0e-3, 3.0e-4, 1.0e-4]
+  # A budget of 4 passes over the training set: after the warmup the rate falls geometrically from
+  # the first rate to the second, reached at the last step.
+  epochs: 4
+  learning_rate: [1.0e-3, 1.0e-5]
   training_batch_size: 1024
   test_batch_size: 16384
   steps_per_round: 8192
   warmup_rounds: 2         # the rate ramps up linearly over the first 2 rounds
-  patience_rounds: 8

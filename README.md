@@ -1,45 +1,93 @@
 # Fattorini
 
-Fattorini is a UCI chess engine written in Rust. Its evaluation networks are trained on a limited compute
-budget. A release is one `.exe` for Windows, its network embedded: about 3250 on CCRL Blitz's
-scale, by Fattorini's own estimate (below).
+<div align="center">
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark-large.svg">
+  <img src="docs/logo/logo-light-large.svg" alt="Fattorini's logo: two clocks on a tilting beam, a tumbling chess clock" width="240">
+</picture>
+
+<br>
+<br>
+
+</div>
+
+Fattorini is a UCI chess engine written in Rust. It is named after Antonio Fattorini, an Italian
+immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons)
+is credited with making the first chess clock in 1883. Its evaluation networks are trained on a
+limited compute budget. Each release ships as a single Windows `.exe` with the network embedded.
+Fattorini estimates 2027.1.0 at 3423 ± 12 on CCRL 40/15's scale, from games at a short
+time control (below).
+
+The techniques behind Fattorini, from its networks and their training to its search, are explained
+in the book [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/),
+written alongside the engine.
 
 To build Fattorini or train its networks, see [DEV.md](DEV.md).
 
-Fattorini's account on Lichess is [fattorini-bot](https://lichess.org/@/fattorini-bot).
+Fattorini's account on Lichess is [fattorini-bot](https://lichess.org/@/fattorini-bot), which mostly
+plays development versions. Its Lichess
+ratings are on Lichess's scale, against bots and people there: they are not comparable with the
+CCRL estimate below.
 
 ## Strength
 
-An estimate, until CCRL rates Fattorini: **about 3250 on CCRL Blitz, one CPU**, for the network of
-the first release, from three full matches against engines on CCRL Blitz (list of 2026-11-07, single
-CPU), their official Windows builds.
+Version 2026.11.0, on one CPU, is rated **3231 ± 54 on CCRL 40/15** (list of 2026-12-14, 68 games).
 
-| Anchor | CCRL Blitz | Games | Wins - Losses - Draws | Score | Elo vs anchor | Estimate |
-|---|---|---|---|---|---|---|
-| Weiss 1.3 (popcnt) | 3137 ± 15 | 400 | 213 - 102 - 85 | 63.9% | +99 ± 31 | 3236 ± 34 |
-| Halogen 10 (x64-popcnt-avx2) | 3210 ± 10 | 400 | 154 - 118 - 128 | 54.5% | +31 ± 28 | 3241 ± 30 |
-| Velvet 3.2.0 (x86_64-avx2) | 3303 ± 16 | 400 | 121 - 153 - 126 | 46.0% | -28 ± 28 | 3275 ± 32 |
+Version 2027.1.0, on one CPU, is estimated at **3423 ± 12 on CCRL 40/15**, a gain of
+**219 ± 17 Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
+2026.11.0 each played full matches against the same six engines, their official Windows builds,
+and every game was rated together, the six engines held near their CCRL 40/15 ratings. The same
+fit puts 2026.11.0 at 3204 ± 13, beside its CCRL rating above: a check on the method.
+Version 2027.1.0's precise rating is for the CCRL testers to give.
+
+| Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score |
+|---|---|---|---|---|---|
+| Simbelmyne 1.10.0 | 3192 ± 8 | 2027.1.0 | 400 | 277 - 43 - 80 | 79.2% |
+| | | 2026.11.0 | 400 | 167 - 152 - 81 | 51.9% |
+| Princhess 0.22.0 | 3251 ± 15 | 2027.1.0 | 400 | 200 - 61 - 139 | 67.4% |
+| | | 2026.11.0 | 400 | 77 - 219 - 104 | 32.2% |
+| RubiChess 1.9 | 3316 ± 12 | 2027.1.0 | 400 | 220 - 62 - 118 | 69.8% |
+| | | 2026.11.0 | 400 | 107 - 185 - 108 | 40.2% |
+| Ethereal 12.75 | 3375 ± 9 | 2027.1.0 | 400 | 182 - 71 - 147 | 63.9% |
+| | | 2026.11.0 | 400 | 68 - 219 - 113 | 31.1% |
+| Tucano 12.00 | 3432 ± 10 | 2027.1.0 | 400 | 118 - 113 - 169 | 50.6% |
+| | | 2026.11.0 | 400 | 35 - 236 - 129 | 24.9% |
+| Seer 2.6.0 | 3487 ± 7 | 2027.1.0 | 400 | 41 - 193 - 166 | 31.0% |
+| | | 2026.11.0 | 400 | 4 - 289 - 107 | 14.4% |
 
 How it was measured:
 
-- **Time control:** CCRL Blitz is 2'+1" on an Intel i7-4770K, and its testers scale it to their
-  machine by Stockfish 10's `bench`, 2,054 ms on that reference. Here it took 1,052 ms (the official
-  `sf_10` popcnt build, five runs on an idle machine, the bench run alone), so the clock was halved
-  to 1'+0.5".
+- **Time control:** 10"+0.1", the short time control (STC) common in engine testing.
+- **Why STC, against a 40/15 rating:** full 40/15 games would take too long on Fattorini's limited
+  compute budget, and STC buys many more games in the same time. Engines gain and lose relative
+  strength between controls, and games at STC are more
+  decisive, so the gain measured here may overstate the gain at 40/15: the figure is an estimate on
+  40/15's scale, not a 40/15 rating.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
-  10 games at once.
-- **The estimate:** each match's score turned into an Elo difference and added to the anchor's
-  rating; the three combined weighted by the inverse of their variance, 3251 ± 18. Margins are 95%
-  and count each anchor's own CCRL error. The three agree within 40 Elo; the combined margin
-  leaves out what the matches share (the machine, the book, the load), so the real uncertainty is
-  larger.
+  as many games at once as half the logical cores, each pair on its own physical core, every pairing's games
+  interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
+- **The ratings:** every game of both versions rated in one fit by
+  [Ordo](https://github.com/michiguel/Ordo) 1.2.6, each anchor a prior at its CCRL 40/15 rating
+  on the list of 2026-12-14, its standard error that list's error taken as a 95% interval (divided
+  by 1.96), White's advantage and the draw rate fitted
+  (`-y anchors.csv -W -D -s 1000`), the gain's error read from its error matrix (`-e`).
+- **Why double:** both versions faced the same anchors under the same conditions, so their gain is
+  free of what the matches share (the machine, the book, the load). A match between the two
+  versions alone would overstate their gap.
+- **The margins:** 95%, from 1,000 simulations, counting the anchors' own CCRL errors.
 
 ## Running Fattorini
 
 Download the latest `.exe` from this repository's Releases and add it to any UCI GUI, such as
 Cute Chess, Arena or BanksiaGUI. The network is inside the `.exe`: there is nothing else to
 install or set.
+
+The `.exe` is not code-signed, so Windows SmartScreen may warn the first time it runs, and some
+antivirus programs may flag it. Choose "More info", then "Run anyway", or build it from source.
 
 Requirements:
 
@@ -58,84 +106,59 @@ Requirements:
 | `MultiPV` | 1 | 1 to 500 | Lines to report. |
 | `Ponder` | false | | Think on the opponent's time. |
 | `SyzygyPath` | empty | | Syzygy tablebase folders. |
-| `Move Overhead` | 20 | 0 to 5000 | Milliseconds kept back from each move for lag. |
+| `Move Overhead` | 100 | 0 to 5000 | Milliseconds kept back from each move for lag. |
 
-## How Fattorini learns
+## Behind Fattorini
 
-Fattorini improves one generation at a time. The teacher, at first the PeSTO evaluation, then each
-generation's network, plays games against itself, searching every position, and those searches
-become the training labels. One network is trained on them, and it replaces the teacher only if it
-beats it over the board.
+In short, with the chapters of [the book](https://cigizeta.github.io/fattorini/) for the details:
 
-Along the other route, the first generation trains on Leela Chess Zero's published training games,
-from its test91 run, each position with the score of Leela's search; its winner must beat the PeSTO
-evaluation over the board, and from there on it teaches the next generation as above.
-
-### Lambda by progress
-
-Each label blends two opinions about a position: `s`, the teacher's search score, and `z`, the game's
-result, with a weight lambda on the result:
-
-```text
-label = (1 - lambda) * s + lambda * z
-```
-
-How much should the result count? It depends on how far through the game the position is, and on
-how good the teacher is. So Fattorini does not pick a lambda: it measures one from the teacher's own
-games, before training.
-
-Think of `s` and `z` as two witnesses to the position's true value, each with its own errors, and
-trust each in inverse proportion to how noisy it is. Neither error can be seen directly, but what
-`s` and `z` have in common can only be the true value, so whatever `s` does not share with `z` is the
-search's noise. That gives the best weight:
-
-```text
-lambda* = (Var(s) - Cov(s, z)) / (Var(s) + Var(z) - 2 * Cov(s, z))
-```
-
-It is measured in ten stages of the game, by progress from the first position to the last, and
-each position takes its lambda from a line through the ten, never below 0 or above 1.
-
-The shape belongs to the teacher:
-
-- **A weak teacher,** such as PeSTO, stays about equally wrong all game, while the result gets more
-  certain as the game ends. Lambda rises from 0.11 to 0.97: early the search is trusted, late the
-  result.
-- **A strong teacher,** such as Leela Chess Zero, is already accurate. Lambda stays near 0.03, and
-  from mid-game it is 0: the formula finds no noise left to correct, the scores being right about who
-  is winning and only a little timid about how much.
-
-So as Fattorini's own networks improve, their lambda is measured afresh each generation and should move
-from the first shape toward the second, with no schedule to design.
-
-## Inside
-
-- **Search:** alpha-beta with iterative deepening, aspiration windows, a transposition table, null
-  move pruning, late move reductions, futility pruning, razoring, SEE pruning, killer and history
-  heuristics, singular extensions and quiescence search. Several threads share one table.
-- **Evaluation:** an NNUE in integer arithmetic with AVX2, embedded in the `.exe`. The first
-  release's network, `lc0-psq-threats-screlu` generation 1, has 4,876 inputs per side: 780
-  piece-square ones (pieces on squares, castling rights, the en passant file) and 4,096 simplified
-  threats, one for each square pair where a piece of the side attacks an opponent's (no pins, no
-  x-rays). Both sides' inputs feed 256 neurons each, squared after clipping (SCReLU), straight to
-  the output. It was trained on Leela Chess Zero's data (below), the likely main source of its
-  strength. The piece-square part is updated incrementally; the threats are recomputed at each
-  evaluation.
-- **Search parameters:** the pruning and reduction margins tuned by SPSA with the network they ship
-  with.
-- **Endgames:** Syzygy tablebases, both WDL and DTZ.
+- **Evaluation:** an NNUE, `(65,452 +> 512) * 2 -> 16 -> 32 -> 1`, in integer arithmetic with
+  AVX2 and embedded in the `.exe`. Its inputs are
+  [king-relative](https://cigizeta.github.io/fattorini/evaluation/king-relative-inputs.html)
+  piece-square inputs and
+  [threat inputs](https://cigizeta.github.io/fattorini/evaluation/threat-inputs.html), updated
+  incrementally move by move.
+- **Training:** the network
+  [learned from Leela Chess Zero](https://cigizeta.github.io/fattorini/training/learning-from-lc0.html)'s
+  data (see Acknowledgments), the likely main source of its strength, with
+  [labels](https://cigizeta.github.io/fattorini/training/labels.html) blending Leela's evaluation
+  and the game's result by a weight measured along the game, and trained with the
+  [loss and optimizer](https://cigizeta.github.io/fattorini/training/loss-and-optimizer.html) of
+  Fattorini's own trainer. Fattorini's source code can also
+  [bootstrap a network from PeSTO](https://cigizeta.github.io/fattorini/training/bootstrapping-from-pesto.html),
+  with no outside data.
+- **Search:** [alpha-beta](https://cigizeta.github.io/fattorini/search/alpha-beta.html) with
+  [iterative deepening](https://cigizeta.github.io/fattorini/search/iterative-deepening.html),
+  a [transposition table](https://cigizeta.github.io/fattorini/search/transposition-table.html),
+  [static exchange evaluation](https://cigizeta.github.io/fattorini/search/static-exchange-evaluation.html),
+  [move ordering](https://cigizeta.github.io/fattorini/search/move-ordering.html) by
+  [move histories](https://cigizeta.github.io/fattorini/search/move-histories.html),
+  [quiescence search](https://cigizeta.github.io/fattorini/search/quiescence-search.html),
+  [null windows](https://cigizeta.github.io/fattorini/search/null-windows.html),
+  [the null move](https://cigizeta.github.io/fattorini/search/null-move.html),
+  [pruning](https://cigizeta.github.io/fattorini/search/pruning.html),
+  [reductions and extensions](https://cigizeta.github.io/fattorini/search/reductions-and-extensions.html),
+  [correction history](https://cigizeta.github.io/fattorini/search/correction-history.html), and
+  [time management](https://cigizeta.github.io/fattorini/search/time-management.html); several
+  threads share one table ([Lazy SMP](https://cigizeta.github.io/fattorini/search/lazy-smp.html)).
+- **Tuning:** the search's margins and the time management's parameters, tuned by
+  [SPSA](https://cigizeta.github.io/fattorini/tuning/spsa.html) with the network they ship with.
+- **Endgames:** [Syzygy tablebases](https://cigizeta.github.io/fattorini/search/endgame-tablebases.html),
+  both WDL and DTZ.
 
 ## Acknowledgments
 
-Some of Fattorini's networks, the first release's among them, are trained with the self-play games of [Leela Chess Zero](https://lczero.org),
-from its test91 run's training data (storage.lczero.org), made available under the
+Fattorini ships with a network trained on the self-play games of
+[Leela Chess Zero](https://lczero.org), from its test91 run's training data
+(storage.lczero.org), made available under the
 [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), its contents
 under the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/).
-The conversion of that data into Fattorini's training positions is Fattorini's own, in `crates/smithy/src/lc0/`.
+The conversion of that data into Fattorini's training positions is Fattorini's own, in
+`crates/smithy/src/lc0/`.
 
 ## License
 
-Copyright (C) 2026 Calogero Zarba
+Copyright (C) 2026-2027 Calogero Zarba
 
 This program is free software: you can redistribute it and/or modify it
 under the terms of the GNU Affero General Public License as published by
@@ -145,3 +168,8 @@ This program is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
 or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public
 License for more details: the full text is in `LICENSE`.
+
+As an additional term under section 7(e) of the license, no right is granted to use the name
+"Fattorini" or its logo (the files in `docs/logo/`) for a modified version. Forks are welcome, under
+another name and without the logo: the engine's UCI name (`id name`) and the `.exe`'s icon
+included. Unmodified copies of this repository and of its releases may of course keep both.

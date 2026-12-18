@@ -5,16 +5,15 @@ use crate::board::piece::Piece;
 use crate::board::piece_type::PieceType;
 use crate::board::square::Square;
 use crate::board::Board;
-use crate::movegen::sliding::SlidingAttackTable;
-use std::sync::LazyLock;
+use crate::movegen::sliding::{SlidingAttackTable, ROOK_PATTERNS};
 
 /// The 4 directions a rook rays out along: the 4 orthogonal (rank/file) directions.
 const ROOK_DIRECTIONS: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
-/// Built once and cached forever -- same "pure function over a small, fixed,
-/// never-changing domain" reasoning as `KNIGHT_ATTACKS`/`KING_ATTACKS`, just built from
-/// `SlidingAttackTable` instead of a flat per-square table.
-static ROOK_ATTACK_TABLE: LazyLock<SlidingAttackTable> = LazyLock::new(|| SlidingAttackTable::build(ROOK_DIRECTIONS));
+/// Built at compile time, as `KNIGHT_ATTACKS`/`KING_ATTACKS` are (`SlidingAttackTable`'s doc):
+/// 102,400 patterns, more steps than the compiler's const evaluation expects, hence the `allow`.
+#[allow(long_running_const_eval)]
+static ROOK_ATTACK_TABLE: SlidingAttackTable<ROOK_PATTERNS> = SlidingAttackTable::build(ROOK_DIRECTIONS);
 
 /// The set of squares a rook on `square` attacks, given the actual board `occupancy`.
 pub fn rook_attacks(square: Square, occupancy: Bitboard) -> Bitboard {

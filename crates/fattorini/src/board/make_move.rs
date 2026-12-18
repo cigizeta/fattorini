@@ -77,11 +77,7 @@ impl Board {
 
         let previous_en_passant_square = self.en_passant_square;
         self.hash ^= zobrist::en_passant(previous_en_passant_square);
-        self.en_passant_square = match mv.kind() {
-            MoveKind::DoublePawnPush => Some(en_passant_target(mv.from(), mv.to())),
-            _ => None,
-        };
-        self.hash ^= zobrist::en_passant(self.en_passant_square);
+        self.en_passant_square = None;
 
         let previous_halfmove_clock = self.halfmove_clock;
         self.halfmove_clock =
@@ -91,6 +87,19 @@ impl Board {
         // Side to move flips every ply, so this single XOR is the whole side-to-move
         // update -- no before/after comparison needed the way castling/en-passant have one.
         self.hash ^= zobrist::side_to_move();
+
+        // A double push records its square only when the side now to move can capture there
+        // legally: the rules count a square nobody can use as no square at all (FIDE 9.2), so two
+        // positions the rules call the same get the same hash, and a repetition through a double
+        // push is found (the developer, 2026-12-17). Decided after the side to move has flipped,
+        // since the test plays the capture.
+        if mv.kind() == MoveKind::DoublePawnPush {
+            let target = en_passant_target(mv.from(), mv.to());
+            if self.has_legal_en_passant_capture(target) {
+                self.en_passant_square = Some(target);
+                self.hash ^= zobrist::en_passant(self.en_passant_square);
+            }
+        }
 
         UndoInfo {
             captured,
@@ -171,6 +180,49 @@ impl Board {
         self.hash ^= zobrist::en_passant(self.en_passant_square);
     }
 
+    /// Whether the side to move can capture en passant onto `target` legally: one of its pawns
+    /// attacks `target`, an enemy pawn stands beside that pawn on the file of `target`, `target`
+    /// is empty, and the capture, played on a scratch copy, leaves the side's own king out of
+    /// check. A pinned pawn fails the last test, and so does a capture that uncovers the king
+    /// along the rank, both pawns leaving it at once. Runs only after a double push and when a
+    /// position is set up, so its scratch copies cost nothing visible. A board without a king of
+    /// the side to move (some tests build one) has no check to fear.
+    pub(crate) fn has_legal_en_passant_capture(&self, target: Square) -> bool {
+        use crate::movegen::attacks::is_square_attacked;
+        use crate::movegen::pawn::pawn_attacks;
+
+        let color = self.side_to_move;
+        if self.piece_at(target).is_some() {
+            return false;
+        }
+        let own_pawn = Piece::new(color, PieceType::Pawn);
+        let enemy_pawn = Piece::new(color.opposite(), PieceType::Pawn);
+        // The pawns that attack `target` are those an enemy pawn on it would attack.
+        let capturers = pawn_attacks(target, color.opposite()) & self.bitboard(own_pawn);
+        capturers.squares().any(|from| {
+            let pushed = Square::new(target.file(), from.rank());
+            if self.piece_at(pushed) != Some(enemy_pawn) {
+                return false;
+            }
+            let mut scratch = *self;
+            scratch.make_move(Move::en_passant_capture(from, target));
+            let king = scratch.bitboard(Piece::new(color, PieceType::King));
+            king.squares().next().is_none_or(|square| !is_square_attacked(&scratch, square, color.opposite()))
+        })
+    }
+
+    /// Drops an en passant square that no legal capture can use, as one read from a FEN may be:
+    /// FEN records the square after every double push, the board only when it can be used (see
+    /// `make_move`). Called before the hash is computed, by the constructors that take a square
+    /// from outside.
+    pub(crate) fn drop_unusable_en_passant_square(&mut self) {
+        if let Some(target) = self.en_passant_square {
+            if !self.has_legal_en_passant_capture(target) {
+                self.en_passant_square = None;
+            }
+        }
+    }
+
     /// Clears whichever castling rights this move invalidates: the king moving clears
     /// both of its color's rights; a rook moving away from, or being captured on, its own
     /// home square clears just that one side's right. Rights that are already clear are
@@ -236,6 +288,14 @@ fn castling_side_of(color: Color, king_to: Square) -> CastlingSide {
         return CastlingSide::Kingside;
     }
     CastlingSide::Queenside
+}
+
+/// The rook's squares, from and to, when `color`'s king castles to `king_to`: the same squares
+/// `make_move` moves the rook between, for the accumulator update that reads a move instead of
+/// diffing two boards.
+pub(crate) fn castling_rook_squares(color: Color, king_to: Square) -> (Square, Square) {
+    let squares = castling_side_of(color, king_to).squares(color);
+    (squares.rook_from, squares.rook_to)
 }
 
 #[cfg(test)]
@@ -381,7 +441,8 @@ mod tests {
 
     #[test]
     fn double_push_sets_en_passant_square_and_it_round_trips() {
-        let (mut board, _) = Board::from_fen("8/8/8/8/8/8/4P3/8 w - - 0 1").unwrap();
+        // The black pawn on d4 can take e2e4 en passant, so e3 is recorded.
+        let (mut board, _) = Board::from_fen("8/8/8/8/3p4/8/4P3/8 w - - 0 1").unwrap();
         let original_fen = board.to_fen(1);
         let original_hash = board.hash();
 
@@ -393,6 +454,53 @@ mod tests {
         board.unmake_move(mv, undo);
         assert_eq!(board.to_fen(1), original_fen);
         assert_eq!(board.hash(), original_hash);
+    }
+
+    #[test]
+    fn a_double_push_nothing_can_capture_records_no_square() {
+        let (mut board, _) = Board::from_fen("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1").unwrap();
+        board.make_move(Move::double_pawn_push(Square::E2, Square::E4));
+        assert_eq!(board.en_passant_square(), None);
+        assert_eq!(board.hash(), zobrist::compute(&board));
+    }
+
+    #[test]
+    fn a_double_push_whose_only_capturer_is_pinned_records_no_square() {
+        // The black pawn on d4 attacks e3, but the white rook on d1 pins it to the black king on d8
+        // along the d-file: dxe3 would leave the file, so it is illegal.
+        let (mut board, _) = Board::from_fen("3k4/8/8/8/3p4/8/4P3/3RK3 w - - 0 1").unwrap();
+        board.make_move(Move::double_pawn_push(Square::E2, Square::E4));
+        assert_eq!(board.en_passant_square(), None);
+        assert_eq!(board.hash(), zobrist::compute(&board));
+    }
+
+    #[test]
+    fn a_capture_that_uncovers_the_king_along_the_rank_records_no_square() {
+        // The black king a4 and the white rook h4: d2d4 puts the white pawn beside the black pawn
+        // e4, and exd3 would empty both d4 and e4, leaving the king to the rook.
+        let (mut board, _) = Board::from_fen("4K3/8/8/8/k3p2R/8/3P4/8 w - - 0 1").unwrap();
+        board.make_move(Move::double_pawn_push(Square::D2, Square::D4));
+        assert_eq!(board.en_passant_square(), None);
+        assert_eq!(board.hash(), zobrist::compute(&board));
+    }
+
+    #[test]
+    fn a_fen_square_no_legal_capture_can_use_is_dropped() {
+        let (board, _) = Board::from_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1").unwrap();
+        assert_eq!(board.en_passant_square(), None);
+        assert_eq!(board.to_fen(1), "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
+    }
+
+    #[test]
+    fn a_repetition_through_a_double_push_has_the_same_hash() {
+        // 1. e4 Nf6 2. Nf3 Ng8 3. Ng1: the position after 1. e4 recurs, Black to move.
+        let (mut board, _) = Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
+        board.make_move(Move::double_pawn_push(Square::E2, Square::E4));
+        let after_e4 = board.hash();
+        for (from, to) in [(Square::G8, Square::F6), (Square::G1, Square::F3), (Square::F6, Square::G8), (Square::F3, Square::G1)] {
+            board.make_move(Move::new(from, to, None));
+        }
+        assert_eq!(board.hash(), after_e4);
     }
 
     #[test]

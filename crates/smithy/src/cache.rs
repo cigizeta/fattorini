@@ -205,14 +205,16 @@ fn read_pieces(reader: &mut impl Read) -> Vec<u16> {
 /// than duplicating its fields, so `batch.rs` can hand `&record.canonical` straight to it, no adapter
 /// step.
 ///
-/// `labels` holds one label per arm when every lambda of a generation trains in lockstep over one
-/// stream, in arm order; a single lambda's test set gives exactly one.
+/// `label` is the polyline's: the blend of the teacher's label and the result's at the position's own
+/// lambda (`buckets::Labelling`).
 #[derive(Clone)]
 pub struct CacheRecord {
     pub canonical: CanonicalPosition,
-    pub labels: Vec<f32>,
+    pub label: f32,
     /// Where the position stands in its game, for a label blended by progress: set by the PGN stream
-    /// and kept in the buckets; zero (`Progress::UNKNOWN`) wherever nothing needs it.
+    /// and kept in the buckets; zero (`Progress::UNKNOWN`) wherever nothing needs it. Training reads
+    /// only the label, already blended from it at load; the tests read it to check that blend.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub progress: Progress,
 }
 
@@ -229,18 +231,15 @@ impl Progress {
 }
 
 impl CacheRecord {
-    /// A record with one label.
+    /// A record of unknown progress.
     #[cfg(test)]
     pub fn new(canonical: CanonicalPosition, label: f32) -> CacheRecord {
-        CacheRecord { canonical, labels: vec![label], progress: Progress::UNKNOWN }
+        CacheRecord { canonical, label, progress: Progress::UNKNOWN }
     }
 
-    /// The label of a one-label record. Panics on a lockstep record, whose callers must say which
-    /// arm's label they mean.
-    #[cfg(test)]
+    /// Its label, as training reads it.
     pub fn label(&self) -> f32 {
-        assert_eq!(self.labels.len(), 1, "a record of {} labels has no single label", self.labels.len());
-        self.labels[0]
+        self.label
     }
 }
 
@@ -250,18 +249,6 @@ impl CacheRecord {
 /// still occurs in the games, as the final position of a game whose last capture left the kings alone.
 pub fn is_bare_kings(position: &CanonicalPosition) -> bool {
     position.pieces.is_empty()
-}
-
-/// `records`' labels as a row-major `[rows, arms]` matrix, and `arms`: a batch's labels, one column
-/// per arm. Every record must carry the same number of labels.
-pub fn label_matrix(records: &[CacheRecord]) -> (Vec<f32>, usize) {
-    let arms = records.first().map_or(1, |record| record.labels.len());
-    let mut matrix = Vec::with_capacity(records.len() * arms);
-    for record in records {
-        assert_eq!(record.labels.len(), arms, "a batch mixes records of {arms} and {} labels", record.labels.len());
-        matrix.extend_from_slice(&record.labels);
-    }
-    (matrix, arms)
 }
 
 #[cfg(test)]

@@ -51,9 +51,10 @@ pub struct MoveAnnotation {
 /// own PGN, so the canonical definition moved to this shared, dependency-light module instead
 /// (`results_db.rs` now imports it from here). Not every variant is reachable from every caller --
 /// self-play only ever produces `Checkmate`/`Stalemate`/`InsufficientMaterial`/`FiftyMoveRule`/`Repetition` (no
-/// adjudication of any kind, `self_play.rs`'s own `play_one_game` doc comment), while the
-/// fitness-selection match runner can also produce `TimeForfeit`/`Crashed`/`IllegalMove` -- one
-/// shared enum regardless, rather than two overlapping ones to keep in sync by hand.
+/// adjudication of any kind, `self_play.rs`'s own `play_one_game` doc comment), while a match can
+/// also end on `TimeForfeit` -- one shared enum regardless, rather than two overlapping ones to keep
+/// in sync by hand. A player's fault (a crash, an illegal move) is no termination: it stops the run
+/// (`runner.rs`), and the game is never recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Termination {
     Checkmate,
@@ -63,8 +64,6 @@ pub enum Termination {
     Repetition,
     FiftyMoveRule,
     TimeForfeit,
-    Crashed,
-    IllegalMove,
     /// Early stop's win rule (`game::Adjudicator`): both sides' scores agreed on a winner for long
     /// enough. Never outside a tune, whose games alone end early.
     AdjudicatedWin,
@@ -83,8 +82,6 @@ impl Termination {
             Termination::Repetition => "repetition",
             Termination::FiftyMoveRule => "fifty-move",
             Termination::TimeForfeit => "time-forfeit",
-            Termination::Crashed => "crashed",
-            Termination::IllegalMove => "illegal-move",
             Termination::AdjudicatedWin => "adjudication-win",
             Termination::AdjudicatedDraw => "adjudication-draw",
             Termination::AdjudicatedTablebase => "adjudication-tablebase",
@@ -216,8 +213,6 @@ mod tests {
             Termination::Repetition,
             Termination::FiftyMoveRule,
             Termination::TimeForfeit,
-            Termination::Crashed,
-            Termination::IllegalMove,
             Termination::AdjudicatedWin,
             Termination::AdjudicatedDraw,
             Termination::AdjudicatedTablebase,

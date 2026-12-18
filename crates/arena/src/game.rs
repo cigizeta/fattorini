@@ -1,18 +1,16 @@
 //! One game, from an opening position to a result: the arbiter's half of a match. Whose turn it is,
 //! whether the position is checkmate or stalemate or a draw by rule, whose clock is running, and what
-//! the two players are asked for -- but nothing about who wins a *match*, which is `pairing.rs`'s
-//! best-of format and `gate.rs`'s sequential test respectively.
-//!
-//! Its own module because both of those need it, and a game is the same thing under either. Extracted
-//! from `pairing.rs` unchanged apart from `print_moves`, which the parallel gate needs: sixteen games
-//! writing move lines to one terminal at once is unreadable, so the gate prints one line per completed
-//! pair instead and asks for silence here.
+//! the two players are asked for -- but nothing about who wins a *match*, which is the rules'
+//! (`best_of.rs`, `sprt.rs`, `duel.rs`) behind `runner.rs`. `print_moves` silences the move lines:
+//! many games writing to one terminal at once are unreadable, so a run prints one line per
+//! completed pair instead.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fattorini::board::chess_move::Move;
 use fattorini::board::color::Color;
 use fattorini::board::piece::Piece;
 use fattorini::board::piece_type::PieceType;
@@ -37,7 +35,7 @@ pub struct GameOutcome {
 
 pub enum PlyOutcome {
     Decided(GameOutcome),
-    Fault { faulting_color: Color, message: String, moves: Vec<MoveAnnotation>, ply_count: u32 },
+    Fault { faulting_color: Color, message: String },
     Interrupted,
 }
 
@@ -201,6 +199,9 @@ pub fn play_one_game(
     let (mut board, mut fullmove_number) =
         Board::from_fen(starting_fen).unwrap_or_else(|error| panic!("opening book gave an invalid FEN {starting_fen:?}: {error:?}"));
     let mut ancestor_hashes = vec![board.hash()];
+    // The positions themselves, beside their hashes: a repetition ends the game only once the
+    // positions confirm what the hashes suggest (`Board::repetition_count`).
+    let mut ancestor_positions = vec![board];
     let mut moves_uci: Vec<String> = Vec::new();
     let mut annotations: Vec<MoveAnnotation> = Vec::new();
     // `None` under a fixed depth: there is no clock to run, so there is also no time forfeit and
@@ -245,7 +246,7 @@ pub fn play_one_game(
         // Threefold, the real rule -- unlike self-play's own deliberate twofold deviation
         // (`self_play.rs`'s own doc comment covers why), tournaments follow the rules of chess
         // strictly, so this stays untouched.
-        if ancestor_hashes.iter().filter(|&&hash| hash == board.hash()).count() >= 3 {
+        if board.repetition_count(&ancestor_positions) >= 3 {
             break PlyOutcome::Decided(GameOutcome { result: 0.5, termination: Termination::Repetition, ply_count: ply, moves: annotations });
         }
         if let Some(result) = early_stop.and_then(|tablebase| {
@@ -258,10 +259,12 @@ pub fn play_one_game(
         }
 
         let limit = match control {
-            Control::Fischer(time_control) => MoveLimit::Fischer {
-                white_remaining: white_clock.expect("a Fischer control builds both clocks").remaining(),
-                black_remaining: black_clock.expect("a Fischer control builds both clocks").remaining(),
+            Control::Clock(time_control) => MoveLimit::Clock {
+                white_remaining: white_clock.expect("a clock control builds both clocks").remaining(),
+                black_remaining: black_clock.expect("a clock control builds both clocks").remaining(),
                 increment: time_control.increment,
+                moves_to_go: if side_to_move == Color::White { white_clock } else { black_clock }
+                    .and_then(|clock| clock.moves_to_go()),
             },
             Control::FixedDepth(depth) => MoveLimit::FixedDepth(depth),
         };
@@ -273,6 +276,7 @@ pub fn play_one_game(
             // threefold check above, which the search's history must not hold (`MoveRequest`).
             ancestors: &ancestor_hashes[..ancestor_hashes.len() - 1],
             limit,
+            fullmove: fullmove_number,
         };
 
         let think_started = Instant::now();
@@ -291,7 +295,7 @@ pub fn play_one_game(
             }
             Ok(MoveOutcome::Interrupted) => break PlyOutcome::Interrupted,
             Err(fault) => {
-                break PlyOutcome::Fault { faulting_color: side_to_move, message: fault_message(fault), moves: annotations, ply_count: ply };
+                break PlyOutcome::Fault { faulting_color: side_to_move, message: fault_message(fault) };
             }
         };
 
@@ -307,12 +311,10 @@ pub fn play_one_game(
             None => None,
         };
 
-        let Some(mv) = parse_move(&report.best_move_uci, &legal) else {
+        let Some(mv) = parse_engine_move(&report.best_move_uci, &legal) else {
             break PlyOutcome::Fault {
                 faulting_color: side_to_move,
                 message: format!("illegal or unparseable move {:?}", report.best_move_uci),
-                moves: annotations,
-                ply_count: ply,
             };
         };
 
@@ -347,6 +349,7 @@ pub fn play_one_game(
         moves_uci.push(mv_uci);
         board.make_move(mv);
         ancestor_hashes.push(board.hash());
+        ancestor_positions.push(board);
         ply += 1;
 
         if early_stop.is_some() {
@@ -367,9 +370,28 @@ pub fn play_one_game(
     outcome
 }
 
+/// Another engine's `bestmove`, read as leniently as GUIs read it: surrounding blanks ignored and
+/// letters in any case, since some engines write a promotion in capitals (Simbelmyne 1.10.0's
+/// `b7b8Q`). UCI's squares and promotion letters are all lowercase, so this rescues only a move
+/// spelled loosely: an illegal move still faults.
+fn parse_engine_move(text: &str, legal: &[Move]) -> Option<Move> {
+    parse_move(&text.trim().to_ascii_lowercase(), legal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_engine_move_is_read_whatever_its_case_and_blanks() {
+        let (board, _) = Board::from_fen("8/1P2k3/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        let legal = legal_moves(&board, board.side_to_move());
+        let queen = parse_engine_move("b7b8q", &legal).expect("the lowercase promotion is legal");
+        assert_eq!(parse_engine_move("b7b8Q", &legal), Some(queen));
+        assert_eq!(parse_engine_move(" B7B8Q\r", &legal), Some(queen));
+        assert_eq!(parse_engine_move("b7b6", &legal), None);
+        assert_eq!(parse_engine_move("b7b8x", &legal), None);
+    }
 
     #[test]
     fn format_clock_shows_a_dash_when_the_control_has_no_clock() {

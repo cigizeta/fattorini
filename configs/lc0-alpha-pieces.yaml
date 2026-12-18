@@ -1,0 +1,51 @@
+# STALE: Will be fixed later
+
+# The alpha_pieces transformer on Lc0's corpus, value head only (2026-11-18):
+# trained exactly as the NNUEs are, on the scattered buckets grouped by piece count, labelled by the
+# polyline, under the fixed budget, judged on the same frozen test set. Compared with an NNUE by
+# test loss alone: the engine cannot play a transformer, so the attempt ends at its training, with no
+# round robin, no gate and no tune. A scaled attempt first, its scale chosen at New attempt, beside an
+# NNUE baseline at the same scale.
+
+# The forge. One run, labelled at the polyline measured on its corpus, as every attempt.
+# Unused by a transformer, which plays no game; required by the forge, and kept as the budgeted
+# NNUE configs have them.
+training_positions: 1073741824
+test_positions: 4194304
+round_robin_pairs: 400
+gate_elo_d: 35
+tune:
+  length: default
+  control: 10+0.1
+
+# The networks' unit: the old S, Lc0's slope at equality, files of format version 2.
+unit: lc0
+labels: lc0
+
+# A small shape to start (width 64, 4 layers): [CLS] and one token per piece, each telling its side,
+# 4 heads, pre-norm blocks, the feed-forward part 4 times the width, no dropout, and a value head
+# reading [CLS] through one hidden layer of 32.
+architecture:
+  kind: transformer
+  embedding_dim: 64
+  num_layers: 4
+  num_heads: 4
+  feedforward_dim: 256
+  value_head:
+    hidden_dim: [32]
+
+training:
+  attention: full
+  # The budgeted NNUEs' batches and rounds, so the losses are compared at the same steps.
+  training_batch_size: 4096
+  test_batch_size: 16384
+  steps_per_round: 4096
+  # The budgeted NNUEs' schedule, 4 passes, the rate falling geometrically, but from 3e-4, not 1e-3
+  # (2026-11-18): trained alone on the scaled buckets, the transformer's loss jumped at 1e-3 and
+  # fell steadily at 3e-4 (0.6762 against 0.6833 after 400 batches of 1024). Down to 1e-5, not 3e-6:
+  # scaled at 1/1024, 1e-5 ended at test loss 0.6534, 3e-6 at 0.6584, behind from the start, since a
+  # geometric fall to a lower end lowers the rate throughout. A pass is the full batches of one piece
+  # count, a count's partial batch dropped each epoch.
+  epochs: 4
+  learning_rate: [3.0e-4, 1.0e-5]
+  warmup_rounds: 1

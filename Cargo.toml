@@ -3,10 +3,11 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "2026.11.0"
+version = "2027.1.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "AGPL-3.0-only"
+authors = ["Calogero Zarba"]
 
 # Dead code is never tolerated: every build fails on it, the `bin/` wrappers' included. Not every
 # warning: a new toolchain's lint would then break the build. A `pub` item of a library is never
@@ -16,6 +17,14 @@ dead_code = "deny"
 unused = "deny"
 non_shorthand_field_patterns = "deny"
 
+# Whole-program optimization: one codegen unit and fat LTO let the engine's hot paths (the
+# accumulator's update, the head, the search) inline across modules and crates. Slower release
+# builds. No `panic = "abort"`: lan-http and the smithy catch panics (`catch_unwind`), and a profile
+# is the workspace's.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # The versions every crate shares. Why each crate needs a dependency is said where it uses it.
 [workspace.dependencies]
 fattorini = { path = "crates/fattorini" }
@@ -23,6 +32,7 @@ pgn-replay = { path = "crates/pgn-replay" }
 progress = { path = "crates/progress" }
 lan-http = { path = "crates/lan-http" }
 ctrlc = "3.5.2"
+embed-resource = "3.0"
 # `smithy start` and `arena start` log their events to stdout (`progress::log_events`); no regex filter.
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 flate2 = "1"

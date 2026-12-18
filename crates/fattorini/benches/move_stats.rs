@@ -3,7 +3,7 @@
 //! reached but pruned, searched, or the cause of the cutoff. Measures where a move picker's quiet
 //! thresholds should sit.
 //!
-//! In-process and single-threaded, like `nnue_bench`, and only under the `move-stats` feature, which
+//! In-process and single-threaded, like `network_bench`, and only under the `move-stats` feature, which
 //! compiles the recording into the search:
 //!
 //! `cargo bench --bench move_stats --features move-stats -- --depth 9 --csv history.csv`
@@ -16,7 +16,7 @@ use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
 use fattorini::move_stats::{bucket, bucket_low, take, MoveStats, BUCKETS, DEPTHS, OUTCOMES};
-use fattorini::nnue::Network;
+use fattorini::network::engine::Network;
 use fattorini::search::choose_best_move;
 use fattorini::tablebase::SyzygyTablebase;
 use fattorini::tt::TranspositionTable;

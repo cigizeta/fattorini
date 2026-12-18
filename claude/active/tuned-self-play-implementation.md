@@ -1,7 +1,9 @@
 # Tuned self-play: implementation plan
 
-**Status:** planned and implemented 2026-11-08, awaiting the developer's check. The design and its
-seven decisions are in tuned-self-play.md.
+**Status:** planned and implemented 2026-11-08; **the code checked in use** (2026-11-18): every tune
+since runs on it. Of section 4, step 1 is done (the lc0 network's 32k tune, 2026-11-09, test 4);
+steps 2 and 3, PeSTO's tune and its corpus played again, wait for the PeSTO track (TODO.md, the PeSTO line under Evaluation).
+The design and its seven decisions are in tuned-self-play.md.
 
 ## 1. The tune's length and start (`spsa.rs`, `tune.rs`, `smithy.rs`)
 
@@ -31,6 +33,8 @@ seven decisions are in tuned-self-play.md.
 - `Work::Pairs` gains `sides`, the two sides' parameters for a gate or round robin (a test keeps its
   own, `Shared::test`). A round robin: the defaults on both sides. A gate: the challenger the
   defaults; the teacher the defaults, or PeSTO's tune when PeSTO is the teacher (decision 3).
+  **Superseded 2026-11-16 (the developer):** a gate is untuned against untuned, PeSTO too; PeSTO
+  is not tuned yet, and a gate is a sanity check.
 - The test that pinned the old values goes; tests check that self-play deals its `parameters`, a
   gate its `sides`, a round robin the defaults, and which player taught a generation
   (`teacher_player`).

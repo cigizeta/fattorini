@@ -5,9 +5,8 @@
 # LIBTORCH_USE_PYTORCH is deliberately not set here -- that variable is read only by torch-sys's own
 # build script at compile time, and `.cargo/config.toml` sets it. The `cargo build` line below needs
 # this repo's own .fattorini venv active (DEV.md's "Setting up a machine" section), so
-# this checks for it explicitly before ever invoking cargo: without it, `cargo build --bin
-# smithy` would fail with a torch-sys/build-script error that gives no hint the real problem is just
-# an inactive venv.
+# this activates it itself when it is not already: without it, `cargo build --bin smithy` would fail
+# with a torch-sys/build-script error that gives no hint the real problem is just an inactive venv.
 #
 # The venv is `.fattorini`, not the conventional `.venv`, so that an active one names this project and
 # is never mistaken for another project's.
@@ -25,10 +24,20 @@ if [ -n "$active_venv" ]; then
     active_venv="$(cygpath -u "$active_venv")"
 fi
 if [ "$active_venv" != "$REPO_ROOT/.fattorini" ]; then
-    echo "smithy: this repo's own .fattorini venv is not active (VIRTUAL_ENV=${VIRTUAL_ENV:-<unset>}) --" \
-         "run \`source $REPO_ROOT/.fattorini/Scripts/activate\` first, see DEV.md's \"Setting up" \
-         "a machine\" section" >&2
-    exit 1
+    # Not active (or another venv is): activate this repo's own for this script's process alone, the
+    # caller's shell untouched. The activate script is not written for `set -u`, hence the pause.
+    # A different venv active in the caller needs no `deactivate` first: shell functions are not
+    # inherited by this script, and activate overrides VIRTUAL_ENV and puts its own Scripts first
+    # on PATH.
+    ACTIVATE="$REPO_ROOT/.fattorini/Scripts/activate"
+    if [ ! -f "$ACTIVATE" ]; then
+        echo "smithy: no $ACTIVATE -- see DEV.md's \"Setting up a machine\" section" >&2
+        exit 1
+    fi
+    set +u
+    # shellcheck disable=SC1090
+    source "$ACTIVATE"
+    set -u
 fi
 
 # `stop` and `status` only talk to the running smithy over 127.0.0.1, so they skip the build: Windows

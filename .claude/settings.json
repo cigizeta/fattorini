@@ -1,6 +1,33 @@
 {
   "permissions": {
-    "deny": ["Bash", "PowerShell", "NotebookEdit", "Monitor"],
-    "ask": ["Edit", "Write"]
+    "additionalDirectories": [
+      "../Tony",
+      "../Stockfish",
+      "../gaiachess",
+      "../Reckless"
+    ],
+    "deny": [
+      "Bash",
+      "PowerShell",
+      "NotebookEdit",
+      "Monitor",
+      "Edit(../Tony/**)",
+      "Edit(../Stockfish/**)",
+      "Edit(../gaiachess/**)",
+      "Edit(../Reckless/**)",
+      "Write(../Tony/**)",
+      "Write(../Stockfish/**)",
+      "Write(../gaiachess/**)",
+      "Write(../Reckless/**)"
+    ],
+    "ask": ["Edit", "Write"],
+    "allow": [
+      "WebFetch",
+      "mcp__claude-vscode__getDiagnostics",
+      "Read(../Tony/**)",
+      "Read(../Stockfish/**)",
+      "Read(../gaiachess/**)",
+      "Read(../Reckless/**)"
+    ]
   }
 }

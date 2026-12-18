@@ -22,4 +22,8 @@ if [ "$control" = 0 ] || [ ! -f "$REPO_ROOT/target/release/arena.exe" ]; then
     # through bin/fattorini, so it must be as fresh as the arena itself.
     cargo build --release --bin arena --bin fattorini
 fi
+# `arena release` renders the book through bin/site, so it needs this Git Bash: given a bare `bash`,
+# Rust's Command searches System32 before the PATH, and may start WSL's bash there instead.
+FATTORINI_BASH="$(cygpath -w "$BASH")"
+export FATTORINI_BASH
 exec "$REPO_ROOT/target/release/arena.exe" "$@"

@@ -3,7 +3,7 @@
 //! that file's `arenas` lists that answers, unclaimed, and polls those it holds
 //! (`keep_claims`). Its jobs are started and stopped from its page. A job of the arena slot, one at a time,
 //! is a tune (`--tune <player>`, `tune.rs`), PeSTO's Play (`--play pesto`, its corpus, `pesto.rs`), or
-//! a forge (`--forge <config> <run>`), a run of a config: the simplified self-training route, whole
+//! a forge (`--forge <config> <attempt>`), an attempt of a config: the simplified self-training route, whole
 //! generations run unattended. Beside it, the source slot holds Lc0's Convert (`--convert lc0`,
 //! `lc0/`) or a book job (`--book <source> [--weights counts]`, `book.rs`), one at a time: neither
 //! needs the arenas nor the GPU, and both stream large files through the remote. A generation:
@@ -12,28 +12,27 @@
 //!    game appended as it arrives, closed into segments of `SEGMENT_POSITIONS`. Generation 1 plays
 //!    nothing: it trains on its source's whole corpus (`lc0-`, `pesto-`), judged on the source's
 //!    frozen test set.
-//! 2. **Train:** `train_in_lockstep`, 9 lambdas stacked, the direct blend, patience and rollback on
-//!    the frozen test set (`freeze.rs`), warm-started from the teacher.
-//! 3. **Round robin** among the 9 candidates.
+//! 2. **Train:** `training::train`, one network on its budget, judged on the frozen test set
+//!    (`freeze.rs`), warm-started from the teacher.
+//! 3. **Round robin** among the budget's kept checkpoints, nine of them.
 //! 4. **Gate:** the winner against the teacher, an SPRT.
-//! 5. **Decide:** a pass promotes the winner and centres the next grid on its lambda, the next
-//!    generation waiting for the developer's Resume; a fail stops the run (`Phase::Stopped`), a new
-//!    run starting over. A generation has one training set, no retry with more data (the developer,
+//! 5. **Decide:** a pass promotes the winner, the next generation waiting for the developer's Resume; a fail stops the attempt (`Phase::Stopped`), a new
+//!    attempt starting over. A generation has one training set, no retry with more data (the developer,
 //!    2026-11-02).
 //!
-//! Each run lives in the repository's `data/networks/<config>/run-<n>/` (`players::run_dir`), with its
+//! Each attempt lives in the repository's `data/networks/<config>/attempt-<n>/` (`players::attempt_dir`), with its
 //! own frozen copy of its config, local to the smithy; every phase resumes from its files. Its files
 //! reach Drive, the remote (`remote::remote_path`), whole, never written there piece by piece: the
-//! files that change along the run copied at every phase boundary (`Run::mirror_living`), every
+//! files that change along the attempt copied at every phase boundary (`Attempt::mirror_living`), every
 //! network as soon as it is made (`publish`), the arenas reading each by its name there, and a closed
 //! generation moved whole (`archive.rs`). `smithy stop` and `status` reach a running smithy over
 //! `127.0.0.1` alone.
 //!
-//! A smithy runs on any machine. A full run trains only where CUDA is (`has_gpu`); a scaled run
-//! (`GenConfig::scale`, `scale.rs`) is a run like any other, on Drive, at `1/s` of its volumes and
+//! A smithy runs on any machine. A full attempt trains only where CUDA is (`has_gpu`); a scaled
+//! attempt (`GenConfig::scale`, `scale.rs`) is an attempt like any other, on Drive, at `1/s` of its volumes and
 //! work, and trains on the CPU.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,49 +47,45 @@ use lan_http::{Listener, Reply, Request};
 use fattorini::pipeline::protocol::{
     self, entries_text, Alive, Chore, Claim, Entry, Hello, HelloReply, Limit, Player, TaskKind, ALIVE_PATH, ARENA_PORT,
     CHORE_PATH, CHORE_TAG, CLAIM_PATH, CLAIM_POLL, HELLO_PATH, JOBS_PATH, LATE_AFTER, LOOPBACK, MACHINES_PATH, PESTO, RELEASE_AFTER,
-    RELEASE_PATH, SEQ_TAG, SESSION_TAG, SMITHY_PORT, STATUS_PATH, STOP_PATH, TASK_PATH,
+    RELEASE_PATH, SCORE_FEN_TAG, SCORE_MOVE_TAG, SCORE_PARENT_TAG, SEQ_TAG, SESSION_TAG, SMITHY_PORT, STATUS_PATH, STOP_PATH,
+    TASK_PATH, ScoreRecord,
 };
 use fattorini::pipeline::preprocessing_config;
-use fattorini::pipeline::preprocessing_config::{lambdas_text, ArmLambda};
 use fattorini::pipeline::segments::{self, SegmentMeta, META_SUFFIX};
-use fattorini::pipeline::{generation, players, remote};
+use fattorini::pipeline::{generation, home, players, remote};
 
 use super::archive::{self, Archiver};
-use super::{lease, tree};
+use super::{attempt_config, lease, tree};
 use super::scale;
 use super::cache::CacheRecord;
-use fattorini::nnue::Tuning;
+use fattorini::network::tuning::Tuning;
 use fattorini::labels::{Curve, LOGISTIC};
-use fattorini::search::SearchParameters;
+use fattorini::bench::loaded_bench;
+use fattorini::pipeline::spsa::TuneKind;
+use fattorini::search::{SearchParameters, TimeParameters};
 
-use super::matches;
+use super::trials;
 use super::rounds_display;
 use super::sprt::{Sprt, Verdict};
 use super::tune::{self, Tune};
-use super::{book, freeze, lc0, pesto, polyline, tasks};
+use super::{book, book_scores, freeze, lc0, pesto, polyline, tasks};
 
 use super::bucketed_train_stream::BucketedTrainStream;
 use super::grouped_test_set::GroupedTestSet;
-use super::net_config::{self, ArchitectureKind, NetConfig};
-use super::stacked_transformer::StackedTransformer;
+use super::net_config::{self, NetConfig};
 use super::{transformer_batch, transformer_network};
 use super::pgn_stream::StreamFile;
 use super::buckets::{self, BucketStream, Labelling, Prepared};
 use super::pgn_train_stream;
-use super::stacked_network::StackedNetwork;
 use super::train_stream::BatchSource;
-use super::candidates::{export_best, feature_set_of};
-use super::lockstep::{self, open_stack, train_in_lockstep, Arm, LockstepParts};
-use super::{batch, candidates, checkpoint_store, nnue_network, round, round_robin};
+use super::budget::Budget;
+use super::training::{self, open_one_arm, Arm, RunParts};
+use super::{candidates, checkpoint_store, network_batch, network_model, round, round_robin};
 
 const PREFIX: &str = "smithy";
 
 /// Where the NNUE forges' buckets are scattered (`buckets.rs`): local, disposable, never on Drive.
 const BUCKETS_ROOT: &str = "data/buckets";
-
-/// The grid's size and fine step: 9 lambdas 0.01 apart, centred on the previous winner.
-const GRID: i32 = 9;
-const STEP_HUNDREDTHS: i32 = 1;
 
 const POLL: Duration = Duration::from_millis(500);
 
@@ -109,8 +104,9 @@ const LOW_WATER_PER_WORKER: u64 = 2;
 const CLAIM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The longest wait between two claims of a machine that keeps failing them: its waits double from
-/// `CLAIM_POLL` up to this.
-const CLAIM_BACKOFF_CAP: Duration = Duration::from_secs(5 * 60);
+/// `CLAIM_POLL` up to this. A minute, not five: an arena restarted after a power cut once waited out
+/// most of a five-minute wait, answering all along (2026-11-13), while a claim costs one LAN request.
+const CLAIM_BACKOFF_CAP: Duration = Duration::from_secs(60);
 
 /// Self-play games are appended, as they arrive, to an open file per directory, closed into a
 /// segment (`.pgn.zst` and its `.meta`, as the readers take them) at this many positions, and when
@@ -131,42 +127,27 @@ fn say(text: String) {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GenConfig {
-    /// How each generation's arms are labelled: the grid of constant lambdas (the default), or one
-    /// arm at the polyline, each position at its own lambda by its progress (`polyline.rs`).
-    #[serde(default)]
-    lambda: LambdaMode,
-    /// Generation 1's grid centre; later ones centre on the previous winner. A grid's alone: a
-    /// polyline run has none.
-    #[serde(default)]
-    grid_center: Option<f64>,
     /// Training positions a self-play generation plays, from generation 2 on: generation 1 trains on
     /// its source's whole corpus instead.
     training_positions: u64,
     /// Each teacher's frozen test set, as `training_positions`: a source's generation 1 is judged on
     /// the source's own.
     test_positions: u64,
+    /// Pairs a pairing of the budget's round robin among its checkpoints: 400 in the configs, for
+    /// nine players 6,400 games a candidate. A scaled attempt's shrunk by `scale::games`.
     round_robin_pairs: u32,
     gate_elo_d: f64,
     /// The tune of each generation whose challenger passed its gate, started by hand from the page.
     tune: tune::TuneConfig,
-    /// A scaled run's `s`, its volumes and work `1/s` of a full run's (`scale_forge`): written into
-    /// the run's own copy of its config at New run (`freeze_run_config`), never in `configs/`, so a
-    /// run is scaled or not for its whole life.
+    /// A scaled attempt's `s`, its volumes and work `1/s` of a full attempt's (`scale_forge`): written
+    /// into the attempt's own copy of its config at New attempt (`freeze_attempt_config`), never in
+    /// `configs/`, so an attempt is scaled or not for its whole life.
     #[serde(default)]
     scale: Option<u64>,
     /// The source generation 1 trains on, from the file's `labels:`: set by `load_config`, never
     /// written as a forge key, and always there once loaded.
     #[serde(skip)]
     source: Option<Source>,
-}
-
-/// A forge config's `lambda:` key.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum LambdaMode {
-    #[default]
-    Grid,
-    Polyline,
 }
 
 impl GenConfig {
@@ -178,7 +159,7 @@ impl GenConfig {
         self.gate_elo_d
     }
 
-    /// The source generation `generation` trains on: a sourced run's first, gated against PeSTO;
+    /// The source generation `generation` trains on: a sourced attempt's first, gated against PeSTO;
     /// every later one is self-play taught by its predecessor's winner.
     fn on_source(&self, generation: u32) -> Option<Source> {
         self.source.filter(|_| generation == 1)
@@ -223,8 +204,8 @@ impl Source {
     }
 
     /// What its corpus's centipawns are read through: Lc0's files through Lc0's curve, which gives back
-    /// its Q itself, an error until they are rewritten into it (`lc0::rewrite`); PeSTO's through the
-    /// logistic at S.
+    /// its Q itself, an error until they are rewritten into it (`lc0::rewrite`); PeSTO's, its own
+    /// evaluations written by no formula, through the logistic at Elo's S (`labels::LOGISTIC`).
     fn curve(self) -> Result<Curve, String> {
         match self {
             Source::Lc0 => lc0::rewrite::corpus_curve(),
@@ -254,7 +235,7 @@ impl Source {
         }
     }
 
-    /// Why a run cannot start on it yet: its corpus incomplete, and the job that completes it.
+    /// Why an attempt cannot start on it yet: its corpus incomplete, and the job that completes it.
     fn incomplete(self) -> String {
         let job = match self {
             Source::Lc0 => "Convert, on the lc0 page",
@@ -278,11 +259,16 @@ fn check_forge_name(name: &str, source: Option<Source>) -> Result<(), String> {
 /// A forge config's top-level keys that are its network's (`net_config::load`, `labels:` read by
 /// `preprocessing_config::load_labels`). Any other key is a forge key, read strictly, so a retired
 /// key is refused as an unknown one.
-const NETWORK_KEYS: [&str; 3] = ["labels", "architecture", "training"];
+const NETWORK_KEYS: [&str; 4] = ["labels", "architecture", "training", "unit"];
 
 /// The forge config at `path`, one file: its forge keys, strictly, and its network's sections.
 /// An error for a file that is not one (no `architecture:`, as a tune config); a network section
 /// that cannot be read panics, as `net_config::load` does.
+/// `load_config`'s network half alone, for `smithy export`, which needs only the architecture.
+pub(crate) fn load_net_config(path: &str) -> Result<NetConfig, String> {
+    load_config(path).map(|(_, config)| config)
+}
+
 fn load_config(path: &str) -> Result<(GenConfig, NetConfig), String> {
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
     let mut keys: serde_yaml::Mapping = serde_yaml::from_str(&text).map_err(|error| format!("{path}: {error}"))?;
@@ -290,6 +276,32 @@ fn load_config(path: &str) -> Result<(GenConfig, NetConfig), String> {
         return Err(format!("{path} is not a forge config: it has no architecture: or labels:"));
     }
     keys.retain(|key, _| !key.as_str().is_some_and(|key| NETWORK_KEYS.contains(&key)));
+    // The grid's `lambda:` key, removed with it (2026-11-26): every run trains at the polyline. An
+    // attempt's frozen copy of its config, written before, keeps `lambda: polyline`, read and ignored
+    // so that the attempt resumes; a config in `configs/` carrying it, or any other value, is refused.
+    // `grid_center`, the grid's other key, is refused as an unknown one.
+    let committed = path == preprocessing_config::net_config_path(&config_name_of(path));
+    match keys.remove("lambda") {
+        Some(value) if !committed && value.as_str() == Some(preprocessing_config::POLYLINE_TEXT) => {}
+        Some(_) => {
+            return Err(format!("{path}: lambda: is the grid's, removed 2026-11-26: every run trains at the polyline; delete the line"))
+        }
+        None => {}
+    }
+    // `training.schedule:`, removed 2026-11-26 once the budget was the one schedule: refused in
+    // `configs/`, and in a frozen copy accepted as `budget` alone, which `net_config::read` ignores.
+    let schedule = serde_yaml::from_str::<serde_yaml::Value>(&text)
+        .ok()
+        .and_then(|all| all.get("training")?.get("schedule").cloned());
+    match schedule {
+        Some(value) if !committed && value.as_str() == Some("budget") => {}
+        Some(_) => {
+            return Err(format!(
+                "{path}: training.schedule: is removed (2026-11-26): the budget is the one schedule; delete the line"
+            ))
+        }
+        None => {}
+    }
     let mut config: GenConfig = serde_yaml::from_value(serde_yaml::Value::Mapping(keys)).map_err(|error| format!("{path}: {error}"))?;
     config.source = Some(Source::of(preprocessing_config::load_labels(path)));
     if config.test_positions == 0 || config.round_robin_pairs == 0 || config.training_positions == 0 {
@@ -298,20 +310,10 @@ fn load_config(path: &str) -> Result<(GenConfig, NetConfig), String> {
     if config.gate_elo_d <= 0.0 {
         return Err(format!("{path}: gate_elo_d must be positive"));
     }
-    match (config.lambda, config.grid_center) {
-        (LambdaMode::Grid, Some(center)) if (0.0..1.0).contains(&center) => {}
-        (LambdaMode::Grid, _) => return Err(format!("{path}: grid_center must lie in (0, 1)")),
-        (LambdaMode::Polyline, Some(_)) => return Err(format!("{path}: grid_center is a grid's; lambda: polyline has none")),
-        (LambdaMode::Polyline, None) => {}
-    }
     tune::args_of(&config.tune, PESTO).map_err(|message| format!("{path}: {message}"))?;
     let mut net = net_config::read(path)?;
-    // A transformer is labelled per lambda by its PGN stream, which knows no progress.
-    if config.lambda == LambdaMode::Polyline && matches!(net.architecture.kind, ArchitectureKind::Transformer { .. }) {
-        return Err(format!("{path}: lambda: polyline trains an NNUE only, not a transformer"));
-    }
     if config.scale.is_some() && path == preprocessing_config::net_config_path(&config_name_of(path)) {
-        return Err(format!("{path}: scale: is a run's, chosen at New run, never a config's"));
+        return Err(format!("{path}: scale: is an attempt's, chosen at New attempt, never a config's"));
     }
     if config.scale == Some(0) {
         return Err(format!("{path}: scale must be a whole number from 1"));
@@ -327,21 +329,26 @@ fn config_name_of(path: &str) -> String {
     Path::new(path).file_stem().map_or(String::new(), |stem| stem.to_string_lossy().into_owned())
 }
 
-/// `config` and its network shrunk by a scaled run's `s` (`scale.rs`): its data volumes and its
-/// work a round by `1/s`, its pairs by `sqrt(s)`, its shape kept.
+/// `config` and its network shrunk by a scaled attempt's `s` (`scale.rs`): its work a round by `1/s`,
+/// its budget `scale::ROUNDS` rounds whatever its data, its training positions by `1/s` up to
+/// `scale::MAX_POSITIONS`, its test positions by `1/s`, its pairs by `sqrt(s)`; the rest of its shape
+/// kept. A scale of 1 is the config itself: the rounds and the cap from 2 on.
 fn scale_forge(config: &mut GenConfig, net: &mut NetConfig, s: u64) {
     let training = &mut net.training;
     let batch = |size: i64| scale::volume(size.max(0) as u64, s, scale::MIN_BATCH) as i64;
     training.training_batch_size = batch(training.training_batch_size);
     training.test_batch_size = batch(training.test_batch_size);
     training.steps_per_round = scale::volume(training.steps_per_round, s, 1);
-    config.training_positions = scale::volume(config.training_positions, s, scale::MIN_POSITIONS);
+    if s > 1 {
+        training.rounds = Some(scale::ROUNDS);
+        config.training_positions = scale::positions(config.training_positions, s);
+    }
     config.test_positions = scale::volume(config.test_positions, s, scale::MIN_BATCH);
     config.round_robin_pairs = scale::games(config.round_robin_pairs, s, scale::MIN_PAIRS);
 }
 
 impl GenConfig {
-    /// The depth a run's games are searched at: `generation::SEARCH_DEPTH`, scaled for a scaled run
+    /// The depth an attempt's games are searched at: `generation::SEARCH_DEPTH`, scaled for a scaled attempt
     /// (`scale::depth`). The chore carries it, so an arena plays whatever it is told.
     fn depth(&self) -> u32 {
         match self.scale {
@@ -351,28 +358,30 @@ impl GenConfig {
     }
 }
 
-/// Run `run`'s local directory: `players::run_dir`. `run` is a run's name already: made by
-/// `players::run_name`, or one from outside read by `players::parse_run` first, where it enters
-/// (`generation_view`, `tune_args`).
-fn run_dir(run: &str) -> String {
-    players::run_dir(run).expect("a run's name, checked where it entered")
+/// Attempt `attempt`'s local directory: `players::attempt_dir`. `attempt` is an attempt's name
+/// already: made by `players::attempt_name`, or one from outside read by `players::parse_attempt`
+/// first, where it enters (`generation_view`, `tune_args`).
+fn attempt_dir(attempt: &str) -> String {
+    players::attempt_dir(attempt).expect("an attempt's name, checked where it entered")
 }
 
-/// `players::run_dir` on the remote, for a run's name already checked as `run_dir`'s.
-fn remote_run_dir(run: &str) -> String {
-    remote::remote_path(&players::run_dir(run).expect("a run's name, checked where it entered"))
+/// `players::attempt_dir` on the remote, for an attempt's name already checked as `attempt_dir`'s.
+fn remote_attempt_dir(attempt: &str) -> String {
+    remote::remote_path(&players::attempt_dir(attempt).expect("an attempt's name, checked where it entered"))
 }
 
-/// The numbers of `config`'s runs here, ascending, as `run_dir` places them.
-fn runs_of(config: &str) -> Vec<u32> {
-    players::runs_in(&players::config_dir(config))
+/// The numbers of `config`'s attempts here, ascending, as `attempt_dir` places them.
+fn attempts_of(config: &str) -> Vec<u32> {
+    players::attempts_in(&players::config_dir(config))
 }
 
-/// A scaled run's share of a source's training `files`: the first of them, in their fixed order, until
-/// they hold `1/s` of the corpus's positions (`scale::volume`), at least one file. The same files every
-/// time, so the share's buckets are made once.
+/// A scaled attempt's share of a source's training `files`: the first of them, in their fixed order, until
+/// they hold `1/s` of the corpus's positions, capped at `scale::MAX_POSITIONS` from a scale of 2
+/// (`scale::positions`), at least one file, so one file above the cap is taken whole. The same files
+/// every time, so the share's buckets are made once.
 fn scaled_share(files: Vec<StreamFile>, s: u64) -> Vec<StreamFile> {
-    let wanted = scale::volume(files.iter().map(|file| file.positions).sum(), s, scale::MIN_POSITIONS);
+    let corpus = files.iter().map(|file| file.positions).sum();
+    let wanted = if s > 1 { scale::positions(corpus, s) } else { scale::volume(corpus, s, scale::MIN_POSITIONS) };
     let mut held = 0;
     files
         .into_iter()
@@ -384,97 +393,154 @@ fn scaled_share(files: Vec<StreamFile>, s: u64) -> Vec<StreamFile> {
         .collect()
 }
 
-/// A new run's number: past every run here and every run on the remote.
-fn next_run_number(local: &[u32], remote: &[u32]) -> u32 {
-    local.iter().chain(remote).max().map_or(1, |last| last + 1)
+/// A new attempt's first candidate number: past every attempt on the remote, the attempts' source of
+/// truth. This machine's directories do not count: one the remote does not hold is a stale copy.
+fn next_attempt_number(remote: &[u32]) -> u32 {
+    remote.iter().max().map_or(1, |last| last + 1)
 }
 
-/// A run's frozen copy of its config.
-const RUN_CONFIG: &str = "config.yaml";
+/// An attempt's frozen copy of its config.
+const ATTEMPT_CONFIG: &str = "config.yaml";
 
-/// The config run `run` trains by: the copy frozen into its directory as it started, so editing
-/// `configs/` changes only new runs; `configs/`' own for a run moved there by hand without one,
-/// until `freeze_run_config` writes it.
-fn load_run_config(run: &str) -> Result<(GenConfig, NetConfig), String> {
-    // A run started in another smithy may be on the remote alone, its frozen copy there.
-    match frozen_config(&[run_dir(run), remote_run_dir(run)]) {
-        Some(frozen) => load_config(&frozen),
-        None => load_config(&preprocessing_config::net_config_path(players::parse_run(run)?.0)),
+/// An attempt's id: 128 random bits as hex, drawn once as it claims its number on the remote
+/// (`claim_attempt`) and never changed, so that a copy here and the remote's are known to be one
+/// attempt, not two that took one number on two machines before the remote synced between them.
+/// Random, not a hash of the attempt: its files change along it, and two attempts of one config at
+/// one scale start alike. Attempts made before it were given theirs by hand.
+const ATTEMPT_ID: &str = "id.txt";
+
+/// The id in attempt directory `dir`, trimmed; `None` when it has none.
+fn read_attempt_id(dir: &str) -> Option<String> {
+    std::fs::read_to_string(format!("{dir}/{ATTEMPT_ID}")).ok().map(|text| text.trim().to_string()).filter(|id| !id.is_empty())
+}
+
+/// Whether attempt directories `local` and `remote` are copies of one attempt, their ids equal:
+/// checked before any copy between them, a refusal leaving both untouched. A missing id is refused
+/// too, every attempt having one.
+fn check_same_attempt(local: &str, remote: &str) -> Result<(), String> {
+    match (read_attempt_id(local), read_attempt_id(remote)) {
+        (Some(here), Some(there)) if here == there => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
+            "{local} and {remote} are two attempts under one name, their {ATTEMPT_ID} differing: nothing copied between them"
+        )),
+        (here, _) => {
+            let missing = if here.is_none() { local } else { remote };
+            Err(format!("{missing}/{ATTEMPT_ID} is missing: nothing copied between {local} and {remote}, which may be two attempts"))
+        }
     }
 }
 
-/// The first of `roots`, run directories in order of preference, holding a frozen config: its path.
+/// Claims a new attempt's number on the remote, before anything else is written for it: the first
+/// candidate past `remote_numbers` (`next_attempt_number`), its directory made there by
+/// `create_dir`, which fails when another smithy made it first, the next number tried then; a new
+/// id and `frozen`, its frozen config, written into it; then its directory here made from the
+/// remote's. One already here under the claimed number is another attempt's stale copy, which the
+/// remote no longer holds: refused, to delete by hand, never quietly, and the claim undone.
+/// `remote_parent` is the config's directory on the remote, `local_of` and `remote_of` attempt n's
+/// directory here and there. Its number.
+///
+/// The remote syncs between machines with a delay: two smithies claiming within it both succeed,
+/// and the ids then refuse the second one's copies (`check_same_attempt`), never mixed.
+fn claim_attempt(
+    remote_numbers: &[u32], remote_parent: &str, local_of: &dyn Fn(u32) -> String, remote_of: &dyn Fn(u32) -> String,
+    frozen: &str,
+) -> Result<u32, String> {
+    std::fs::create_dir_all(remote_parent).map_err(|error| format!("{remote_parent}: {error}"))?;
+    let mut number = next_attempt_number(remote_numbers);
+    let remote = loop {
+        let dir = remote_of(number);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(format!("{dir}: {error}")),
+        }
+    };
+    let undo = |message: String| {
+        std::fs::remove_dir_all(&remote).ok();
+        message
+    };
+    // The same form as the arena's token: 32 hex digits from the thread's generator.
+    let id = new_token();
+    for (name, text) in [(ATTEMPT_ID, format!("{id}\n")), (ATTEMPT_CONFIG, frozen.to_string())] {
+        let path = format!("{remote}/{name}");
+        std::fs::write(&path, text).map_err(|error| undo(format!("{path}: {error}")))?;
+    }
+    let local = local_of(number);
+    if Path::new(&local).exists() {
+        return Err(undo(format!(
+            "{local} is a stale copy of an attempt the remote no longer holds, under number {number}, just claimed anew: \
+             delete it by hand, then start the new attempt again"
+        )));
+    }
+    let made = std::fs::create_dir_all(&local)
+        .map_err(|error| format!("{local}: {error}"))
+        .and_then(|()| [ATTEMPT_ID, ATTEMPT_CONFIG].iter().try_for_each(|name| copy(&format!("{remote}/{name}"), &format!("{local}/{name}"))));
+    if let Err(message) = made {
+        std::fs::remove_dir_all(&local).ok();
+        return Err(undo(message));
+    }
+    Ok(number)
+}
+
+/// The config attempt `attempt` trains by: the copy frozen into its directory as it started, so
+/// editing `configs/` changes only new attempts; `configs/`' own for an attempt moved there by hand
+/// without one, until `freeze_attempt_config` writes it.
+fn load_attempt_config(attempt: &str) -> Result<(GenConfig, NetConfig), String> {
+    // An attempt started in another smithy may be on the remote alone, its frozen copy there.
+    match frozen_config(&[attempt_dir(attempt), remote_attempt_dir(attempt)]) {
+        Some(frozen) => load_config(&frozen),
+        None => load_config(&preprocessing_config::net_config_path(players::parse_attempt(attempt)?.0)),
+    }
+}
+
+/// The first of `roots`, attempt directories in order of preference, holding a frozen config: its path.
 fn frozen_config(roots: &[String]) -> Option<String> {
-    roots.iter().map(|root| format!("{root}/{RUN_CONFIG}")).find(|frozen| Path::new(frozen).is_file())
+    roots.iter().map(|root| format!("{root}/{ATTEMPT_CONFIG}")).find(|frozen| Path::new(frozen).is_file())
 }
 
-/// Where run `run`'s whole-run files (`state.txt`, `generations.tsv`) are read: this machine's copy
-/// while it has one, else the remote's, for a run started in another smithy.
-fn run_home(run: &str) -> Dirs {
-    home_of(Dirs { root: run_dir(run) }, Dirs { root: remote_run_dir(run) })
+/// Where attempt `attempt`'s whole-attempt files (`state.txt`, `generations.tsv`) are read: this
+/// machine's copy while it has one, else the remote's, for an attempt started in another smithy.
+fn attempt_home(attempt: &str) -> Dirs {
+    home_of(Dirs { root: attempt_dir(attempt) }, Dirs { root: remote_attempt_dir(attempt) })
 }
 
-/// `local` when it holds a run's state, else `remote`.
+/// `local` when it holds an attempt's state, else `remote`.
 fn home_of(local: Dirs, remote: Dirs) -> Dirs {
     if Path::new(&local.state()).is_file() { local } else { remote }
 }
 
-/// The numbers of `config`'s runs here and on the remote, ascending: one started in another smithy
-/// is listed, viewed and tuned here too.
-fn known_runs(config: &str) -> Vec<u32> {
-    let mut numbers = runs_of(config);
-    numbers.extend(players::runs_in(&remote::remote_path(&players::config_dir(config))));
+/// The numbers of `config`'s attempts here and on the remote, ascending: one started in another
+/// smithy is listed, viewed and tuned here too.
+fn known_attempts(config: &str) -> Vec<u32> {
+    let mut numbers = attempts_of(config);
+    numbers.extend(players::attempts_in(&remote::remote_path(&players::config_dir(config))));
     numbers.sort_unstable();
     numbers.dedup();
     numbers
 }
 
-/// Copies `configs/<config>.yaml` into run `run`'s directory, the run's own from then on, with
-/// `scale:` appended for a scaled run; a copy already there is kept.
-fn freeze_run_config(run: &str, config: &str, scale: Option<u64>) -> Result<(), String> {
-    let frozen = format!("{}/{RUN_CONFIG}", run_dir(run));
+/// Copies `configs/<config>.yaml` into attempt `attempt`'s directory, the attempt's own from then on
+/// (`frozen_config_text`); a copy already there is kept, as a new attempt's is, frozen at its claim.
+fn freeze_attempt_config(attempt: &str, config: &str, scale: Option<u64>) -> Result<(), String> {
+    let frozen = format!("{}/{ATTEMPT_CONFIG}", attempt_dir(attempt));
     if Path::new(&frozen).is_file() {
         return Ok(());
     }
-    let source = preprocessing_config::net_config_path(config);
-    let mut text = std::fs::read_to_string(&source).map_err(|error| format!("{source}: {error}"))?;
-    if let Some(s) = scale {
-        text.push_str(&format!("\n# A scaled run, chosen at New run: its volumes and work 1/{s} of a full run's.\nscale: {s}\n"));
-    }
+    let text = frozen_config_text(config, scale)?;
     std::fs::write(&frozen, text).map_err(|error| format!("{frozen}: {error}"))
 }
 
-/// The coarse grid, 0.10 to 0.90, of the first generation on new labels: one that plays its own
-/// games after a parent trained on a source. Where its best lambda lies is not known: Lc0's
-/// deep-search scores won near 0.02, earlier shallow self-play near 0.98. The next generation is fine
-/// again, around its winner (the developer, 2026-10-30).
-const COARSE_STEP_HUNDREDTHS: i32 = 10;
-const COARSE_CENTER_HUNDREDTHS: i32 = 50;
-
-/// The 9 lambdas `step_hundredths` apart centred on `center_hundredths`, sliding so that all lie in
-/// 0.01..=0.99, in hundredths, ascending.
-fn grid(center_hundredths: i32, step_hundredths: i32) -> Vec<i32> {
-    let half = GRID / 2 * step_hundredths;
-    let center = center_hundredths.clamp(1 + half, 99 - half);
-    (0..GRID).map(|index| center - half + index * step_hundredths).collect()
-}
-
-/// The next generation's grid centre and step, once a generation won by `winner` is promoted: the
-/// coarse grid when that generation trained on a source, since the next labels are its own games'
-/// and new; the fine grid around the winner otherwise.
-fn next_grid(on_source: bool, winner: f64) -> (i32, i32) {
-    if on_source {
-        (COARSE_CENTER_HUNDREDTHS, COARSE_STEP_HUNDREDTHS)
-    } else {
-        ((winner * 100.0).round() as i32, STEP_HUNDREDTHS)
+/// `configs/<config>.yaml`'s text as an attempt freezes it: `scale:` appended for a scaled attempt.
+fn frozen_config_text(config: &str, scale: Option<u64>) -> Result<String, String> {
+    let source = preprocessing_config::net_config_path(config);
+    let mut text = std::fs::read_to_string(&source).map_err(|error| format!("{source}: {error}"))?;
+    if let Some(s) = scale {
+        text.push_str(&format!("\n# A scaled attempt, chosen at New attempt: its volumes and work 1/{s} of a full attempt's.\nscale: {s}\n"));
     }
+    Ok(text)
 }
 
-fn lambda_of(hundredths: i32) -> f64 {
-    f64::from(hundredths) / 100.0
-}
-
-// -- The run's state --------------------------------------------------------------------------------
+// -- The attempt's state ----------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -482,7 +548,7 @@ enum Phase {
     Train,
     RoundRobin,
     Gate,
-    /// A run of a network the engine cannot play, its training over: no round robin, no gate. Every
+    /// An attempt at a network the engine cannot play, its training over: no round robin, no gate. Every
     /// other lineage ends by a failed gate instead, and never reaches it.
     Done,
     /// A lineage ended by its generation's failed gate, or by a generation that learned nothing: a
@@ -520,43 +586,28 @@ struct GenState {
     /// The generation being made: 1 is taught by PeSTO.
     generation: u32,
     phase: Phase,
-    center_hundredths: i32,
-    /// The grid's step: `STEP_HUNDREDTHS`, or `COARSE_STEP_HUNDREDTHS` on new labels.
-    step_hundredths: i32,
 }
 
 impl GenState {
-    /// The generation's lambdas, in hundredths.
-    fn grid(&self) -> Vec<i32> {
-        grid(self.center_hundredths, self.step_hundredths)
-    }
-
     fn text(&self) -> String {
-        format!(
-            "generation\t{}\nphase\t{}\ncenter\t{}\nstep\t{}\n",
-            self.generation,
-            self.phase.name(),
-            self.center_hundredths,
-            self.step_hundredths
-        )
+        format!("generation\t{}\nphase\t{}\n", self.generation, self.phase.name())
     }
 
+    /// A state written under the grid, with its `center` and `step`, still parses, the two ignored,
+    /// so that a budget attempt begun then resumes.
     fn parse(text: &str) -> Result<GenState, String> {
         let map = lan::fields(text);
         if map.contains_key("attempt") || map.contains_key("failed_gates") {
-            return Err("a state from before attempts were removed (attempt, failed_gates): migrate the run by hand".to_string());
+            return Err("a state from before 2026-11-02 (attempt, failed_gates): migrate it by hand".to_string());
         }
         Ok(GenState {
             generation: lan::field(&map, "generation", "state")?,
             phase: Phase::parse(&lan::field::<String>(&map, "phase", "state")?)?,
-            center_hundredths: lan::field(&map, "center", "state")?,
-            // A state written before the step was: the fine grid, all it knew.
-            step_hundredths: if map.contains_key("step") { lan::field(&map, "step", "state")? } else { STEP_HUNDREDTHS },
         })
     }
 }
 
-/// The run's paths.
+/// The attempt's paths.
 struct Dirs {
     root: String,
 }
@@ -584,8 +635,9 @@ impl Dirs {
     fn train(&self, generation: u32) -> String {
         format!("{}/train", self.generation(generation))
     }
-    fn arm(&self, generation: u32, lambda: ArmLambda) -> String {
-        generation::lambda_dir(&self.generation(generation), lambda)
+    /// The generation's training run (`generation::run_dir`).
+    fn run(&self, generation: u32) -> String {
+        generation::run_dir(&self.generation(generation))
     }
     fn round_robin(&self, generation: u32) -> String {
         format!("{}/round-robin.tsv", self.generation(generation))
@@ -646,7 +698,7 @@ enum Work {
     /// evaluation, all but each game's final one, as training and the freezer keep them: counting
     /// the final ones too left a corpus short of its test set. `before`, the positions each set held
     /// when this play began (test, training):
-    /// the page shows the run's totals, a resume moving their start and never their total, its rate
+    /// the page shows the attempt's totals, a resume moving their start and never their total, its rate
     /// and ETA this play's alone. `targets`, each set's whole target (test, training), as the page
     /// shows it: a set already past its target, its last game overshooting, has none left, and
     /// `before` plus what is left would show the overshoot as the target. `parameters`, what the
@@ -663,21 +715,26 @@ enum Work {
     },
     /// Pairs: for each pairing, `(challenger, teacher)` by name (`publish`), `wanted` pairs each, every result
     /// appended to `record` as `pairing<TAB>r<TAB>chore<TAB>session<TAB>seq`, its games to the PGN
-    /// beside it (`Dirs::games_of`). `sides`, what the challenger and the teacher play in a gate or a
-    /// round robin (a test's sides play `Shared::test`'s).
-    Pairs { pairings: Vec<(String, String)>, wanted: u32, record: String, sides: [SearchParameters; 2] },
+    /// beside it (`Dirs::games_of`). `sides`, one per pairing, what its challenger and its teacher
+    /// play in a gate or a round robin, each in its own network's unit (a trial's sides play
+    /// `Shared::trial`'s).
+    Pairs { pairings: Vec<(String, String)>, wanted: u32, record: String, sides: Vec<[SearchParameters; 2]> },
     /// A tune (`Shared::tune`) of the player whose network is `network`, by name or `PESTO`:
     /// one pair per `k`, each with its own parameters.
     Tune { network: String },
+    /// A book's scoring (`Shared::score`): one task per book move, its record a row of the scores file.
+    Score,
 }
 
 // What the forge's sides play (the developer, 2026-11-08, reversing 2026-11-03's "the forge never
 // plays a tune"): the tune cannot be escaped, every network that ships being tuned, so it is used.
 // Self-play plays its teacher's tune, the gate and round robin the defaults so they judge the network
-// alone, except PeSTO, which plays its tune wherever it is a side. The tune at depth 9 cost no
-// quality: the lc0 network's against the defaults drew at depth 9, leaning to the tune.
+// alone. PeSTO plays its tune in its own play, and the defaults in a gate, untuned against untuned
+// (the developer, 2026-11-16: PeSTO is not tuned yet, and a gate is a sanity check). The tune at
+// depth 9 cost no quality: the lc0 network's against the defaults drew at depth 9, leaning to the
+// tune.
 
-/// `player`'s finished tune, its `parameters.txt` (PeSTO's in its tune's folder); `None` while it has
+/// `player`'s finished search tune, its `search-parameters.txt` (PeSTO's in its tuning folder); `None` while it has
 /// none, a tune under way included, which writes it only at its end.
 fn finished_tune(player: &str) -> Result<Option<SearchParameters>, String> {
     if player == PESTO {
@@ -695,22 +752,17 @@ fn required_tune(player: &str, needed_by: &str) -> Result<SearchParameters, Stri
     finished_tune(player)?.ok_or_else(|| format!("{player} has no finished tune, which {needed_by}: tune {player} first, from the page"))
 }
 
-/// The player that taught generation `generation` of `run`: generation g - 1's winner, or for
-/// generation 1 its source's player, PeSTO for a PeSTO run; `None` for an Lc0 run's generation 1,
-/// Lc0 being no Fattorini player.
-fn teacher_player(run: &str, generation: u32, source: Option<Source>) -> Option<String> {
+/// The player that taught generation `generation` of `attempt`: generation g - 1's winner, or for
+/// generation 1 its source's player, PeSTO for a PeSTO attempt; `None` for an Lc0 attempt's generation
+/// 1, Lc0 being no Fattorini player.
+fn teacher_player(attempt: &str, generation: u32, source: Option<Source>) -> Option<String> {
     if generation > 1 {
-        Some(players::network_player_name(run, generation - 1, None))
+        Some(players::network_player_name(attempt, generation - 1, false))
     } else if source == Some(Source::Pesto) {
         Some(PESTO.to_string())
     } else {
         None
     }
-}
-
-/// What a forge's gate or round robin side plays: PeSTO its tune, every network the defaults.
-fn side_parameters(player: &str, needed_by: &str) -> Result<SearchParameters, String> {
-    if player == PESTO { required_tune(PESTO, needed_by) } else { Ok(SearchParameters::DEFAULT) }
 }
 
 /// A tune's `k`s per arena worker in a chore and in each top-up: each `k` is played at theta as it
@@ -795,15 +847,18 @@ struct Shared {
     /// Self-play positions received for the test set and the training set, this phase.
     test_got: u64,
     train_got: u64,
+    /// Self-play games received this phase, both sets: the page's average positions a game, which
+    /// turns the games in play into positions under way.
+    self_play_games: u64,
     /// When this self-play began dealing, a resume's start included: its box's time, as the other
     /// phases' (`self_play_time`).
     self_play_started: Option<Instant>,
     /// Pair results received this phase, by pairing, in arrival order.
     pairs: Vec<Vec<i32>>,
     /// Each of `pairs`' wins, losses and draws, aligned with it: read from the record
-    /// (`recorded_wdl`) and kept as each comes; `None` for a pair recorded before they were. A test's
+    /// (`recorded_wdl`) and kept as each comes; `None` for a pair recorded before they were. A trial's
     /// card shows their sum.
-    pair_wdl: Vec<Vec<Option<matches::Wdl>>>,
+    pair_wdl: Vec<Vec<Option<trials::Wdl>>>,
     /// The record's times, UTC Unix seconds, in order: each start of dealing (`false`) and each pair's
     /// arrival (`true`), read from the record (`recorded_times`) and kept as each comes: the phase's
     /// elapsed time, rate and ETA (`play_time`).
@@ -811,13 +866,15 @@ struct Shared {
     /// The tune `Work::Tune` deals, and the smithy's speed with its network under a clock.
     tune: Option<Tune>,
     reference_nps: Option<f64>,
-    /// A test's limit and its two sides' parameters, which its pair chores carry; none for a forge's
+    /// A trial's limit and its two sides' parameters, which its pair chores carry; none for a forge's
     /// pairs, at the forge's depth with their `Work::Pairs::sides`.
-    test: Option<TestDealing>,
-    /// The running forge's depth (`GenConfig::depth`), scaled for a scaled run;
+    trial: Option<TrialDealing>,
+    /// The book's scoring `Work::Score` deals.
+    score: Option<ScoreDealing>,
+    /// The running forge's depth (`GenConfig::depth`), scaled for a scaled attempt;
     /// `generation::SEARCH_DEPTH` without a forge.
     forge_depth: Option<u32>,
-    /// Whether the job is a scaled one (a scaled run's forge or its network's tune), whose claims give
+    /// Whether the job is a scaled one (a scaled attempt's forge or its network's tune), whose claims give
     /// way to a full job's (`Claim::outranks`).
     scaled_job: bool,
     /// What the running phase knows beyond the work it deals, for the status page.
@@ -830,17 +887,90 @@ struct Shared {
     job: Option<String>,
     /// The config the job is of (`job_config`), whose page shows it.
     config: Option<String>,
-    /// A training run's `state.txt`, for the page; none for a tune.
+    /// An attempt's `state.txt`, for the page; none for a tune.
     state_path: Option<String>,
     /// The token every arena request carries, new with each job (`run_job`).
     token: String,
 }
 
-/// How a test's pairs are played: its limit, and the challenger's and the champion's parameters, each
-/// given in full, the defaults or its tune.
-struct TestDealing {
+/// How a trial's pairs are played: its limit, and the challenger's and the champion's parameters, each
+/// given in full, the defaults or its tune; and their time parameters, each its time tune in full, or
+/// `None` for the default clock.
+struct TrialDealing {
     limit: Limit,
     parameters: [SearchParameters; 2],
+    time: [Option<TimeParameters>; 2],
+}
+
+/// A book's scoring as it is dealt: what every record must match (the network's player, depth,
+/// commit and bench node count, the scores file's header's), the moves still unscored when it
+/// started, each dealt by its index as a tune deals its `k`s (`Dealt::ks`), and its file.
+struct ScoreDealing {
+    source: String,
+    /// The side as the job names it, `<network>@search-tuned`.
+    side: String,
+    network: String,
+    parameters: SearchParameters,
+    depth: u32,
+    commit: String,
+    bench_nodes: u64,
+    moves: Vec<book::BookMove>,
+    /// The indices of `moves` free to deal: never dealt, or given back by a closed chore.
+    free: VecDeque<u32>,
+    done: Vec<bool>,
+    done_count: u64,
+    /// The book's moves, and those scored before this start.
+    total: u64,
+    before: u64,
+    file: book_scores::ScoresFile,
+    /// Records turned away, and the sessions refused for good, each with why.
+    rejected: u64,
+    refused: Vec<(String, String)>,
+    started: Instant,
+}
+
+/// How many book moves a score chore deals each arena worker, and tops it up by: each about a second
+/// at depth 20, so a chore lasts minutes and a stopped arena loses little.
+const SCORE_MOVES_PER_WORKER: usize = 16;
+
+impl ScoreDealing {
+    fn complete(&self) -> bool {
+        self.done_count == self.moves.len() as u64
+    }
+
+    /// Up to `count` free moves, as score entries of `player`, and their indices.
+    fn entries(&mut self, player: &Player, count: usize) -> (Vec<Entry>, Vec<u32>) {
+        let ks: Vec<u32> = std::iter::from_fn(|| self.free.pop_front()).take(count).collect();
+        let entries = ks
+            .iter()
+            .map(|&k| {
+                let book_move = &self.moves[k as usize];
+                Entry {
+                    players: vec![player.clone()],
+                    count: 1,
+                    tags: vec![
+                        (SCORE_PARENT_TAG.to_string(), format!("{:016x}", book_move.parent)),
+                        (SCORE_MOVE_TAG.to_string(), book_move.book_move.to_string()),
+                        (SCORE_FEN_TAG.to_string(), book_move.fen.clone()),
+                    ],
+                }
+            })
+            .collect();
+        (entries, ks)
+    }
+
+    /// Gives `ks` back to be dealt again, those not scored meanwhile.
+    fn give_back(&mut self, ks: &[u32]) {
+        for &k in ks {
+            if !self.done[k as usize] {
+                self.free.push_back(k);
+            }
+        }
+    }
+
+    fn player(&self) -> Player {
+        Player { network: self.network.clone(), parameters: Some(self.parameters), time: None }
+    }
 }
 
 /// What the status page shows of a phase that `Work` does not say: set by the phase as it starts,
@@ -849,16 +979,16 @@ struct TestDealing {
 enum View {
     #[default]
     None,
-    /// The round robin: its lambdas, each pairing's two, and the pairs each pairing wants.
-    RoundRobin { lambdas: Vec<f64>, players: Vec<(usize, usize)> },
+    /// The round robin: its candidates' labels (`r14`), and each pairing's two.
+    RoundRobin { labels: Vec<String>, players: Vec<(usize, usize)> },
     /// The gate, its SPRT at `elo_d`.
     Gate { elo_d: f64 },
     /// A test (`matches.rs`), its time from its record.
-    Test { number: u32, spec: matches::Spec },
+    Trial { number: u32, spec: trials::Spec },
 }
 
-/// Where the page reads a forge's phases: its run directory, its config, and the rates' schedule its
-/// lambdas' stages are replayed by.
+/// Where the page reads a forge's phases: its attempt directory, its config, and the budget its
+/// lambdas' standings are replayed by.
 #[derive(Clone)]
 struct ForgeFiles {
     root: String,
@@ -870,13 +1000,14 @@ impl ForgeFiles {
     fn of(name: &str, config: &GenConfig, net: &NetConfig) -> ForgeFiles {
         let training = &net.training;
         let schedule = Schedule {
-            stage_count: training.learning_rate.len(),
             steps_per_round: training.steps_per_round,
             warmup_rounds: training.warmup_rounds.expect("net_config::load already validated this is Some"),
-            patience_rounds: training.patience_rounds.expect("net_config::load already validated this is Some"),
+            epochs: training.epochs.expect("net_config::load already validated this is Some"),
+            rounds: training.rounds,
+            training_batch_size: training.training_batch_size as u64,
             rates: training.learning_rate.clone(),
         };
-        ForgeFiles { root: run_dir(name), config: config.clone(), schedule }
+        ForgeFiles { root: attempt_dir(name), config: config.clone(), schedule }
     }
 }
 
@@ -895,22 +1026,24 @@ impl Shared {
         match (self.work(), &self.view) {
             (Work::SelfPlay { teacher, test_left, train_left, before, targets, .. }, _) => WorkView::SelfPlay {
                 teacher,
-                // The run's totals: what each set held when this play began, and this play's on top.
+                // The attempt's totals: what each set held when this play began, and this play's on top.
                 test_got: before.0 + self.test_got,
                 test_wanted: targets.0,
                 train_got: before.1 + self.train_got,
                 train_wanted: targets.1,
                 // Each set counted up to its own target, the test set's last game overshooting it.
                 time: Some(self_play_time(self.self_play_started, self.test_got.min(test_left) + self.train_got, test_left + train_left)),
+                positions_per_game: (self.self_play_games > 0)
+                    .then(|| (self.test_got + self.train_got) as f64 / self.self_play_games as f64),
             },
-            (Work::Pairs { wanted, .. }, View::RoundRobin { lambdas, players, .. }) => {
-                round_robin_view(lambdas, players, &self.pairs, wanted, &self.pair_times, self.depth())
+            (Work::Pairs { wanted, .. }, View::RoundRobin { labels, players, .. }) => {
+                round_robin_view(labels, players, &self.pairs, wanted, &self.pair_times, self.depth())
             }
             (Work::Pairs { .. }, View::Gate { elo_d }) => {
                 gate_view(*elo_d, self.pairs.first().map_or(&[][..], Vec::as_slice), &self.pair_times, self.depth())
             }
-            (Work::Pairs { .. }, View::Test { number, spec }) => {
-                test_view(
+            (Work::Pairs { .. }, View::Trial { number, spec }) => {
+                trial_view(
                     *number,
                     spec,
                     self.pairs.first().map_or(&[][..], Vec::as_slice),
@@ -921,6 +1054,10 @@ impl Shared {
             (Work::Pairs { pairings, wanted, .. }, _) => {
                 WorkView::Pairs { played: self.pairs.iter().map(Vec::len).sum(), pairings: pairings.len(), wanted }
             }
+            (Work::Score, _) => match &self.score {
+                Some(score) => score_view(score),
+                None => WorkView::Idle,
+            },
             // A finished tune is idle, and still shown.
             (work @ (Work::Tune { .. } | Work::Idle), _) => match &self.tune {
                 Some(tune) => WorkView::Tune {
@@ -928,7 +1065,7 @@ impl Shared {
                     done: tune.k_done,
                     pairs: tune.pairs,
                     reference_nps: self.reference_nps,
-                    theta: tune.rows().into_iter().map(|(name, start, now)| ParameterView { name, start, now }).collect(),
+                    theta: tune.rows().into_iter().map(|(name, description, start, now)| ParameterView { name, description, start, now }).collect(),
                     time: matches!(work, Work::Tune { .. })
                         .then(|| pairs_eta(&self.pair_times, u64::from(tune.pairs.saturating_sub(tune.k_done)))),
                 },
@@ -983,15 +1120,19 @@ impl Shared {
 
     /// `shares` of `pairings` as a tournament's entries, and counted into chore `id`'s matchups.
     fn tournament_entries(&mut self, id: &str, pairings: &[(String, String)], shares: &[(usize, u64)]) -> Vec<Entry> {
-        let [first, second] = match self.work() {
-            Work::Pairs { sides, .. } => sides.map(Some),
-            _ => [Some(SearchParameters::DEFAULT); 2],
+        let sides = match self.work() {
+            Work::Pairs { sides, .. } => sides,
+            _ => Vec::new(),
         };
         let dealt = self.chores.get_mut(id).expect("the chore is there");
         let mut entries = Vec::new();
         for &(pairing, share) in shares {
             let (challenger, teacher) = pairings[pairing].clone();
-            let players = vec![Player { network: challenger, parameters: first }, Player { network: teacher, parameters: second }];
+            let [first, second] = sides[pairing].map(Some);
+            let players = vec![
+                Player { network: challenger, parameters: first, time: None },
+                Player { network: teacher, parameters: second, time: None },
+            ];
             match dealt.matchups.iter_mut().find(|m| m.pairing == pairing) {
                 Some(matchup) => matchup.dealt += share,
                 None => dealt.matchups.push(Matchup { pairing, players: players.clone(), dealt: share, arrived: 0 }),
@@ -1014,6 +1155,7 @@ impl Shared {
                 u64::from(wanted).saturating_sub(done + self.outstanding(p))
             }
             (Work::Tune { .. }, None) => u64::from(self.tune.as_ref().is_some_and(Tune::has_k)) * u64::MAX,
+            (Work::Score, None) => self.score.as_ref().map_or(0, |score| score.free.len() as u64),
             _ => 0,
         }
     }
@@ -1049,7 +1191,7 @@ impl Shared {
         let id = self.next_chore_id();
         let reference_nps = if matches!(limit, Limit::Clock(_)) { self.reference_nps } else { None };
         let chore = Chore { id: id.clone(), kind: TaskKind::Spsa, limit, adjudicate: true, reference_nps, entries };
-        let players = vec![Player { network: network.to_string(), parameters: None }; 2];
+        let players = vec![Player { network: network.to_string(), parameters: None, time: None }; 2];
         let dealt = Dealt {
             session: session.to_string(),
             epoch: self.epoch,
@@ -1069,15 +1211,127 @@ impl Shared {
         Some(chore)
     }
 
-    /// Ends chore `id`: nothing more of it is wanted, and its `k`s not yet arrived go back to the tune.
+    /// Ends chore `id`: nothing more of it is wanted, and its `k`s not yet arrived go back to the tune,
+    /// a score chore's moves to the scoring.
     fn close(&mut self, id: &str) {
         if let Some(dealt) = self.chores.get_mut(id) {
             dealt.closed = true;
             let ks = std::mem::take(&mut dealt.ks);
-            if let Some(tune) = self.tune.as_mut() {
+            if dealt.kind == TaskKind::Score {
+                if let Some(score) = self.score.as_mut().filter(|_| dealt.epoch == self.epoch) {
+                    score.give_back(&ks);
+                }
+            } else if let Some(tune) = self.tune.as_mut() {
                 tune.return_ks(&ks);
             }
         }
+    }
+
+    /// A book's scoring's chore: up to `SCORE_MOVES_PER_WORKER` free moves a worker, each its own
+    /// entry; `None` when none is free, or the session was refused.
+    fn deal_score(&mut self, session: &str, workers: usize) -> Option<Chore> {
+        let score = self.score.as_mut()?;
+        if score.refused.iter().any(|(refused, _)| refused == session) {
+            return None;
+        }
+        let player = score.player();
+        let (entries, ks) = score.entries(&player, SCORE_MOVES_PER_WORKER * workers.max(1));
+        if ks.is_empty() {
+            return None;
+        }
+        let depth = score.depth;
+        let id = self.next_chore_id();
+        let chore = Chore { id: id.clone(), kind: TaskKind::Score, limit: Limit::Depth(depth), adjudicate: false, reference_nps: None, entries };
+        let dealt = Dealt {
+            session: session.to_string(),
+            epoch: self.epoch,
+            kind: TaskKind::Score,
+            players: vec![player],
+            pairing: None,
+            matchups: Vec::new(),
+            dealt: ks.len() as u64,
+            arrived: 0,
+            closed: false,
+            ks,
+        };
+        self.chores.insert(id.clone(), dealt);
+        if let Some(session) = self.sessions.get_mut(session) {
+            session.chore = Some(id);
+        }
+        Some(chore)
+    }
+
+    /// Takes one score record, or says why not, as `take` a game's: checked against the scoring
+    /// (its move one its chore holds, the depth, the arena's commit and bench node count), then its
+    /// row appended. A record from an arena whose search differs refuses its session for good: its
+    /// chore closed, its moves dealt elsewhere, `STOP` sent.
+    fn take_score(&mut self, session: &str, record: ScoreRecord, workers: usize, now: Instant) -> Reply {
+        if record.session != session {
+            return Reply::error(400, "a score record of another session");
+        }
+        let Some(dealt) = self.chores.get(&record.chore).filter(|dealt| dealt.session == session && dealt.kind == TaskKind::Score) else {
+            return Reply::error(400, &format!("score chore {} was never dealt to {session}", record.chore));
+        };
+        let key = (record.chore.clone(), session.to_string(), record.seq.to_string());
+        if dealt.epoch != self.epoch || self.seen.contains(&key) {
+            return reply("OK", b"");
+        }
+        let Some(score) = self.score.as_mut() else {
+            return reply("OK", b"");
+        };
+        let held = dealt.ks.iter().copied().find(|&k| {
+            let book_move = &score.moves[k as usize];
+            format!("{:016x}", book_move.parent) == record.parent && book_move.book_move == record.book_move
+        });
+        let Some(k) = held else {
+            return Reply::error(400, &format!("chore {} holds no move {} of {}", record.chore, record.book_move, record.parent));
+        };
+        let machine = self.sessions.get(session).map_or("unknown".to_string(), |s| s.hello.machine.clone());
+        let mismatch = if record.commit != score.commit {
+            Some(format!("its commit {} is not the scoring's {}", record.commit, score.commit))
+        } else if record.bench_nodes != score.bench_nodes {
+            Some(format!("its bench searched {} nodes, the smithy's {}: another search", record.bench_nodes, score.bench_nodes))
+        // A shallower depth is the node cap's (`SCORE_MAX_NODES`), the same on every arena.
+        } else if record.depth > score.depth || record.fen != score.moves[k as usize].fen {
+            Some(format!("it searched depth {} of {:?}, not what was dealt", record.depth, record.fen))
+        } else {
+            None
+        };
+        if let Some(why) = mismatch {
+            score.rejected += 1;
+            log::warn!("{machine}'s score records refused for this scoring: {why}");
+            score.refused.push((session.to_string(), format!("{machine}: {why}")));
+            self.close(&record.chore);
+            if let Some(s) = self.sessions.get_mut(session) {
+                s.chore = None;
+            }
+            return reply("STOP", b"");
+        }
+        self.seen.insert(key);
+        let book_move = &score.moves[k as usize];
+        let row = book_scores::Row {
+            parent: book_move.parent,
+            book_move: book_move.book_move,
+            child: book_move.child,
+            score: record.score,
+            depth: record.depth,
+            nodes: record.nodes,
+        };
+        if let Err(message) = score.file.append(&row) {
+            // The smithy's own disk failing: said, and the move dealt again.
+            log::warn!("a score not recorded: {message}");
+            score.free.push_back(k);
+        } else if !score.done[k as usize] {
+            score.done[k as usize] = true;
+            score.done_count += 1;
+        }
+        let dealt = self.chores.get_mut(&record.chore).expect("the chore is there");
+        dealt.arrived += 1;
+        dealt.ks.retain(|&held| held != k);
+        if let Some(s) = self.sessions.get_mut(session) {
+            s.took(now);
+        }
+        self.answer(&record.chore, workers)
     }
 
     /// A new chore for `session`, or `None` when the work wants nothing more.
@@ -1086,31 +1340,42 @@ impl Shared {
         let (kind, limit, players, pairing, count) = match self.work() {
             Work::Idle => return None,
             Work::Tune { network } => return self.deal_tune(session, workers, &network),
+            Work::Score => return self.deal_score(session, workers),
             Work::SelfPlay { teacher, parameters, .. } => {
                 if self.wanted(None) == 0 {
                     return None;
                 }
-                (TaskKind::SelfPlay, Limit::Depth(self.depth()), vec![Player { network: teacher, parameters: Some(parameters) }], None, size)
+                (
+                    TaskKind::SelfPlay,
+                    Limit::Depth(self.depth()),
+                    vec![Player { network: teacher, parameters: Some(parameters), time: None }],
+                    None,
+                    size,
+                )
             }
             Work::Pairs { pairings, .. } if pairings.len() > 1 => return self.deal_tournament(session, size, &pairings),
             Work::Pairs { pairings, sides, .. } => {
-                // A gate's or a test's one pairing, while it wants more.
+                // A gate's or a trial's one pairing, while it wants more.
                 let pairing = (0..pairings.len())
                     .filter(|&p| self.wanted(Some(p)) > 0)
                     .min_by_key(|&p| self.pairs.get(p).map_or(0, Vec::len) as u64 + self.outstanding(p))?;
                 let (challenger, teacher) = pairings[pairing].clone();
-                // A test's sides play the parameters it gives them, under its limit; a gate's its
+                // A trial's sides play the parameters it gives them, under its limit; a gate's its
                 // `sides`, at the forge's depth.
-                let (limit, [first, second]) = match &self.test {
-                    Some(test) => (test.limit.clone(), test.parameters.map(Some)),
-                    None => (Limit::Depth(self.depth()), sides.map(Some)),
+                // A trial's sides also play their time tunes; a gate plays a depth, no clock.
+                let (limit, [first, second], [first_time, second_time]) = match &self.trial {
+                    Some(trial) => (trial.limit.clone(), trial.parameters.map(Some), trial.time),
+                    None => (Limit::Depth(self.depth()), sides[pairing].map(Some), [None; 2]),
                 };
-                let players = vec![Player { network: challenger, parameters: first }, Player { network: teacher, parameters: second }];
+                let players = vec![
+                    Player { network: challenger, parameters: first, time: first_time },
+                    Player { network: teacher, parameters: second, time: second_time },
+                ];
                 (TaskKind::Pair, limit, players, Some(pairing), size.min(self.wanted(Some(pairing))))
             }
         };
         let id = self.next_chore_id();
-        // Under a clock, the speed each arena scales it by: a test's (`test_job`), set beside its limit.
+        // Under a clock, the speed each arena scales it by: a trial's (`trial_job`), set beside its limit.
         let reference_nps = if matches!(limit, Limit::Clock(_)) { self.reference_nps } else { None };
         let chore = Chore {
             id: id.clone(),
@@ -1199,6 +1464,7 @@ impl Shared {
             let complete = match (self.work(), pairing) {
                 (Work::Pairs { wanted, .. }, Some(p)) if !stale => self.pairs.get(p).map_or(0, Vec::len) as u64 >= u64::from(wanted),
                 (Work::Tune { .. }, _) if !stale => self.tune.as_ref().is_none_or(Tune::done),
+                (Work::Score, _) if !stale => self.score.as_ref().is_none_or(ScoreDealing::complete),
                 _ => true,
             };
             if !complete {
@@ -1218,6 +1484,14 @@ impl Shared {
         }
         if let Work::Tune { network } = self.work() {
             let (entries, ks) = self.tune_entries(&network, workers);
+            let dealt = self.chores.get_mut(id).expect("the chore is there");
+            dealt.dealt += ks.len() as u64;
+            dealt.ks.extend(ks);
+            return reply("ADD", entries_text(&entries).as_bytes());
+        }
+        if let (Work::Score, Some(score)) = (self.work(), self.score.as_mut()) {
+            let player = score.player();
+            let (entries, ks) = score.entries(&player, SCORE_MOVES_PER_WORKER * workers.max(1));
             let dealt = self.chores.get_mut(id).expect("the chore is there");
             dealt.dealt += ks.len() as u64;
             dealt.ks.extend(ks);
@@ -1273,6 +1547,12 @@ impl Shared {
         }) else {
             return reply("UNKNOWN", b"");
         };
+        // A score task sends its record, not a PGN.
+        match ScoreRecord::parse(text) {
+            Some(Ok(record)) => return self.take_score(session, record, workers, now),
+            Some(Err(message)) => return Reply::error(400, &format!("a malformed score record: {message}")),
+            None => {}
+        }
         let games = match tasks::read(text) {
             Ok(games) => games,
             Err(message) => return Reply::error(400, &format!("a task that is not whole legal games: {message}")),
@@ -1310,6 +1590,7 @@ impl Shared {
         let sides: Vec<[&str; 2]> = match dealt.kind {
             TaskKind::SelfPlay => vec![[names[0], names[0]]],
             TaskKind::Pair | TaskKind::Tournament | TaskKind::Spsa => vec![[names[0], names[1]], [names[1], names[0]]],
+            TaskKind::Score => return Reply::error(400, "a score task sent as games"),
         };
         for (game, [white, black]) in games.iter().zip(&sides) {
             if game.tag("White") != Some(white) || game.tag("Black") != Some(black) {
@@ -1385,6 +1666,7 @@ impl Shared {
                 } else {
                     self.train_got += counted;
                 }
+                self.self_play_games += 1;
             }
             (Work::Pairs { record, wanted, .. }, Some(pairing)) => {
                 // A pair past what its pairing wants is dropped, unrecorded: one played by an arena
@@ -1397,7 +1679,7 @@ impl Shared {
                 // The challenger is White in the first game and Black in the second.
                 let score = (2.0 * games[0].result - 1.0) + (2.0 * (1.0 - games[1].result) - 1.0);
                 let r = score.round() as i32;
-                let wdl = matches::Wdl::of_pair(games[0].result, games[1].result);
+                let wdl = trials::Wdl::of_pair(games[0].result, games[1].result);
                 append(&Dirs::games_of(&record), text)?;
                 // Its arrival, then its wins, losses and draws: the fields older records lack.
                 let arrived = unix_now();
@@ -1530,7 +1812,7 @@ impl SegmentWriter {
         if (dir == "data" || dir.starts_with("data/"))
             && let Err(message) = upload_segment(&segment, &dir, &remote::remote_path(&dir))
         {
-            log::warn!("{segment} not copied to the remote, the next copy of the run takes it: {message}");
+            log::warn!("{segment} not copied to the remote, the next copy of the attempt takes it: {message}");
         }
         Ok(())
     }
@@ -1686,8 +1968,8 @@ fn control(status: &Status, request: &Request) -> Option<Reply> {
     }
 }
 
-/// Everything the page lists, read from the files: every forge config with every run of it, each
-/// run's generations, and the tunes. Internal to the page, as `Snapshot`.
+/// Everything the page lists, read from the files: every forge config with every attempt of it, each
+/// attempt's generations, and the tunes. Internal to the page, as `Snapshot`.
 #[derive(Serialize)]
 struct Catalog {
     configs: Vec<ConfigEntry>,
@@ -1695,19 +1977,19 @@ struct Catalog {
     pesto: PlayerEntry,
     /// The sources, lc0 and pesto, each its corpus's state.
     sources: Vec<SourceEntry>,
-    /// Every player a test may name: PeSTO, then each run's networks, by config, run and generation.
+    /// Every player a trial may name: PeSTO, then each attempt's networks, by config, attempt and generation.
     networks: Vec<NetworkEntry>,
-    /// The tests logged, oldest first (`matches::read_log`).
-    tests: Vec<KeptTest>,
+    /// The trials logged, oldest first (`trials::read_log`).
+    trials: Vec<KeptTrial>,
     /// The books' sources on the remote, by name, each as far as its stages have gone.
     books: Vec<book::SourceView>,
 }
 
-/// A test logged, with its block as it was drawn while it played.
+/// A trial logged, with its block as it was drawn while it played.
 #[derive(Serialize)]
-struct KeptTest {
+struct KeptTrial {
     #[serde(flatten)]
-    record: matches::Record,
+    record: trials::Record,
     view: Option<WorkView>,
 }
 
@@ -1715,47 +1997,53 @@ struct KeptTest {
 struct NetworkEntry {
     /// Its player name (`players::network_player_name`), or `pesto`.
     name: String,
-    /// Its run, `None` for PeSTO, and its generation, which the page groups the networks by.
-    run: Option<String>,
+    /// Its attempt, `None` for PeSTO, and its generation, which the page groups the networks by.
+    attempt: Option<String>,
     generation: Option<u32>,
-    /// Whether it is the generation's winner, rather than its candidate at one lambda.
+    /// Whether it is the generation's winner, rather than its candidate.
     winner: bool,
-    /// Its lambda: a candidate's, as its name says, or the winner's, which its name leaves out and
-    /// the page shows beside it. `None` for PeSTO.
-    lambda: Option<ArmLambda>,
-    /// Whether it has a tune, so may play it.
+    /// Whether it has a search tune, so may play `@search-tuned`.
     tuned: bool,
+    /// Whether it also has a time tune, so may play `@search-time-tuned`.
+    time_tuned: bool,
 }
 
-/// Every network a test may name, PeSTO first: in each run's generations, the winner of each
-/// generation that passed its gate, then the generation's candidates, by lambda.
-fn test_networks(runs: &[(String, Vec<u32>, Vec<u32>)]) -> Vec<NetworkEntry> {
+/// Every network a trial may name, PeSTO first: in each attempt's generations, the winner of each
+/// generation that passed its gate, then the generation's candidate.
+fn trial_networks(attempts: &[(String, Vec<u32>, Vec<u32>)]) -> Vec<NetworkEntry> {
     let tuned = |name: &str| {
         players::FattoriniPlayer::resolve(name)
             .and_then(|player| player.own_tuning())
             .is_ok_and(|tuning| matches!(tuning, Tuning::Parameters(_)))
     };
-    let pesto = NetworkEntry { name: PESTO.to_string(), run: None, generation: None, winner: false, lambda: None, tuned: tuned(PESTO) };
+    let time_tuned = |name: &str| {
+        tuned(name) && players::FattoriniPlayer::resolve(name).and_then(|player| player.own_time_tuning()).is_ok_and(|time| time.is_some())
+    };
+    let pesto = NetworkEntry {
+        name: PESTO.to_string(),
+        attempt: None,
+        generation: None,
+        winner: false,
+        tuned: tuned(PESTO),
+        time_tuned: time_tuned(PESTO),
+    };
     let mut networks = vec![pesto];
-    for (run, generations, winners) in runs {
+    for (attempt, generations, winners) in attempts {
         for &generation in generations {
-            let entry = |name: String, winner: bool, lambda: ArmLambda| NetworkEntry {
+            let entry = |name: String, winner: bool| NetworkEntry {
                 tuned: tuned(&name),
+                time_tuned: time_tuned(&name),
                 name,
-                run: Some(run.clone()),
+                attempt: Some(attempt.clone()),
                 generation: Some(generation),
                 winner,
-                lambda: Some(lambda),
             };
-            if winners.contains(&generation)
-                && let Ok(winner) = players::run_winner(&run_dir(run), generation) {
-                    networks.push(entry(players::network_player_name(run, generation, None), true, winner));
-                }
-            let dirs = readable_dirs(run, generation);
-            for arm in generation_arms(&dirs, generation) {
-                if Path::new(&generation::candidate_network_path(&dirs.arm(generation, arm))).is_file() {
-                    networks.push(entry(players::network_player_name(run, generation, Some(arm)), false, arm));
-                }
+            if winners.contains(&generation) && players::attempt_winner(&attempt_dir(attempt), generation).is_ok() {
+                networks.push(entry(players::network_player_name(attempt, generation, false), true));
+            }
+            let dirs = readable_dirs(attempt, generation);
+            if Path::new(&generation::candidate_network_path(&dirs.run(generation))).is_file() {
+                networks.push(entry(players::network_player_name(attempt, generation, true), false));
             }
         }
     }
@@ -1769,7 +2057,8 @@ struct SourceEntry {
     complete: bool,
     /// One line on its corpus: what it holds, or what it is to hold.
     summary: String,
-    /// Lc0's bytes the cap counts and the cap (`lc0::cap_bytes`), `[done, total]`; none for pesto.
+    /// Lc0's training positions the cap counts and the cap (`lc0::cap_positions`), `[done, total]`;
+    /// none for pesto.
     cap: Option<(u64, u64)>,
 }
 
@@ -1778,19 +2067,19 @@ struct ConfigEntry {
     name: String,
     /// The source its generation 1 trains on, `lc0` or `pesto`, which the page groups its box under.
     source: Option<&'static str>,
-    runs: Vec<RunEntry>,
+    attempts: Vec<AttemptEntry>,
 }
 
 #[derive(Serialize)]
-struct RunEntry {
+struct AttemptEntry {
     number: u32,
-    /// Its name (`players::run_name`), which its players start with.
+    /// Its name (`players::attempt_name`), which its players start with.
     name: String,
-    /// Where its state stands; none for a run created and never started.
+    /// Where its state stands; none for an attempt created and never started.
     generation: Option<u32>,
     phase: Option<&'static str>,
     finished: bool,
-    /// A scaled run's `s` (`GenConfig::scale`), which the page marks it with.
+    /// A scaled attempt's `s` (`GenConfig::scale`), which the page marks it with.
     scale: Option<u64>,
     generations: Vec<GenerationEntry>,
 }
@@ -1799,7 +2088,7 @@ struct RunEntry {
 struct GenerationEntry {
     generation: u32,
     /// Whether a challenger of it passed its gate: its winner then has a player name, and a tune
-    /// once the run is finished.
+    /// once the attempt is finished.
     passed: bool,
     player: PlayerEntry,
 }
@@ -1807,8 +2096,10 @@ struct GenerationEntry {
 #[derive(Serialize)]
 struct PlayerEntry {
     name: String,
-    /// Its tune's pairs done and pairs in all; none before it starts.
+    /// Its search tune's pairs done and pairs in all; none before it starts.
     tune: Option<(u32, u32)>,
+    /// Its time tune's, likewise.
+    time_tune: Option<(u32, u32)>,
 }
 
 /// The names of `configs/`' files, sorted.
@@ -1823,21 +2114,21 @@ fn config_names() -> Vec<String> {
 }
 
 /// Whether `name` is a forge config in `configs/`: one that reads as one, named for its source
-/// (`check_forge_name`), never named as a run.
+/// (`check_forge_name`), never named as an attempt.
 fn is_forge_config(name: &str) -> bool {
-    !players::is_run_suffixed(name)
+    !players::is_attempt_suffixed(name)
         && load_config(&preprocessing_config::net_config_path(name)).is_ok_and(|(config, _)| check_forge_name(name, config.source).is_ok())
 }
 
-/// A run's state, `None` before it starts or when it cannot be read.
-fn run_state(dirs: &Dirs) -> Option<GenState> {
+/// An attempt's state, `None` before it starts or when it cannot be read.
+fn attempt_state(dirs: &Dirs) -> Option<GenState> {
     std::fs::read_to_string(dirs.state()).ok().and_then(|text| GenState::parse(&text).ok())
 }
 
-/// Whether run `run`, at `state`, has ended: done, or stopped by a failed gate. A run whose config
-/// cannot be read counts as ended, never resumed; one never started has not.
-fn run_finished(run: &str, state: Option<&GenState>) -> bool {
-    match (state, load_run_config(run)) {
+/// Whether attempt `attempt`, at `state`, has ended: done, or stopped by a failed gate. An attempt
+/// whose config cannot be read counts as ended, never resumed; one never started has not.
+fn attempt_finished(attempt: &str, state: Option<&GenState>) -> bool {
+    match (state, load_attempt_config(attempt)) {
         (Some(state), Ok(_)) => matches!(state.phase, Phase::Done | Phase::Stopped),
         (Some(_), Err(_)) => true,
         (None, _) => false,
@@ -1845,8 +2136,34 @@ fn run_finished(run: &str, state: Option<&GenState>) -> bool {
 }
 
 fn player_entry(name: String) -> PlayerEntry {
-    let tune = tune::progress(&name);
-    PlayerEntry { name, tune }
+    let tune = tune::progress(&name, TuneKind::Search);
+    let time_tune = tune::progress(&name, TuneKind::Time);
+    PlayerEntry { name, tune, time_tune }
+}
+
+/// `smithy translate-tunes`, run by hand once: pesto and every generation winner of the catalog, its old,
+/// classical tune files rewritten in its network's unit (`players::translate_tune`), one line a file.
+/// A player that fails is reported and the others go on; the exit status says whether any failed.
+pub fn translate_tunes() -> bool {
+    let mut names = vec![PESTO.to_string()];
+    for config in catalog().configs {
+        for attempt in config.attempts {
+            // Only a generation's winner is ever tuned: one without a winner has no files to read.
+            names.extend(attempt.generations.into_iter().filter(|generation| generation.passed).map(|generation| generation.player.name));
+        }
+    }
+    let mut ok = true;
+    for name in names {
+        match players::translate_tune(&name) {
+            Ok(report) if report.is_empty() => println!("{name}: no tune files"),
+            Ok(report) => report.iter().for_each(|line| println!("{name}: {line}")),
+            Err(error) => {
+                eprintln!("{name}: {error}");
+                ok = false;
+            }
+        }
+    }
+    ok
 }
 
 fn catalog() -> Catalog {
@@ -1855,20 +2172,20 @@ fn catalog() -> Catalog {
         .iter()
         .filter(|name| is_forge_config(name))
         .map(|name| {
-            // Every run here and on the remote: one started in another smithy is resumed here too.
-            let runs = known_runs(name)
+            // Every attempt here and on the remote: one started in another smithy is resumed here too.
+            let attempts = known_attempts(name)
                 .into_iter()
                 .map(|number| {
-                    let run = players::run_name(name, number);
-                    let dirs = Dirs { root: run_dir(&run) };
-                    let state = run_state(&dirs).or_else(|| run_state(&Dirs { root: remote_run_dir(&run) }));
-                    let winners = run_winners(&run_home(&run));
+                    let attempt = players::attempt_name(name, number);
+                    let dirs = Dirs { root: attempt_dir(&attempt) };
+                    let state = attempt_state(&dirs).or_else(|| attempt_state(&Dirs { root: remote_attempt_dir(&attempt) }));
+                    let winners = attempt_winners(&attempt_home(&attempt));
                     let last = state.map_or(0, |state| state.generation);
                     let generations = (1..=last)
                         .filter_map(|generation| {
-                            // A generation shows once it has trained something: a lambda's directory.
-                            let trained = !generation_arms(&readable_dirs(&run, generation), generation).is_empty();
-                            let player = players::network_player_name(&run, generation, None);
+                            // A generation shows once it has trained something: its run's directory.
+                            let trained = has_run(&readable_dirs(&attempt, generation), generation);
+                            let player = players::network_player_name(&attempt, generation, false);
                             trained.then(|| GenerationEntry {
                                 generation,
                                 passed: winners.contains(&generation),
@@ -1876,11 +2193,11 @@ fn catalog() -> Catalog {
                             })
                         })
                         .collect();
-                    RunEntry {
+                    AttemptEntry {
                         number,
-                        finished: run_finished(&run, state.as_ref()),
-                        scale: load_run_config(&run).ok().and_then(|(config, _)| config.scale),
-                        name: run,
+                        finished: attempt_finished(&attempt, state.as_ref()),
+                        scale: load_attempt_config(&attempt).ok().and_then(|(config, _)| config.scale),
+                        name: attempt,
                         generation: state.map(|state| state.generation),
                         phase: state.map(|state| state.phase.name()),
                         generations,
@@ -1888,101 +2205,145 @@ fn catalog() -> Catalog {
                 })
                 .collect();
             let source = load_config(&preprocessing_config::net_config_path(name)).ok().and_then(|(config, _)| config.source).map(Source::name);
-            ConfigEntry { name: name.clone(), source, runs }
+            ConfigEntry { name: name.clone(), source, attempts }
         })
         .collect();
     let sources = vec![
-        SourceEntry { name: Source::Lc0.name(), complete: lc0::is_complete(), summary: lc0::summary(), cap: lc0::cap_bytes() },
+        SourceEntry { name: Source::Lc0.name(), complete: lc0::is_complete(), summary: lc0::summary(), cap: lc0::cap_positions() },
         SourceEntry { name: Source::Pesto.name(), complete: Source::Pesto.is_complete(), summary: pesto::summary(), cap: None },
     ];
-    let runs: Vec<(String, Vec<u32>, Vec<u32>)> = configs
+    let attempts: Vec<(String, Vec<u32>, Vec<u32>)> = configs
         .iter()
-        .flat_map(|config| config.runs.iter())
-        // A scaled run's networks play in their run alone (`network_scale`).
-        .filter(|run| run.scale.is_none())
-        .map(|run| {
-            let generations = run.generations.iter().map(|entry| entry.generation).collect();
-            let winners = run.generations.iter().filter(|entry| entry.passed).map(|entry| entry.generation).collect();
-            (run.name.clone(), generations, winners)
+        .flat_map(|config| config.attempts.iter())
+        // A scaled attempt's networks play in their attempt alone (`network_scale`).
+        .filter(|attempt| attempt.scale.is_none())
+        .map(|attempt| {
+            let generations = attempt.generations.iter().map(|entry| entry.generation).collect();
+            let winners = attempt.generations.iter().filter(|entry| entry.passed).map(|entry| entry.generation).collect();
+            (attempt.name.clone(), generations, winners)
         })
         .collect();
-    let networks = test_networks(&runs);
-    let dir = matches::TESTS_DIR;
-    let tests = matches::read_log(dir)
+    let networks = trial_networks(&attempts);
+    let dir = trials::TRIALS_DIR;
+    let trials = trials::read_log(dir)
         .into_iter()
-        .map(|record| {
-            // Its live block once more, rebuilt from its record, so an ended test keeps it.
-            let path = matches::pairs_path(dir, record.number);
+        .map(|mut record| {
+            // Its live block once more, rebuilt from its record, so an ended trial keeps it.
+            let path = trials::pairs_path(dir, record.number);
             let view = match (record.spec(), recorded_pairs(&path, 1)) {
                 (Ok(spec), Ok(mut pairs)) => {
+                    let pairs = pairs.remove(0);
+                    // An interrupted line holds the counts of its start: its pairs say what was played.
+                    if record.verdict == trials::INTERRUPTED {
+                        let judged = trials::judge(spec.kind, &pairs);
+                        record.games = judged.games;
+                        record.challenger_points = judged.challenger_points;
+                    }
                     let wdl = recorded_wdl(&path, 1).remove(0);
-                    Some(test_view(record.number, &spec, &pairs.remove(0), &wdl, &recorded_times(&path)))
+                    Some(trial_view(record.number, &spec, &pairs, &wdl, &recorded_times(&path)))
                 }
                 _ => None,
             };
-            KeptTest { record, view }
+            KeptTrial { record, view }
         })
         .collect();
-    Catalog { configs, pesto: player_entry(PESTO.to_string()), sources, networks, tests, books: book::sources() }
+    Catalog { configs, pesto: player_entry(PESTO.to_string()), sources, networks, trials, books: book::sources() }
 }
 
 /// `player`'s tune, as its config's `tune:` says: pesto's `pesto::CONFIG_PATH`, a network player's
-/// its run's frozen config, every one from the default parameters. Refused unless `player` is pesto, or the winner of a generation whose challenger passed its gate,
-/// in a run that has ended.
-/// The scale of the run whose network `player` names (`GenConfig::scale`): none for a full run's,
-/// PeSTO, an engine, or a run whose config cannot be read here.
+/// its attempt's frozen config, every one from the default parameters. Refused unless `player` is pesto, or the winner of a generation whose challenger passed its gate,
+/// in an attempt that has ended.
+/// The scale of the attempt whose network `player` names (`GenConfig::scale`): none for a full
+/// attempt's, PeSTO, an engine, or an attempt whose config cannot be read here.
 fn network_scale(player: &str) -> Option<u64> {
     let parsed = players::parse_network_name(player).ok()?;
-    load_run_config(&parsed.run()).ok()?.0.scale
+    load_attempt_config(&parsed.attempt()).ok()?.0.scale
 }
 
-/// `player`, unless it is a scaled run's network: one is never a side of a test, its
-/// strength meaning nothing outside its run, whose round robin and gate alone play it.
+/// `player`, unless it is a scaled attempt's network: one is never a side of a trial, its
+/// strength meaning nothing outside its attempt, whose round robin and gate alone play it.
 fn unscaled(player: &str) -> Result<(), String> {
     match network_scale(player) {
-        Some(s) => Err(format!("{player} is a scaled run's network (1/{s}): it plays in its own run alone")),
+        Some(s) => Err(format!("{player} is a scaled attempt's network (1/{s}): it plays in its own attempt alone")),
         None => Ok(()),
     }
 }
 
 
-fn tune_args(player: &str) -> Result<tune::TuneArgs, String> {
+fn tune_args(player: &str, kind: TuneKind) -> Result<tune::TuneArgs, String> {
+    let mut args = search_tune_args(player)?;
+    if kind == TuneKind::Time {
+        // After the search's (the developer, 2026-11-13): both sides play the finished search tune,
+        // refused while there is none; the clock from the time defaults.
+        args.kind = TuneKind::Time;
+        args.start = None;
+        args.search = Some(required_tune(player, &format!("{player}'s time tune plays"))?);
+    }
+    Ok(args)
+}
+
+/// The words of a tune job of `kind` of `player`: `--tune` for its search, `--time-tune` for its
+/// time management.
+fn tune_words(player: &str, kind: TuneKind) -> Vec<String> {
+    let mode = match kind {
+        TuneKind::Search => TUNE,
+        TuneKind::Time => TIME_TUNE,
+    };
+    vec![mode.to_string(), player.to_string()]
+}
+
+/// The kind a tune job's word asks for, `None` for any other word.
+fn tune_kind(mode: &str) -> Option<TuneKind> {
+    match mode {
+        TUNE => Some(TuneKind::Search),
+        TIME_TUNE => Some(TuneKind::Time),
+        _ => None,
+    }
+}
+
+/// A search tune job's word.
+const TUNE: &str = "--tune";
+/// A time tune job's word: the time management's SPSA, after the search's.
+const TIME_TUNE: &str = "--time-tune";
+
+/// `player`'s search tune, as its config's `tune:` says (`tune_args`).
+fn search_tune_args(player: &str) -> Result<tune::TuneArgs, String> {
     if player == PESTO {
         return tune::args_of(&pesto::load()?.tune, player).map_err(|message| format!("{}: {message}", pesto::CONFIG_PATH));
     }
     let parsed = players::parse_network_name(player)?;
-    let (run, generation) = (parsed.run(), parsed.generation);
-    if parsed.candidate.is_some() {
+    let (attempt, generation) = (parsed.attempt(), parsed.generation);
+    if parsed.candidate {
         return Err(format!(
-            "{player} is one lambda's candidate: a tune takes a generation's winner, {}",
-            players::network_player_name(&run, generation, None)
+            "{player} is a generation's candidate: a tune takes a generation's winner, {}",
+            players::network_player_name(&attempt, generation, false)
         ));
     }
-    if !known_runs(&parsed.config).contains(&parsed.run_number) {
-        return Err(format!("{run} is no forge run, here or on the remote"));
+    if !known_attempts(&parsed.config).contains(&parsed.attempt_number) {
+        return Err(format!("{attempt} is no forge attempt, here or on the remote"));
     }
-    // Any winner that passed its gate, started by hand, the run ended or waiting (the developer,
-    // 2026-11-02): one job at a time already keeps a tune and its run's next generation apart.
-    let winners = run_winners(&run_home(&run));
+    // Any winner that passed its gate, started by hand, the attempt ended or waiting (the developer,
+    // 2026-11-02): one job at a time already keeps a tune and its attempt's next generation apart.
+    let winners = attempt_winners(&attempt_home(&attempt));
     if !winners.contains(&generation) {
-        return Err(format!("generation {generation} of {run} has no challenger that passed its gate"));
+        return Err(format!("generation {generation} of {attempt} has no challenger that passed its gate"));
     }
-    let (config, _) = load_run_config(&run)?;
-    let mut args = tune::args_of(&config.tune, player).map_err(|message| format!("{run}'s {RUN_CONFIG}: {message}"))?;
-    // A scaled network's tune is scaled as its run, for debugging the tune alone.
+    let (config, _) = load_attempt_config(&attempt)?;
+    let mut args = tune::args_of(&config.tune, player).map_err(|message| format!("{attempt}'s {ATTEMPT_CONFIG}: {message}"))?;
+    // A scaled network's tune is scaled as its attempt, for debugging the tune alone.
     args.scale = config.scale;
     // It goes on from its teacher's tune (the developer, 2026-11-08), refused while the teacher has
-    // none; an Lc0 run's generation 1, taught by no Fattorini player, from the defaults.
-    args.start = match teacher_player(&run, generation, config.source) {
+    // none; an Lc0 attempt's generation 1, taught by no Fattorini player, from the defaults.
+    args.start = match teacher_player(&attempt, generation, config.source) {
         Some(teacher) => Some(required_tune(&teacher, &format!("{player}'s tune starts from"))?),
         None => None,
     };
     Ok(args)
 }
 
-/// The generations of the run in `dirs` that have a winner, as its `generations.tsv` records them:
+/// The generations of the attempt in `dirs` that have a winner, as its `generations.tsv` records them:
 /// a generation that passed its gate.
-fn run_winners(dirs: &Dirs) -> Vec<u32> {
+fn attempt_winners(dirs: &Dirs) -> Vec<u32> {
     let Ok(text) = std::fs::read_to_string(dirs.log()) else {
         return Vec::new();
     };
@@ -1999,7 +2360,7 @@ fn run_winners(dirs: &Dirs) -> Vec<u32> {
     generations
 }
 
-/// What `smithy status` and the status page show: the job, a training run's state as it was last
+/// What `smithy status` and the status page show: the job, an attempt's state as it was last
 /// written, what is dealt, and the arenas; and what the smithy and its page's controls share.
 struct Status {
     shared: Arc<Mutex<Shared>>,
@@ -2016,7 +2377,7 @@ struct Status {
     /// The status page's address, the LAN's when there is one.
     page: String,
     /// Each lambda's latest round, by its `history.tsv`'s path, read again only when the file changes.
-    history: Mutex<HashMap<String, (std::time::SystemTime, Option<RoundRow>)>>,
+    history: Mutex<HashMap<String, ArmRounds>>,
     /// Lc0's Convert job or a book job, in their own slot beside the arena job's.
     slot: Arc<SourceSlot>,
     /// The arenas this smithy claims.
@@ -2046,6 +2407,22 @@ struct Claims {
     /// Each target whose claims fail: what the last failure was, the wait it now has, and when it is
     /// tried again.
     backoff: Mutex<HashMap<String, Backoff>>,
+    /// Whether the last round was on the home network (`home::at_home`). Away, only this machine's
+    /// own arena is claimed, over `127.0.0.1`, and it reaches this smithy there.
+    home: AtomicBool,
+}
+
+/// Why a claim's request failed, from `Claims::post`'s error `message` for the claim at `url`: an
+/// arena that answered with an HTTP error says so, its code and body; one that did not answer, the
+/// transport's reason (refused, timed out), the URL dropped, the page naming the target already.
+/// Once every such failure read "no arena answering", an HTTP error and a timeout alike (2026-11-13,
+/// after a power cut, an arena answering curl read so for minutes).
+fn claim_failure(message: &str, url: &str) -> String {
+    if message.starts_with("HTTP ") {
+        return format!("the arena answered {message}");
+    }
+    let reason = message.strip_prefix(url).and_then(|rest| rest.strip_prefix(": ")).unwrap_or(message);
+    format!("no arena answering: {reason}")
 }
 
 /// A target's failing claims, retried after waits that double (`CLAIM_BACKOFF_CAP`).
@@ -2072,7 +2449,13 @@ impl Claims {
             held: Mutex::new(HashMap::new()),
             notes: Mutex::new(HashMap::new()),
             backoff: Mutex::new(HashMap::new()),
+            home: AtomicBool::new(true),
         }
+    }
+
+    /// Where `target` is reached: by its name at home; away, this machine's own over `127.0.0.1`.
+    fn host_of<'a>(&self, target: &'a str) -> &'a str {
+        if !self.home.load(Ordering::SeqCst) && target == self.claim.smithy { LOOPBACK } else { target }
     }
 
     fn backoff(&self) -> std::sync::MutexGuard<'_, HashMap<String, Backoff>> {
@@ -2106,7 +2489,7 @@ impl Claims {
     }
 
     fn post(&self, target: &str, path: &str, body: &[u8]) -> Result<(String, String), String> {
-        let reply = lan_http::post(&lan_http::url(target, self.port, path), None, body, CLAIM_TIMEOUT)?;
+        let reply = lan_http::post(&lan_http::url(self.host_of(target), self.port, path), None, body, CLAIM_TIMEOUT)?;
         let (word, body) =
             lan_http::status_of(&reply).ok_or_else(|| format!("HTTP {}: {}", reply.code, String::from_utf8_lossy(&reply.body).trim()))?;
         Ok((word, String::from_utf8_lossy(&body).to_string()))
@@ -2133,7 +2516,22 @@ impl Claims {
                 self.release_idle(shared);
             }
         }
+        // Moving between networks changes where each arena is reached, and where it reaches this
+        // smithy: every arena held is let go, and claimed again as the new network allows.
+        let home = home::at_home();
+        if self.home.swap(home, Ordering::SeqCst) != home {
+            let lost: Vec<(String, String)> = self.held().drain().map(|(target, arena)| (target, arena.hello.machine)).collect();
+            for (target, machine) in lost {
+                self.note(&target, format!("{machine} let go: this machine changed networks"));
+                shared.lock().expect("the lock should not be poisoned").lose(&machine);
+            }
+            self.backoff().clear();
+        }
         for target in &self.targets {
+            if !home && *target != self.claim.smithy {
+                self.note(target, "not claimed: this smithy is away from the home network".to_string());
+                continue;
+            }
             let held = self.held().get(target).map(|held| held.hello.machine.clone());
             match held {
                 Some(machine) => self.poll(shared, target, &machine, now),
@@ -2194,7 +2592,8 @@ impl Claims {
     }
 
     fn claim_one(&self, target: &str, scaled: bool, now: Instant) {
-        let claim = Claim { scaled, ..self.claim.clone() };
+        let host = self.host_of(&self.claim.host).to_string();
+        let claim = Claim { scaled, host, ..self.claim.clone() };
         match self.post(target, CLAIM_PATH, claim.text().as_bytes()) {
             Ok((word, body)) if word == "OK" => match Hello::parse(&body) {
                 Ok(hello) => {
@@ -2207,7 +2606,7 @@ impl Claims {
             // The holder by its standing, `Claim::standing`.
             Ok((word, body)) if word == "CLAIMED" => self.failed(target, format!("held by {}", body.trim()), now),
             Ok((word, _)) => self.failed(target, format!("answered {word}, which this build does not know"), now),
-            Err(_) => self.failed(target, "no arena answering".to_string(), now),
+            Err(message) => self.failed(target, claim_failure(&message, &lan_http::url(target, self.port, CLAIM_PATH)), now),
         }
     }
 
@@ -2250,7 +2649,7 @@ impl Claims {
                     let note = notes.get(target).cloned().unwrap_or_else(|| "not tried yet".to_string());
                     let retry = backoff.get(target).map_or(String::new(), |backoff| {
                         let wait = backoff.next.saturating_duration_since(now).as_secs();
-                        format!("; tried again in {wait} s, waits doubling up to {} min", CLAIM_BACKOFF_CAP.as_secs() / 60)
+                        format!("; tried again in {wait} s, waits doubling up to {} s", CLAIM_BACKOFF_CAP.as_secs())
                     });
                     MachineView {
                         target: target.clone(),
@@ -2312,8 +2711,9 @@ struct SourceSlot {
 enum SlotJob {
     /// `--convert lc0`.
     Convert,
-    /// `--book <source> [--weights counts]`: `weights` is `points` or `counts`.
-    Book { source: String, weights: String },
+    /// `--book <source> [--weights points|counts|softmax ...]`: `rest`, the words after the source,
+    /// as `book::parse_make_args` reads them.
+    Book { source: String, rest: Vec<String> },
 }
 
 impl SlotJob {
@@ -2321,10 +2721,7 @@ impl SlotJob {
     fn of(args: &[String]) -> Option<SlotJob> {
         match args {
             [mode, ..] if mode == CONVERT => Some(SlotJob::Convert),
-            [mode, source] if mode == BOOK => Some(SlotJob::Book { source: source.clone(), weights: "points".to_string() }),
-            [mode, source, flag, weights] if mode == BOOK && flag == "--weights" => {
-                Some(SlotJob::Book { source: source.clone(), weights: weights.clone() })
-            }
+            [mode, source, rest @ ..] if mode == BOOK => Some(SlotJob::Book { source: source.clone(), rest: rest.to_vec() }),
             _ => None,
         }
     }
@@ -2341,7 +2738,11 @@ impl SlotJob {
     fn name(&self) -> String {
         match self {
             SlotJob::Convert => "Lc0's conversion".to_string(),
-            SlotJob::Book { source, weights } => format!("the book of {source}, {weights}"),
+            SlotJob::Book { source, rest } => {
+                // Its words after `--weights` and their flags, `points` when unsaid.
+                let weights: Vec<&str> = rest.iter().map(String::as_str).filter(|word| !word.starts_with("--")).collect();
+                format!("the book of {source}, {}", if weights.is_empty() { "points".to_string() } else { weights.join(" ") })
+            }
         }
     }
 
@@ -2349,8 +2750,8 @@ impl SlotJob {
     fn child_args(&self) -> Vec<String> {
         match self {
             SlotJob::Convert => vec![lc0::CHILD_COMMAND.to_string()],
-            SlotJob::Book { source, weights } => {
-                vec![book::CHILD_COMMAND.to_string(), source.clone(), "--weights".to_string(), weights.clone()]
+            SlotJob::Book { source, rest } => {
+                [book::CHILD_COMMAND.to_string(), source.clone()].into_iter().chain(rest.iter().cloned()).collect()
             }
         }
     }
@@ -2516,26 +2917,74 @@ struct SlotView {
     book: Option<book::BookLive>,
 }
 
-/// A training's rates and patience, which replay a lambda's stages from its `history.tsv`.
+/// A training's budget in the config's figures, which replays a lambda's standing from its
+/// `history.tsv` once its training rows are known.
 #[derive(Clone)]
 struct Schedule {
     rates: Vec<f64>,
-    stage_count: usize,
     steps_per_round: u64,
     warmup_rounds: u64,
-    patience_rounds: u64,
+    epochs: f64,
+    /// A scaled attempt's rounds in place of `epochs` (`net_config::Training::rounds`).
+    rounds: Option<u64>,
+    /// The batch its steps are counted in.
+    training_batch_size: u64,
 }
 
-/// The status page, polling `/state.json`.
+impl Schedule {
+    /// The budget an arm in `arm_dir` trains on: its figures need the rows it trains on, which its
+    /// frozen `attempt_config.txt` records; none before that file exists.
+    fn budget(&self, arm_dir: &str) -> Option<Budget> {
+        let text = std::fs::read_to_string(format!("{arm_dir}/{}", attempt_config::FILE)).ok()?;
+        let train_rows: u64 = text.lines().find_map(|line| line.strip_prefix("train_rows\t"))?.trim().parse().ok()?;
+        Budget::checked(train_rows, self.training_batch_size, self.steps_per_round, self.warmup_rounds, self.epochs, self.rounds, &self.rates)
+            .ok()
+    }
+}
+
+/// The status page, polling `/state.json`, as written: `page_html` serves it with its icon.
 const PAGE: &str = include_str!("page.html");
+/// The small logo, beside every view's title: green for a dark page, cream for a light one, by the
+/// page's CSS. The tab's icon is cream alone: browsers do not reliably honour `media` on an icon
+/// link, and where the theme cannot be told, the logo is cream.
+const FAVICON_DARK: &str = include_str!("../../../docs/logo/logo-dark-small.svg");
+const FAVICON_LIGHT: &str = include_str!("../../../docs/logo/logo-light-small.svg");
 const PAGE_PATH: &str = "/";
+
+/// The status page with the logos inlined as `data:` URLs wherever `page.html` says `FAVICON_DARK`
+/// or `FAVICON_LIGHT` (its icons and its title's logo), built once: a reply carries no
+/// `Content-Type`, and a browser shows nothing for an SVG served without `image/svg+xml`.
+fn page_html() -> &'static str {
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| {
+        PAGE.replace("FAVICON_DARK", &data_url_text(FAVICON_DARK))
+            .replace("FAVICON_LIGHT", &data_url_text(FAVICON_LIGHT))
+    })
+}
+
+/// `svg` as the text of a `data:` URL inside an attribute's double quotes: `%`, `#`, `"` and line
+/// breaks escaped; the rest of an SVG is valid in a URL as it is.
+fn data_url_text(svg: &str) -> String {
+    let mut text = String::with_capacity(svg.len() + 256);
+    for c in svg.chars() {
+        match c {
+            '%' => text.push_str("%25"),
+            '#' => text.push_str("%23"),
+            '"' => text.push_str("%22"),
+            '\n' => text.push_str("%0A"),
+            '\r' => {}
+            c => text.push(c),
+        }
+    }
+    text
+}
 const STATE_PATH: &str = "/state.json";
 /// The smithy's live bars, drawn nowhere but here (`progress::live`), polled four times a second: kept
-/// apart from `/state.json`, which reads the run's files.
+/// apart from `/state.json`, which reads the attempt's files.
 const PROGRESS_PATH: &str = "/progress.json";
-/// Every forge config with its runs, and the tunes (`catalog`): read-only, on every listener.
+/// Every forge config with its attempts, and the tunes (`catalog`): read-only, on every listener.
 const CATALOG_PATH: &str = "/catalog.json";
-/// One generation of a run, `/view/<run>/<generation>` (`Status::generation_view`).
+/// One generation of an attempt, `/view/<attempt>/<generation>` (`Status::generation_view`).
 const VIEW_PREFIX: &str = "/view/";
 
 /// A lambda's latest round, a row of the page's training table.
@@ -2547,20 +2996,26 @@ struct RoundRow {
     test_loss: f64,
     best_loss: f64,
     best_round: u64,
-    /// The round's rate, counted from 1, of `stages`; `None` for a rate the schedule does not name.
-    stage: Option<usize>,
-    stages: usize,
-    /// Rounds without a new best, of `patience`.
-    waiting: u64,
-    patience: u64,
     finished: bool,
-    /// How long the round took, training and test: alike for every lambda trained in it, which
-    /// train in lockstep.
+    /// What the row's budget adds: its length and its rates.
+    schedule: ScheduleRow,
+    /// How long the round took, training and test.
     train_seconds: f64,
     test_seconds: f64,
-    /// Every round's training and test seconds so far, round 0's test included: the training's elapsed
+    /// Every round's training and test seconds so far, round 0's initial loss left out: the training's elapsed
     /// time as its files record it, across stops and restarts, for the page's ETA.
     elapsed_seconds: f64,
+}
+
+/// A training row's part that is its schedule's, `kind` saying which.
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ScheduleRow {
+    /// A budget's length in rounds, which the page's progress and ETA read, and its rate falling
+    /// geometrically from `start` to `end` over `epochs` passes, which the page says under the
+    /// polyline. `candidate_rounds` places the loss chart's lines, one at each
+    /// round robin candidate's round.
+    Budget { total_rounds: u64, start: f64, end: f64, epochs: f64, candidate_rounds: Vec<u64> },
 }
 
 /// What the status page draws, polled as JSON. Internal to the page: no other reader is promised
@@ -2591,24 +3046,24 @@ struct Snapshot {
     /// Whether the job deals games with no arena held: every arena free of it is another smithy's, or
     /// none answers, and the job waits.
     no_arena: bool,
-    /// Whether this machine can train a full run (`has_gpu`): the page disables its buttons without
-    /// it, never a scaled run's.
+    /// Whether this machine can train a full attempt (`has_gpu`): the page disables its buttons without
+    /// it, never a scaled attempt's.
     gpu: bool,
     /// The source slot, beside the arena job.
     slot: SlotView,
 }
 
 /// A forge's generation, phase by phase: `None` for a phase that has not started, or that this kind
-/// of run does not have.
+/// of attempt does not have.
 #[derive(Serialize)]
 struct ForgeView {
     play: Option<WorkView>,
-    training: Option<Vec<LambdaView>>,
+    training: Option<RunView>,
     /// The training's round under way, on the running forge's view alone (`rounds_display`).
     round: Option<rounds_display::RoundPassView>,
     round_robin: Option<WorkView>,
     gate: Option<WorkView>,
-    /// A polyline run's ten values once measured (`polyline::show`), shown beside its training.
+    /// A polyline attempt's ten values once measured (`polyline::show`), shown beside its training.
     polyline: Option<String>,
 }
 
@@ -2617,11 +3072,21 @@ struct ForgeView {
 enum WorkView {
     Idle,
     /// `time` while it plays (`self_play_time`); none for a phase shown from its files, not running.
-    SelfPlay { teacher: String, test_got: u64, test_wanted: u64, train_got: u64, train_wanted: u64, time: Option<SelfPlayTime> },
+    /// `positions_per_game` this play's average, none before a game: the page's estimate of the
+    /// positions under way, from the games in play.
+    SelfPlay {
+        teacher: String,
+        test_got: u64,
+        test_wanted: u64,
+        train_got: u64,
+        train_wanted: u64,
+        time: Option<SelfPlayTime>,
+        positions_per_game: Option<f64>,
+    },
     /// `time` from its record's arrivals (`pairs_eta`); `limit` its games' search, `depth <d>`.
     RoundRobin { pairings: usize, wanted: u32, standings: Vec<StandingView>, time: PlayTime, limit: String },
     /// The gate in champion and challenger's words: the champion is the generation's teacher, the
-    /// challenger the round robin's winner; `challenger_share` its points over the games, as a test's. Its time as
+    /// challenger the round robin's winner; `challenger_share` its points over the games, as a trial's. Its time as
     /// the round robin's, with no ETA: its SPRT ends whenever its evidence is enough. `limit` as the
     /// round robin's.
     Gate {
@@ -2641,40 +3106,111 @@ enum WorkView {
     /// `time` from its pairs' arrivals since it began dealing (`pairs_eta`); none once it no longer
     /// deals, `pair_times` then perhaps another phase's.
     Tune { player: String, done: u32, pairs: u32, reference_nps: Option<f64>, theta: Vec<ParameterView>, time: Option<PlayTime> },
-    /// A test as its pairs have it so far (`matches::judge`); its number, which its screen is.
-    Test {
+    /// A trial as its pairs have it so far (`trials::judge`); its number, which its screen is.
+    Trial {
         number: u32,
-        test: String,
+        trial: String,
         settings: String,
-        /// Each side as a player, its parameters in its name (`matches::Side::text`).
+        /// Each side as a player, its parameters in its name (`trials::Side::text`).
         challenger: String,
         champion: String,
         mixed: bool,
         limit: String,
         games: u64,
         challenger_points: f64,
-        /// The champion's wins, losses and draws over the same games (`matches::Wdl`); none when a
+        /// The champion's wins, losses and draws over the same games (`trials::Wdl`); none when a
         /// pair was recorded without them.
-        wdl: Option<matches::Wdl>,
+        wdl: Option<trials::Wdl>,
         status: String,
-        gauge: matches::Gauge,
+        gauge: trials::Gauge,
         verdict: Option<String>,
         /// A match's games in all, or a duel's projection; none for an SPRT.
         expected_games: Option<u64>,
         /// Its time from its record (`pairs_eta`), its ETA toward `expected_games`.
         time: PlayTime,
     },
+    /// A book's scoring: the book's moves scored of all of them, those before this start among them;
+    /// its pace this start, in moves a second, and the time left at it; records refused and the
+    /// arenas refused for good, with why.
+    Score {
+        source: String,
+        side: String,
+        depth: u32,
+        done: u64,
+        total: u64,
+        before: u64,
+        elapsed_seconds: u64,
+        moves_per_second: Option<f64>,
+        eta_seconds: Option<u64>,
+        rejected: u64,
+        refused: Vec<String>,
+    },
 }
 
+/// A book's scoring as the page draws it.
+fn score_view(score: &ScoreDealing) -> WorkView {
+    let elapsed = score.started.elapsed().as_secs_f64();
+    let rate = (score.done_count > 0 && elapsed > 0.0).then(|| score.done_count as f64 / elapsed);
+    let left = score.moves.len() as u64 - score.done_count;
+    WorkView::Score {
+        source: score.source.clone(),
+        side: score.side.clone(),
+        depth: score.depth,
+        done: score.before + score.done_count,
+        total: score.total,
+        before: score.before,
+        elapsed_seconds: elapsed as u64,
+        moves_per_second: rate,
+        eta_seconds: rate.map(|rate| (left as f64 / rate) as u64),
+        rejected: score.rejected,
+        refused: score.refused.iter().map(|(_, why)| why.clone()).collect(),
+    }
+}
+
+/// One arm's `history.tsv` as last read (`Status::arm_rounds`): the file's modification time, its
+/// latest row, and its curve (`RunView::curve`).
+type ArmRounds = (std::time::SystemTime, Option<RoundRow>, Vec<[f64; 4]>);
+
+/// The generation's training run as the page's table draws it, one row, and its loss chart.
 #[derive(Serialize)]
-struct LambdaView {
-    lambda: ArmLambda,
+struct RunView {
     last: Option<RoundRow>,
+    /// Every round as `[round, train loss, test loss, learning rate]`, for the page's loss chart.
+    curve: Vec<[f64; 4]>,
+    /// The learning rate's fall, from the config: known before the first round, so the page says it
+    /// from the start (the developer, 2026-11-27), not from the first round's row. `None` unless the
+    /// config's rates are a budget's two.
+    plan: Option<RatePlan>,
+}
+
+/// A budget's learning rate, falling geometrically from `start` to `end` over `epochs`, or over a
+/// scaled attempt's `rounds`, which the page then says instead.
+#[derive(Serialize)]
+struct RatePlan {
+    start: f64,
+    end: f64,
+    epochs: f64,
+    rounds: Option<u64>,
+}
+
+impl RatePlan {
+    fn of(schedule: &Schedule) -> Option<RatePlan> {
+        let &[start, end] = schedule.rates.as_slice() else { return None };
+        Some(RatePlan { start, end, epochs: schedule.epochs, rounds: schedule.rounds })
+    }
+}
+
+impl RunView {
+    /// The run before its first round.
+    fn not_started(schedule: &Schedule) -> RunView {
+        RunView { last: None, curve: Vec::new(), plan: RatePlan::of(schedule) }
+    }
 }
 
 #[derive(Clone, Serialize)]
 struct StandingView {
-    lambda: f64,
+    /// The candidate by its checkpoint's round: `r14`.
+    label: String,
     points: f64,
     games: u64,
     score: f64,
@@ -2684,7 +3220,8 @@ struct StandingView {
 #[derive(Clone, Serialize)]
 struct ParameterView {
     name: &'static str,
-    start: i32,
+    description: &'static str,
+    start: f64,
     now: f64,
 }
 
@@ -2719,41 +3256,68 @@ impl Status {
         self.shared.lock().expect("the lock should not be poisoned")
     }
 
-    /// The latest round of the `history.tsv` at `path`, its stages replayed by `schedule` as
-    /// training replays them; `None` before its first. Cached by the file's modification time,
-    /// so a poll reads only the files that grew.
-    fn last_row(&self, path: &str, schedule: &Schedule) -> Option<RoundRow> {
-        let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok()?;
-        let mut cache = self.history.lock().expect("the lock should not be poisoned");
-        if let Some((when, row)) = cache.get(path)
-            && *when == modified {
-                return row.clone();
+    /// The latest round of the `history.tsv` at `path`, its standing replayed on `schedule`'s budget
+    /// as training replays it, and every round's losses and rate (`RunView::curve`); `None` and
+    /// none before its first. Cached by the file's modification time, so a poll reads only the
+    /// files that grew.
+    fn arm_rounds(&self, path: &str, schedule: &Schedule) -> (Option<RoundRow>, Vec<[f64; 4]>) {
+        let Ok(modified) = std::fs::metadata(path).and_then(|meta| meta.modified()) else {
+            return (None, Vec::new());
+        };
+        // The lock held only to look and to store, never while the file is read: a panic there would
+        // poison it for every later poll. A poisoned one is taken all the same, the cache only
+        // saving reads.
+        {
+            let cache = self.history.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((when, row, curve)) = cache.get(path)
+                && *when == modified
+            {
+                return (row.clone(), curve.clone());
             }
+        }
         let per_round = schedule.steps_per_round;
-        let elapsed_seconds: f64 =
-            super::history::read_all(path).iter().map(|record| record.train_duration_secs + record.test_duration_secs).sum();
-        let row = lockstep::latest_round(path, per_round, schedule.warmup_rounds, schedule.patience_rounds, schedule.stage_count).map(
-            |(record, stages)| {
+        // The trainer appends while the page reads: the rounds whose lines are whole.
+        let records = super::history::read_complete(path);
+        // Round 0 left out: it only computes the initial loss, which is no training time. Each round's
+        // bookkeeping (checkpoint, backup, copies) is in the next row's `between_secs`.
+        let elapsed_seconds: f64 = records
+            .iter()
+            .filter(|record| record.step / per_round > 0)
+            .map(|record| record.train_duration_secs + record.test_duration_secs + record.between_secs)
+            .sum();
+        let curve: Vec<[f64; 4]> = records
+            .iter()
+            .map(|record| [(record.step / per_round) as f64, record.train_loss, record.test_loss, record.learning_rate])
+            .collect();
+        let arm_dir = Path::new(path).parent().map_or(String::new(), |dir| dir.to_string_lossy().into_owned());
+        let budget = schedule.budget(&arm_dir);
+        let row = budget.and_then(|budget| training::latest_of(records, &budget).map(|round| (budget, round))).map(
+            |(budget, (record, standing))| {
+                let schedule_row = ScheduleRow::Budget {
+                    total_rounds: budget.total_rounds(),
+                    start: budget.start,
+                    end: budget.end,
+                    epochs: budget.epochs,
+                    candidate_rounds: budget.candidate_rounds(),
+                };
                 RoundRow {
                     round: record.step / per_round,
                     learning_rate: record.learning_rate,
                     train_loss: record.train_loss,
                     test_loss: record.test_loss,
-                    best_loss: stages.best_loss,
-                    best_round: stages.best_step / per_round,
-                    stage: schedule.rates.iter().position(|&rate| rate == record.learning_rate).map(|index| index + 1),
-                    stages: schedule.stage_count,
-                    waiting: stages.rounds_without_improvement(record.step, per_round),
-                    patience: schedule.patience_rounds,
-                    finished: stages.finished,
+                    best_loss: standing.best_loss,
+                    best_round: standing.best_step / per_round,
+                    finished: standing.finished,
+                    schedule: schedule_row,
                     train_seconds: record.train_duration_secs,
                     test_seconds: record.test_duration_secs,
                     elapsed_seconds,
                 }
             },
         );
-        cache.insert(path.to_string(), (modified, row.clone()));
-        row
+        let mut cache = self.history.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.insert(path.to_string(), (modified, row.clone(), Vec::clone(&curve)));
+        (row, curve)
     }
 
     /// The job as the status page draws it, the job controls' token given when `control` (the
@@ -2797,10 +3361,9 @@ impl Status {
             (shared.work_view(), shared.forge.clone(), shared.finished.clone(), shared.wait_reason(), arenas)
         };
         let slot_job = self.slot.job.lock().expect("the lock should not be poisoned").clone();
-        // Read outside the lock: a training run's files are the phase's, not the requests'.
+        // Read outside the lock: an attempt's files are the phase's, not the requests'.
         let forge = match (forge, &state) {
             (Some(files), Some(state)) => {
-                let lambdas = arms_of(&files.config, state);
                 // A generation closed as the job ended (promoted, or its lineage stopped) has moved to
                 // the remote: read there, as the View reads it (`readable_dirs`), so the page keeps the
                 // job's phases on screen after it ends.
@@ -2811,12 +3374,10 @@ impl Status {
                     ForgeFiles { root: remote::remote_path(&files.root), ..files }
                 };
                 let round = if state.phase == Phase::Train { rounds_display::current_pass() } else { None };
-                let view = self.forge_view(&files, state.generation, &lambdas, &work);
-                // A new run's training, before its first round: every lambda listed as not started, so
-                // the box is drawn whole from the frozen test set's read on, as a resumed run's is.
-                let training = view.training.or_else(|| {
-                    (state.phase == Phase::Train).then(|| lambdas.iter().map(|&lambda| LambdaView { lambda, last: None }).collect())
-                });
+                let view = self.forge_view(&files, state.generation, &work);
+                // A new attempt's training, before its first round: its run listed as not started, so
+                // the box is drawn whole from the frozen test set's read on, as a resumed attempt's is.
+                let training = view.training.or_else(|| (state.phase == Phase::Train).then(|| RunView::not_started(&files.schedule)));
                 Some(ForgeView { round, training, ..view })
             }
             _ => None,
@@ -2853,37 +3414,30 @@ impl Status {
         };
     }
 
-    /// Generation `generation` of run `run`, as the page's View draws it: from its files, its running
-    /// phase from memory when it is the running forge's own generation.
-    fn generation_view(&self, run: &str, generation: u32) -> Result<ForgeView, String> {
-        let (config, number) = players::parse_run(run)?;
+    /// Generation `generation` of attempt `attempt`, as the page's View draws it: from its files, its
+    /// running phase from memory when it is the running forge's own generation.
+    fn generation_view(&self, attempt: &str, generation: u32) -> Result<ForgeView, String> {
+        let (config, number) = players::parse_attempt(attempt)?;
         let plain = config.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-        if !plain || !is_forge_config(config) || !known_runs(config).contains(&number) {
-            return Err(format!("{run} is no forge run"));
+        if !plain || !is_forge_config(config) || !known_attempts(config).contains(&number) {
+            return Err(format!("{attempt} is no forge attempt"));
         }
-        let (gen_config, net) = load_run_config(run)?;
-        let current = run_state(&run_home(run)).filter(|state| state.generation == generation);
+        let (gen_config, net) = load_attempt_config(attempt)?;
+        let current = attempt_state(&attempt_home(attempt)).filter(|state| state.generation == generation);
         // A closed generation is read where the mover put it.
-        let files = ForgeFiles { root: readable_dirs(run, generation).root, ..ForgeFiles::of(run, &gen_config, &net) };
-        let dirs = Dirs { root: files.root.clone() };
-        // The running generation's lambdas are its grid's, before any has a directory; an earlier
-        // generation's, those it trained.
-        let lambdas = match current {
-            Some(state) => arms_of(&gen_config, &state),
-            None => generation_arms(&dirs, generation),
-        };
+        let files = ForgeFiles { root: readable_dirs(attempt, generation).root, ..ForgeFiles::of(attempt, &gen_config, &net) };
         let live = {
             let shared = self.lock();
             let running = self.running.load(Ordering::SeqCst) && shared.forge.as_ref().is_some_and(|forge| forge.root == files.root);
             if current.is_some() && running { shared.work_view() } else { WorkView::Idle }
         };
-        Ok(self.forge_view(&files, generation, &lambdas, &live))
+        Ok(self.forge_view(&files, generation, &live))
     }
 
-    /// Every phase of generation `generation` of the forge in `files`, at `lambdas`, as far as its
-    /// files go, each phase that `live` shows as it runs taken from it instead: its counts are in
-    /// memory before they are in sealed segments and records.
-    fn forge_view(&self, files: &ForgeFiles, generation: u32, lambdas: &[ArmLambda], live: &WorkView) -> ForgeView {
+    /// Every phase of generation `generation` of the forge in `files`, as far as its files go, each
+    /// phase that `live` shows as it runs taken from it instead: its counts are in memory before they
+    /// are in sealed segments and records.
+    fn forge_view(&self, files: &ForgeFiles, generation: u32, live: &WorkView) -> ForgeView {
         let dirs = Dirs { root: files.root.clone() };
         let config = &files.config;
         let play = match live {
@@ -2900,26 +3454,23 @@ impl Status {
                 train_got: positions_in(&dirs.train(generation)).unwrap_or(0),
                 train_wanted: config.training_positions(),
                 time: None,
+                positions_per_game: None,
             }),
         };
-        let training: Vec<LambdaView> = lambdas
-            .iter()
-            .map(|&lambda| {
-                let history = format!("{}/history.tsv", dirs.arm(generation, lambda));
-                LambdaView { lambda, last: self.last_row(&history, &files.schedule) }
-            })
-            .collect();
+        let (last, curve) = self.arm_rounds(&format!("{}/history.tsv", dirs.run(generation)), &files.schedule);
+        let run = RunView { last, curve, plan: RatePlan::of(&files.schedule) };
         let round_robin = match live {
             WorkView::RoundRobin { .. } => Some(live.clone()),
             _ => {
-                // Its players are the lambdas that learned, as the round robin chose them: a grid's
-                // constants alone, a polyline run having no round robin.
-                let constants: Vec<f64> = lambdas.iter().filter_map(|arm| arm.constant()).collect();
-                let learned = learned_lambdas(&dirs, generation, &constants);
-                let players = round_robin_players(learned.len());
+                // Its players as the round robin chose them: the run's checkpoints in `candidates.txt`.
+                let listed = candidates::read_budget_candidates(&dirs.run(generation)).unwrap_or_default();
+                let labels: Vec<String> = listed.iter().map(|candidate| candidate.round.clone()).collect();
+                let players = round_robin_players(labels.len());
                 let record = dirs.round_robin(generation);
                 let results = Path::new(&record).exists().then(|| recorded_pairs(&record, players.len()).ok()).flatten();
-                results.map(|results| round_robin_view(&learned, &players, &results, config.round_robin_pairs, &recorded_times(&record), config.depth()))
+                results.map(|results| {
+                    round_robin_view(&labels, &players, &results, config.round_robin_pairs, &recorded_times(&record), config.depth())
+                })
             }
         };
         let gate = match live {
@@ -2932,14 +3483,11 @@ impl Status {
         };
         ForgeView {
             play,
-            training: training.iter().any(|lambda| lambda.last.is_some()).then_some(training),
+            training: run.last.is_some().then_some(run),
             round: None,
             round_robin,
             gate,
-            polyline: (config.lambda == LambdaMode::Polyline)
-                .then(|| polyline::read(&polyline_path(config, &dirs, generation)))
-                .flatten()
-                .map(|polyline| polyline::show(&polyline)),
+            polyline: polyline::read(&polyline_path(config, &dirs, generation)).map(|polyline| polyline::show(&polyline)),
         }
     }
 
@@ -2980,8 +3528,25 @@ impl Status {
                 format!("pairs: {played} of {} played, {} pairings of {wanted}", pairings.len() * wanted as usize, pairings.len())
             }
             Work::Tune { .. } => match &shared.tune {
-                Some(tune) => format!("a tune of {}: {} of {} pairs", tune.player, progress::grouped(tune.k_done), progress::grouped(tune.pairs)),
+                Some(tune) => format!(
+                    "a {} tune of {}: {} of {} pairs",
+                    tune.kind.text(),
+                    tune.player,
+                    progress::grouped(tune.k_done),
+                    progress::grouped(tune.pairs)
+                ),
                 None => "a tune".to_string(),
+            },
+            Work::Score => match &shared.score {
+                Some(score) => format!(
+                    "the scores of {}, {}, depth {}: {} of {} moves",
+                    score.source,
+                    score.side,
+                    score.depth,
+                    progress::grouped(score.before + score.done_count),
+                    progress::grouped(score.total)
+                ),
+                None => "a book's scoring".to_string(),
             },
         };
         text.push_str(&format!("dealing {work}\n"));
@@ -3024,20 +3589,20 @@ fn page(status: &Status, request: &Request, control_here: bool) -> Option<Reply>
         }
     };
     match request.path.as_str() {
-        PAGE_PATH => Some(Reply { code: 200, body: PAGE.as_bytes().to_vec() }),
+        PAGE_PATH => Some(Reply { code: 200, body: page_html().as_bytes().to_vec() }),
         STATE_PATH => Some(json(serde_json::to_vec(&status.snapshot(Instant::now(), control_here)), "the state")),
         PROGRESS_PATH => Some(json(serde_json::to_vec(&progress::live()), "the progress")),
         CATALOG_PATH => Some(json(serde_json::to_vec(&catalog()), "the catalog")),
         path => {
             let rest = path.strip_prefix(VIEW_PREFIX)?;
             let parts: Vec<&str> = rest.split('/').collect();
-            let [run, generation] = parts.as_slice() else {
-                return Some(Reply::error(404, "a view is /view/<run>/<generation>"));
+            let [attempt, generation] = parts.as_slice() else {
+                return Some(Reply::error(404, "a view is /view/<attempt>/<generation>"));
             };
             let Ok(generation) = generation.parse::<u32>() else {
                 return Some(Reply::error(404, "a view's generation is a number"));
             };
-            Some(match status.generation_view(run, generation) {
+            Some(match status.generation_view(attempt, generation) {
                 Ok(view) => json(serde_json::to_vec(&view), "the view"),
                 Err(message) => Reply::error(404, &message),
             })
@@ -3045,33 +3610,15 @@ fn page(status: &Status, request: &Request, control_here: bool) -> Option<Reply>
     }
 }
 
-/// The arms generation `generation` in `dirs` trained, from their directories: the constants
-/// ascending, then the polyline.
-fn generation_arms(dirs: &Dirs, generation: u32) -> Vec<ArmLambda> {
-    let mut arms: Vec<ArmLambda> = std::fs::read_dir(dirs.generation(generation))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| ArmLambda::parse(entry.file_name().to_string_lossy().strip_prefix("lambda-")?).ok())
-        .collect();
-    arms.sort_by(|a, b| match (a.constant(), b.constant()) {
-        (Some(a), Some(b)) => a.total_cmp(&b),
-        (a, b) => a.is_none().cmp(&b.is_none()),
-    });
-    arms
-}
-
-/// The arms a generation trains under `config`: the polyline's one, or `state`'s grid.
-fn arms_of(config: &GenConfig, state: &GenState) -> Vec<ArmLambda> {
-    match config.lambda {
-        LambdaMode::Polyline => vec![ArmLambda::Polyline],
-        LambdaMode::Grid => state.grid().into_iter().map(|hundredths| ArmLambda::Constant(lambda_of(hundredths))).collect(),
-    }
+/// Whether generation `generation` in `dirs` has trained, its run's directory there. A grid's
+/// generation, its constants' directories alone, has not, as far as anything reads now.
+fn has_run(dirs: &Dirs, generation: u32) -> bool {
+    Path::new(&dirs.run(generation)).is_dir()
 }
 
 /// Where generation `generation`'s polyline is kept: beside its source's corpus on the remote for a
-/// full run, shared by every full run of it as its frozen test set is; in the generation's directory
-/// in self-play and for a scaled run, which uses only its own data, so no other run inherits a
+/// full attempt, shared by every full attempt of it as its frozen test set is; in the generation's
+/// directory in self-play and for a scaled attempt, which uses only its own data, so no other attempt inherits a
 /// polyline or a test set drawn from a share.
 fn polyline_path(config: &GenConfig, dirs: &Dirs, generation: u32) -> String {
     match config.on_source(generation) {
@@ -3087,6 +3634,10 @@ fn serve(listener: Listener, status: Arc<Status>, control_here: bool, stop: Arc<
     let answer = |request: &Request| -> Reply {
         if control_here && !is_loopback_host(request.host.as_deref(), port) {
             return Reply::error(403, "the smithy's own machine reaches it as 127.0.0.1 or localhost only");
+        }
+        // Away from the home network, a machine there named as one of ours is a stranger.
+        if !control_here && !home::at_home() {
+            return Reply::error(403, "this smithy is away from the home network: its own machine alone");
         }
         if let Some(reply) = page(&status, request, control_here) {
             return reply;
@@ -3116,8 +3667,8 @@ fn is_loopback_host(host: Option<&str>, port: u16) -> bool {
 
 // -- The phases ------------------------------------------------------------------------------------
 
-struct Run<'a> {
-    /// The run's name (`players::run_name`), which its players start with.
+struct Attempt<'a> {
+    /// The attempt's name (`players::attempt_name`), which its players start with.
     name: String,
     config: &'a GenConfig,
     net: &'a NetConfig,
@@ -3134,21 +3685,21 @@ enum Ended {
     Stopped,
 }
 
-impl Run<'_> {
-    /// A phase boundary: the state saved, the files that change along the run copied to the remote
+impl Attempt<'_> {
+    /// A phase boundary: the state saved, the files that change along the attempt copied to the remote
     /// (`mirror_living`), and the mover asked for a pass, so a generation just closed moves and a
     /// pending move is tried again.
     fn boundary(&self, state: &GenState) -> Result<(), String> {
         write_state(&self.dirs, state)?;
         if let Err(message) = self.mirror_living(state.generation) {
-            // A copy, not the run's own record: said, and the run goes on.
-            log::warn!("the run's files not copied to {}: {message}", remote::this_root());
+            // A copy, not the attempt's own record: said, and the attempt goes on.
+            log::warn!("the attempt's files not copied to {}: {message}", remote::this_root());
         }
         self.archiver.poke();
         Ok(())
     }
 
-    /// The run's top-level files and its open generation `generation`, each copied to the remote
+    /// The attempt's top-level files and its open generation `generation`, each copied to the remote
     /// when new or changed (`tree::copy`): its training state, histories, self-play segments, games
     /// and frozen set, so another smithy resumes it where it is. At its release and every
     /// `COPY_UP_EVERY` of training. Self-play segments go up as they close (`SegmentWriter::close`),
@@ -3157,9 +3708,10 @@ impl Run<'_> {
         if !tree::exists(&self.dirs.root) {
             return Ok(());
         }
+        let remote_root = remote_attempt_dir(&self.name);
+        check_same_attempt(&self.dirs.root, &remote_root)?;
         let generation_dir = players::generation_dir_name(generation);
         let keep = |relative: &str| tree::in_open_generation(relative, &generation_dir, lease::FILE);
-        let remote_root = remote_run_dir(&self.name);
         let (files, bytes) = tree::copy(&self.dirs.root, &remote_root, &keep, false)?;
         if files > 0 {
             log::info!("{}: {} files, {} bytes copied to the remote", self.name, progress::grouped(files), progress::grouped(bytes));
@@ -3171,20 +3723,20 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The run's files that change along it, each copied whole to the remote, replacing the last copy:
+    /// The attempt's files that change along it, each copied whole to the remote, replacing the last copy:
     /// its state, its log, its chores' counter, its config and corpus records, and every record of
     /// generation `generation` (each lambda's `history.tsv`, the round robin's and the gate's
     /// results). The remote never holds one being written or appended to, and a dead local disk loses
     /// at most a phase. A closed generation's are moved whole by the mover instead.
     fn mirror_living(&self, generation: u32) -> Result<(), String> {
         let root = &self.dirs.root;
+        // Never over another attempt's files under the same name.
+        check_same_attempt(root, &remote_attempt_dir(&self.name))?;
         let mut files: Vec<String> =
-            ["state.txt", "generations.tsv", "chores.txt", RUN_CONFIG, "corpus.txt"].iter().map(|name| format!("{root}/{name}")).collect();
+            ["state.txt", "generations.tsv", "chores.txt", ATTEMPT_CONFIG, "corpus.txt"].iter().map(|name| format!("{root}/{name}")).collect();
         files.push(self.dirs.round_robin(generation));
         files.push(self.dirs.gate(generation));
-        for arm in generation_arms(&self.dirs, generation) {
-            files.push(format!("{}/history.tsv", self.dirs.arm(generation, arm)));
-        }
+        files.push(format!("{}/history.tsv", self.dirs.run(generation)));
         // A self-play generation's polyline, measured on its own games.
         files.push(format!("{}/polyline.txt", self.dirs.generation(generation)));
         for file in files.iter().filter(|file| Path::new(file).is_file()) {
@@ -3205,21 +3757,19 @@ impl Run<'_> {
         self.stop.load(Ordering::SeqCst)
     }
 
-    /// The teacher's network by its name (`publish`), `PESTO` for generation 1. A network trained under
-    /// the atan curve is refused (`refuse_atan_teacher`).
+    /// The teacher's network by its name (`publish`), `PESTO` for generation 1.
     fn teacher(&self, generation: u32) -> Result<String, String> {
         let path = self.dirs.teacher_nnue(generation);
         if !Path::new(&path).exists() {
             return Ok(PESTO.to_string());
         }
-        refuse_atan_teacher(&path)?;
         publish(&path)
     }
 
     fn play(&self, state: &GenState) -> Result<Ended, String> {
         let generation = state.generation;
         let (test_dir, train_dir) = (self.dirs.test(generation), self.dirs.train(generation));
-        // The files a stopped run left open count too: their whole games are kept.
+        // The files a stopped attempt left open count too: their whole games are kept.
         let (test_segment, train_segment) = (SegmentWriter::open(&test_dir)?, SegmentWriter::open(&train_dir)?);
         // Counted as training and the freezer keep them, the searched positions, from the `.meta` files.
         let before = (searched_in(&test_dir, &test_segment)?, searched_in(&train_dir, &train_segment)?);
@@ -3252,7 +3802,7 @@ impl Run<'_> {
     /// random initialisation. Says which.
     fn seed(&self, vs: &mut tch::nn::VarStore, teacher_vs: &str) {
         if Path::new(teacher_vs).exists() {
-            vs.load(teacher_vs).unwrap_or_else(|error| panic!("failed to load {teacher_vs}: {error}"));
+            network_model::load_store(vs, teacher_vs).unwrap_or_else(|message| panic!("{message}"));
             log::info!("training: starting from the teacher, {teacher_vs}");
         } else if let Some(source) = self.config.source {
             log::info!("training: starting from random weights ({})", source.corpus());
@@ -3261,18 +3811,9 @@ impl Run<'_> {
         }
     }
 
-    fn train(&self, state: &GenState, arms: &[ArmLambda]) -> Result<Ended, String> {
-        // The constant arms' lambdas, for the transformer's stream: a polyline run is NNUE only.
-        let lambdas: Vec<f64> = arms.iter().filter_map(|arm| arm.constant()).collect();
-        let lambdas = lambdas.as_slice();
+    fn train(&self, state: &GenState) -> Result<Ended, String> {
         let generation = state.generation;
-        // The students start from the teacher's weights (`seed`), so a teacher trained under the atan
-        // curve would carry its unit into the new training.
-        let teacher_nnue = self.dirs.teacher_nnue(generation);
-        if Path::new(&teacher_nnue).exists() {
-            refuse_atan_teacher(&teacher_nnue)?;
-        }
-        // Self-play trains on the generation's own games, a sourced run's generation 1 on its source's
+        // Self-play trains on the generation's own games, a sourced attempt's generation 1 on its source's
         // whole corpus; both are judged on the generation's frozen `TestSet`, frozen here the first time.
         let on_source = self.config.on_source(generation);
         let (mut files, source) = match on_source {
@@ -3285,14 +3826,15 @@ impl Run<'_> {
             None => (game_files(&self.dirs.train(generation))?, players::generation_dir_name(generation)),
         };
         // What the teacher's centipawns are read through: Lc0's curve for Lc0's corpus, the logistic
-        // at S for PeSTO's and for a self-play generation's, the networks' own unit; nothing fitted.
+        // at Elo's S for PeSTO's, and for a self-play generation's the attempt's own unit, its teacher's
+        // (a teacher in another unit is refused above); nothing fitted.
         let threads = pgn_train_stream::reader_threads();
         let say = |line: String| log::info!("{line}");
         let curve = match on_source {
             Some(on) => on.curve()?,
-            None => LOGISTIC,
+            None => self.net.curve(),
         };
-        // A scaled run on a source reads a `1/s` share of its corpus, so it starts in minutes on any
+        // A scaled attempt on a source reads a `1/s` share of its corpus, so it starts in minutes on any
         // machine, never scattering the whole corpus first; its own games, self-play's, are scaled
         // already.
         let share = on_source.and(self.config.scale);
@@ -3301,58 +3843,65 @@ impl Run<'_> {
         }
         let test = TestSet::of(self.config, &self.dirs, generation)?;
         let config = self.net;
-        let transformer = matches!(config.architecture.kind, ArchitectureKind::Transformer { .. });
-        // An NNUE trains on its training set fully shuffled (`buckets.rs`), scattered here first: once for
-        // a source's corpus, shared by every forge of that source; per generation for self-play. A disposable local cache, outside the run's directory, so
-        // the archive never moves it; a run's older generations' buckets go.
+        let transformer = matches!(config.architecture, net_config::Architecture::Transformer(_));
+        // Every architecture trains on its training set fully shuffled (`buckets.rs`), scattered here first: once for
+        // a source's corpus, shared by every forge of that source; per generation for self-play. A disposable local cache, outside the attempt's directory, so
+        // the archive never moves it; an attempt's older generations' buckets go.
         let bucket_dir = if let Some(on) = on_source {
-            // A scaled share has buckets of its own: the full corpus's are never mixed with it.
-            let scaled = share.map_or(String::new(), |s| format!("-s{s}"));
+            // A scaled share has buckets of its own: the full corpus's are never mixed with it. `-capped`
+            // since its share stops at `scale::MAX_POSITIONS` (2026-12-03): an older `-s1024` holds the
+            // uncapped share, never to be reused for it.
+            let scaled = share.map_or(String::new(), |s| if s > 1 { format!("-s{s}-capped") } else { format!("-s{s}") });
             format!("{BUCKETS_ROOT}/{}{scaled}", source_buckets(on))
         } else {
-            let run_buckets = format!("{BUCKETS_ROOT}/{}", self.name);
+            let attempt_buckets = format!("{BUCKETS_ROOT}/{}", self.name);
             let current = players::generation_dir_name(generation);
-            for entry in std::fs::read_dir(&run_buckets).into_iter().flatten().flatten() {
+            for entry in std::fs::read_dir(&attempt_buckets).into_iter().flatten().flatten() {
                 if entry.file_name().to_string_lossy() != current {
                     std::fs::remove_dir_all(entry.path()).ok();
                 }
             }
-            format!("{run_buckets}/{current}")
+            format!("{attempt_buckets}/{current}")
         };
-        let train_rows: u64 = if transformer {
-            files.iter().map(|file| file.positions).sum()
-        } else {
-            match buckets::prepare(&bucket_dir, &files, threads, &self.stop, &say, curve)? {
-                Prepared::Done(records) => records,
-                Prepared::Stopped => return Ok(Ended::Stopped),
-            }
+        let scattered: u64 = match buckets::prepare(&bucket_dir, &files, threads, &self.stop, &say, curve)? {
+            Prepared::Done(records) => records,
+            Prepared::Stopped => return Ok(Ended::Stopped),
         };
         // The polyline, measured from the buckets just scattered, so the corpus is read once: a
-        // source's beside its corpus on the remote, shared by every full run of it as its frozen test
-        // set is; a self-play generation's and a scaled run's in the generation's directory. The
+        // source's beside its corpus on the remote, shared by every full attempt of it as its frozen test
+        // set is; a self-play generation's and a scaled attempt's in the generation's directory. The
         // frozen test set's polyline labels need it, so that set comes after.
-        let polyline = if arms.contains(&ArmLambda::Polyline) {
-            if transformer {
-                return Err(format!("{}: lambda polyline needs buckets, which a transformer does not scatter", self.name));
-            }
-            let path = polyline_path(self.config, &self.dirs, generation);
-            match polyline::ensure(&path, &bucket_dir, threads, &self.stop, &say)? {
-                Some(polyline) => Some(polyline),
-                None => return Ok(Ended::Stopped),
-            }
-        } else {
-            None
+        let polyline = match polyline::ensure(&polyline_path(self.config, &self.dirs, generation), &bucket_dir, threads, &self.stop, &say)? {
+            Some(polyline) => polyline,
+            None => return Ok(Ended::Stopped),
         };
-        let labelling = Labelling::new(arms, polyline)?;
+        let batch_size = config.training.training_batch_size as usize;
+        // A transformer cannot pad: it trains on batches of one piece count, a count's partial batch
+        // dropped each epoch (`bucketed_train_stream.rs`), so its rows are its full batches' and not
+        // every position scattered.
+        let (train_rows, piece_counts) = if transformer {
+            let Some(counts) = buckets::ensure_piece_counts(&bucket_dir, threads, &self.stop, &say)? else {
+                return Ok(Ended::Stopped);
+            };
+            let rows = counts.batches_per_epoch(batch_size as u64) * batch_size as u64;
+            log::info!(
+                "training: {} of the {} positions scattered fill whole batches of one piece count",
+                progress::grouped(rows),
+                progress::grouped(scattered)
+            );
+            (rows, Some(counts))
+        } else {
+            (scattered, None)
+        };
+        let labelling = Labelling::new(polyline);
         test.freeze(&labelling, &curve)?;
         log::info!(
-            "training: lambda {} on {} positions, {} training set files",
-            lambdas_text(arms),
+            "training: the polyline on {} positions, {} training set files",
             progress::grouped(train_rows),
             progress::grouped(files.len())
         );
         if let Some(on) = on_source {
-            record_corpus(&self.dirs, on, train_rows, test.rows)?;
+            record_corpus(&self.dirs, on, scattered, test.rows)?;
         }
         let started = Instant::now();
         let device = tch::Device::cuda_if_available();
@@ -3361,20 +3910,12 @@ impl Run<'_> {
         let mut records = test.read(&labelling)?;
         let mut test_readers = [GroupedTestSet::load(&mut records, config.training.test_batch_size as usize)];
         drop(records);
-        let lambda_dir = |lambda: ArmLambda| self.dirs.arm(generation, lambda);
-        let parts = LockstepParts { source: &source, grid: arms.to_vec(), lambda_dir: &lambda_dir, persists_position: false, device };
+        let run_dir = self.dirs.run(generation);
         let teacher_vs = self.dirs.teacher_vs(generation);
-        let batch_size = config.training.training_batch_size as usize;
-        // Said as the rate switches are: what ended, and where its best was.
-        let stage_count = config.training.learning_rate.len();
-        let finish = |arm: &Arm| {
-            let (_, test_loss) = export_best(config, &arm.run_dir, arm.lambda, &arm.stages);
-            log::info!(
-                "lambda {}: finished after stage {stage_count} of {stage_count}, best at round {} (test loss {test_loss:.6}), \
-                 candidate exported",
-                arm.lambda,
-                arm.stages.best_step / config.training.steps_per_round
-            );
+        // No candidate yet: the round robin among these chooses it.
+        let finish = |arm: &Arm, budget: &Budget| {
+            let line = candidates::export_budget_candidates(config, &arm.run_dir, budget);
+            log::info!("training: its budget of {} rounds trained, {line}", budget.total_rounds());
         };
         let stop: &AtomicBool = &self.stop;
         // The training's state to the remote every `COPY_UP_EVERY`, between rounds, when no file is
@@ -3389,56 +3930,52 @@ impl Run<'_> {
                 log::warn!("{}: the training's state not copied to the remote: {message}", self.name);
             }
         };
-        // Only the batches, the stream and the stacked network depend on the architecture.
+        // Only the batches, the stream and the network depend on the architecture.
+        let parts = RunParts { source: &source, run_dir: run_dir.clone(), device };
+        let starting_weights = |vs: &mut tch::nn::VarStore| self.seed(vs, &teacher_vs);
         let done = if transformer {
-            let shuffle = config.training.shuffle_buffer.expect("a streamed transformer has a shuffle buffer") as usize;
+            let counts = piece_counts.as_ref().expect("a transformer's piece counts are ensured above");
             let attention = config.training.attention.expect("net_config::load requires attention for a transformer");
             let to_batch = round::BatchBuilder {
                 prepare: |records: &[CacheRecord]| transformer_batch::host_batch(records, attention),
                 upload: |host: &transformer_batch::HostTransformerBatch| transformer_batch::upload(host, device),
             };
-            let stack_of = |arms: &[Arm], active: &[usize]| {
-                let network = StackedTransformer::new(&config.architecture, active.len() as i64, device);
-                let starting_weights = || {
-                    let mut vs = tch::nn::VarStore::new(device);
-                    let _ = transformer_network::TransformerNetwork::new(&vs.root(), &config.architecture);
-                    self.seed(&mut vs, &teacher_vs);
-                    vs.variables()
-                };
-                open_stack(config, network, Vec::new(), arms, active, starting_weights, false, device)
+            let open = |budget: Budget, arm: &Arm| {
+                let vs = tch::nn::VarStore::new(device);
+                let network = transformer_network::TransformerNetwork::new(&vs.root(), &config.architecture);
+                open_one_arm(config, budget, arm, network, vs, Vec::new(), starting_weights)
             };
-            // One shuffle buffer per piece count, so that every batch holds one length.
-            let stream_from = |steps_done: u64, _: Option<Vec<u64>>| {
-                BucketedTrainStream::open(files.clone(), lambdas, shuffle, batch_size, steps_done * batch_size as u64, threads)
+            // The buckets grouped by piece count, so that every batch holds one length. They were
+            // just prepared and counted, so a failure to open them is a disk gone wrong.
+            let stream_from = |steps_done: u64| {
+                BucketedTrainStream::open(&bucket_dir, labelling.clone(), counts, batch_size, steps_done)
+                    .unwrap_or_else(|message| panic!("{message}"))
             };
-            train_in_lockstep(
-                config, &parts, arms, train_rows, &mut test_readers, stack_of, stream_from, &to_batch,
+            training::train(
+                config, parts, train_rows, &mut test_readers, open, stream_from, &to_batch,
                 transformer_batch::HostTransformerBatch::bytes, finish, &after_round, stop,
             )
         } else {
-            let feature_set = feature_set_of(&config.architecture.kind);
-            let to_batch = round::BatchBuilder {
-                prepare: |records: &[CacheRecord]| batch::host_batch(records, feature_set),
-                upload: |host: &batch::HostBatch| batch::upload(host, device),
+            let net_config::Architecture::Nnue(architecture) = &config.architecture else {
+                unreachable!("the transformer's branch is above")
             };
-            let stack_of = |arms: &[Arm], active: &[usize]| {
-                let network = StackedNetwork::new(feature_set, &config.architecture, active.len() as i64, device);
+            let to_batch = round::BatchBuilder {
+                prepare: |records: &[CacheRecord]| network_batch::host_batch(records, architecture),
+                upload: |host: &network_batch::HostBatch| network_batch::upload(host, device),
+            };
+            let open = |budget: Budget, arm: &Arm| {
+                let vs = tch::nn::VarStore::new(device);
+                let network = network_model::Network::new(&vs.root(), architecture).with_s(config.s_pawns());
                 let bounds = network.weight_bounds();
-                let starting_weights = || {
-                    let mut vs = tch::nn::VarStore::new(device);
-                    let _ = nnue_network::Network::of(&vs.root(), feature_set, &config.architecture);
-                    self.seed(&mut vs, &teacher_vs);
-                    vs.variables()
-                };
-                open_stack(config, network, bounds, arms, active, starting_weights, false, device)
+                open_one_arm(config, budget, arm, network, vs, bounds, starting_weights)
             };
             // The buckets were just prepared, so a failure to open them is a disk gone wrong.
-            let stream_from = |steps_done: u64, _: Option<Vec<u64>>| {
+            let stream_from = |steps_done: u64| {
                 BucketStream::open(&bucket_dir, labelling.clone(), steps_done * batch_size as u64)
                     .unwrap_or_else(|message| panic!("{message}"))
             };
-            train_in_lockstep(
-                config, &parts, arms, train_rows, &mut test_readers, stack_of, stream_from, &to_batch, batch::HostBatch::bytes,
+            training::train(
+                config, parts, train_rows, &mut test_readers, open, stream_from, &to_batch, network_batch::HostBatch::bytes,
                 finish, &after_round, stop,
             )
         };
@@ -3448,11 +3985,12 @@ impl Run<'_> {
         }
         log::info!("training: done in {}", minutes(started));
         // Every candidate to the remote at once, where the arenas read it: the round robin then deals
-        // nothing an arena must wait long for.
-        for &lambda in arms {
-            let candidate = generation::candidate_network_path(&lambda_dir(lambda));
-            if Path::new(&candidate).is_file() {
-                publish(&candidate)?;
+        // nothing an arena must wait long for. A transformer's are recorded without networks
+        // (`export_budget_candidates`): none to publish.
+        for candidate in candidates::read_budget_candidates(&run_dir).unwrap_or_default() {
+            let path = candidates::budget_candidate_path(&run_dir, &candidate.round);
+            if Path::new(&path).is_file() {
+                publish(&path)?;
             }
         }
         Ok(Ended::Done)
@@ -3460,11 +3998,17 @@ impl Run<'_> {
 
     /// Plays `pairings`, `wanted` pairs each, as chores, recording into `record`, until `decided`
     /// says so (given every pairing's results so far) or every pairing is complete; the challengers
-    /// and teachers playing `sides`.
+    /// and teachers playing `sides`, `None` for a side untuned: each of its networks plays the
+    /// defaults in its own unit (`untuned_parameters`).
     fn play_pairs(
-        &self, pairings: Vec<(String, String)>, sides: [SearchParameters; 2], wanted: u32, record: &str,
+        &self, pairings: Vec<(String, String)>, sides: [Option<SearchParameters>; 2], wanted: u32, record: &str,
         mut decided: impl FnMut(&[Vec<i32>]) -> bool,
     ) -> Result<(Ended, Vec<Vec<i32>>), String> {
+        let side = |given: Option<SearchParameters>, network: &str| given.map_or_else(|| untuned_parameters(network), Ok);
+        let sides = pairings
+            .iter()
+            .map(|(challenger, teacher)| Ok([side(sides[0], challenger)?, side(sides[1], teacher)?]))
+            .collect::<Result<Vec<_>, String>>()?;
         let results = recorded_pairs(record, pairings.len())?;
         mark_start(record)?;
         {
@@ -3496,58 +4040,79 @@ impl Run<'_> {
         }
     }
 
-    /// The candidate of arm `lambda` by its name, on the remote (`publish`).
-    fn candidate(&self, state: &GenState, lambda: ArmLambda) -> Result<String, String> {
-        let dir = self.dirs.arm(state.generation, lambda);
-        publish(&generation::candidate_network_path(&dir))
+    /// The generation's candidate by its name, on the remote (`publish`).
+    fn candidate(&self, state: &GenState) -> Result<String, String> {
+        publish(&generation::candidate_network_path(&self.dirs.run(state.generation)))
     }
 
-    /// The round robin: the winning lambda, by points.
-    fn round_robin(&self, state: &GenState, lambdas: &[f64]) -> Result<(Ended, f64), String> {
-        let names: Vec<String> =
-            lambdas.iter().map(|&lambda| self.candidate(state, ArmLambda::Constant(lambda))).collect::<Result<_, _>>()?;
-        let players = round_robin_players(lambdas.len());
-        let pairings: Vec<(String, String)> = players.iter().map(|&(i, j)| (names[i].clone(), names[j].clone())).collect();
-        let wanted = self.config.round_robin_pairs;
+    /// The budget's round robin among the run's checkpoints (`budget.rs`): the winner's step, exported
+    /// as the run's candidate for the gate. Once exported, a resume finds it and plays nothing.
+    fn budget_round_robin(&self, state: &GenState) -> Result<Ended, String> {
+        let dir = self.dirs.run(state.generation);
+        if candidates::read_candidate_step(&dir).is_ok() {
+            return Ok(Ended::Done);
+        }
+        let listed = candidates::read_budget_candidates(&dir)?;
+        let players: Vec<(String, String)> = listed
+            .iter()
+            .map(|candidate| Ok((candidate.round.clone(), publish(&candidates::budget_candidate_path(&dir, &candidate.round))?)))
+            .collect::<Result<_, String>>()?;
+        let (ended, winner) = self.round_robin(state, &players, self.config.round_robin_pairs)?;
+        if let Ended::Stopped = ended {
+            return Ok(Ended::Stopped);
+        }
+        let line = candidates::export_budget_winner(self.net, &dir, listed[winner].step);
+        log::info!("round robin: {} wins, {line}", listed[winner].round);
+        publish(&generation::candidate_network_path(&dir))?;
+        Ok(Ended::Done)
+    }
+
+    /// The round robin among `candidates`, each a label and its network's name on the remote,
+    /// `wanted` pairs a pairing: the winner's index, by points.
+    fn round_robin(&self, state: &GenState, candidates: &[(String, String)], wanted: u32) -> Result<(Ended, usize), String> {
+        let players = round_robin_players(candidates.len());
+        let pairings: Vec<(String, String)> =
+            players.iter().map(|&(i, j)| (candidates[i].1.clone(), candidates[j].1.clone())).collect();
         let total_games = pairings.len() as u64 * u64::from(wanted) * 2;
         log::info!(
-            "round robin: {} lambdas, {} pairings of {} pairs, {} games",
-            lambdas.len(),
+            "round robin: {} candidates, {} pairings of {} pairs, {} games",
+            candidates.len(),
             pairings.len(),
             progress::grouped(wanted),
             progress::grouped(total_games)
         );
         let started = Instant::now();
         let record = self.dirs.round_robin(state.generation);
+        let labels: Vec<String> = candidates.iter().map(|(label, _)| label.clone()).collect();
         // Its progress is its section's graphical bar alone, timed from its record (`round_robin_view`).
-        self.lock().view = View::RoundRobin { lambdas: lambdas.to_vec(), players: players.clone() };
+        self.lock().view = View::RoundRobin { labels: labels.clone(), players: players.clone() };
         // Candidates against candidates: the defaults, judging the networks alone.
-        let (ended, results) = self.play_pairs(pairings, [SearchParameters::DEFAULT; 2], wanted, &record, |_| false)?;
+        let (ended, results) = self.play_pairs(pairings, [None; 2], wanted, &record, |_| false)?;
         self.lock().view = View::None;
         if let Ended::Stopped = ended {
-            return Ok((Ended::Stopped, 0.0));
+            return Ok((Ended::Stopped, 0));
         }
         // Every pairing is complete here, so the points rank (`round_robin`'s module doc).
-        let first = &round_robin::standings(lambdas.len(), &players, &results)[0];
+        let first = &round_robin::standings(candidates.len(), &players, &results)[0];
         log::info!(
-            "round robin: done in {}, winner lambda {:.2}, {} of {} points ({:.1}%)",
+            "round robin: done in {}, winner {}, {} of {} points ({:.1}%)",
             minutes(started),
-            lambdas[first.candidate],
+            labels[first.candidate],
             points_text(first.points),
             first.games,
             100.0 * first.score
         );
-        Ok((Ended::Done, lambdas[first.candidate]))
+        Ok((Ended::Done, first.candidate))
     }
 
-    /// The gate: `winner`'s candidate against the teacher, an SPRT. `Some(pass)` once decided.
-    fn gate(&self, state: &GenState, winner: ArmLambda) -> Result<(Ended, bool, f64), String> {
-        let challenger = self.candidate(state, winner)?;
+    /// The gate: the generation's candidate against the teacher, an SPRT. `Some(pass)` once decided.
+    fn gate(&self, state: &GenState) -> Result<(Ended, bool, f64), String> {
+        let challenger = self.candidate(state)?;
         let teacher = self.teacher(state.generation)?;
-        // The challenger the defaults, untuned yet; the teacher the defaults too, so the gate judges
-        // the networks alone, or PeSTO's tune when PeSTO teaches.
-        let sides = [SearchParameters::DEFAULT, side_parameters(&teacher, &format!("generation {}'s gate plays", state.generation))?];
-        log::info!("gate: lambda {winner} against {teacher}, SPRT at {} Elo", self.config.gate_elo_d());
+        // Both sides the defaults, PeSTO too, untuned against untuned: the gate judges the
+        // evaluations alone.
+        let sides = [None, None];
+        log::info!("gate: the candidate against {teacher}, SPRT at {} Elo", self.config.gate_elo_d());
         let started = Instant::now();
         let elo_d = self.config.gate_elo_d();
         let record = self.dirs.gate(state.generation);
@@ -3579,7 +4144,7 @@ impl Run<'_> {
 fn set_work(shared: &Mutex<Shared>, work: Work) {
     let mut shared = shared.lock().expect("the lock should not be poisoned");
     shared.epoch += 1;
-    (shared.test_got, shared.train_got) = (0, 0);
+    (shared.test_got, shared.train_got, shared.self_play_games) = (0, 0, 0);
     shared.self_play_started = matches!(work, Work::SelfPlay { .. }).then(Instant::now);
     shared.work = Some(work);
 }
@@ -3732,17 +4297,17 @@ fn recorded_times(record: &str) -> Vec<(u64, bool)> {
 
 /// The round robin as the page shows it: `results` by pairing of `players`, `wanted` pairs each, its
 /// time from `times`, its games at `depth`.
-fn round_robin_view(lambdas: &[f64], players: &[(usize, usize)], results: &[Vec<i32>], wanted: u32, times: &[(u64, bool)], depth: u32) -> WorkView {
+fn round_robin_view(labels: &[String], players: &[(usize, usize)], results: &[Vec<i32>], wanted: u32, times: &[(u64, bool)], depth: u32) -> WorkView {
     let played: u64 = results.iter().map(|pairs| pairs.len() as u64).sum();
     WorkView::RoundRobin {
         pairings: players.len(),
         wanted,
         time: pairs_eta(times, (players.len() as u64 * u64::from(wanted)).saturating_sub(played)),
         limit: format!("depth {depth}"),
-        standings: round_robin::standings(lambdas.len(), players, results)
+        standings: round_robin::standings(labels.len(), players, results)
             .iter()
             .map(|standing| StandingView {
-                lambda: lambdas[standing.candidate],
+                label: labels[standing.candidate].clone(),
                 points: standing.points,
                 games: standing.games,
                 score: standing.score,
@@ -3775,17 +4340,17 @@ fn gate_view(elo_d: f64, pairs: &[i32], times: &[(u64, bool)], depth: u32) -> Wo
 /// Test `number` as the page shows it: `spec`, judged over `pairs`, its wins, losses and draws from
 /// `wdl` (aligned with `pairs`) over the same pairs the verdict counts, its time from `times`; its
 /// ETA toward its expected games, none without them (an SPRT).
-fn test_view(number: u32, spec: &matches::Spec, pairs: &[i32], wdl: &[Option<matches::Wdl>], times: &[(u64, bool)]) -> WorkView {
-    let judged = matches::judge(spec.kind, pairs);
-    let wdl = matches::Wdl::sum(wdl, judged.pairs);
+fn trial_view(number: u32, spec: &trials::Spec, pairs: &[i32], wdl: &[Option<trials::Wdl>], times: &[(u64, bool)]) -> WorkView {
+    let judged = trials::judge(spec.kind, pairs);
+    let wdl = trials::Wdl::sum(wdl, judged.pairs);
     let pairs_left = judged.expected_games.map_or(0, |expected| expected.saturating_sub(judged.games) / 2);
     let time = pairs_eta(times, pairs_left);
-    WorkView::Test {
+    WorkView::Trial {
         number,
         expected_games: judged.expected_games,
         // An SPRT, with no expected length, has no ETA.
         time: PlayTime { eta_seconds: judged.expected_games.and(time.eta_seconds), ..time },
-        test: spec.kind.name().to_string(),
+        trial: spec.kind.name().to_string(),
         settings: spec.kind.settings(),
         challenger: spec.challenger.text(),
         champion: spec.champion.text(),
@@ -3803,13 +4368,13 @@ fn test_view(number: u32, spec: &matches::Spec, pairs: &[i32], wdl: &[Option<mat
 /// Each pair's wins, losses and draws that `record` holds, by pairing, of `count` pairings, aligned
 /// with `recorded_pairs`: its seventh field, `None` for a line written before it was; none without
 /// the file.
-fn recorded_wdl(record: &str, count: usize) -> Vec<Vec<Option<matches::Wdl>>> {
+fn recorded_wdl(record: &str, count: usize) -> Vec<Vec<Option<trials::Wdl>>> {
     let mut wdl = vec![Vec::new(); count];
     if let Ok(text) = std::fs::read_to_string(record) {
         for line in text.lines().filter(|line| !line.starts_with('#')) {
             let fields: Vec<&str> = line.split('\t').collect();
             if let Some(pairing) = fields.first().and_then(|pairing| pairing.parse::<usize>().ok()).filter(|&pairing| pairing < count) {
-                wdl[pairing].push(fields.get(6).and_then(|field| matches::Wdl::parse(field)));
+                wdl[pairing].push(fields.get(6).and_then(|field| trials::Wdl::parse(field)));
             }
         }
     }
@@ -3837,7 +4402,8 @@ fn recorded_pairs(record: &str, count: usize) -> Result<Vec<Vec<i32>>, String> {
     Ok(results)
 }
 
-/// The round robin's pairings of `count` lambdas, by index: every two, the first before the second.
+
+/// The round robin's pairings of `count` candidates, by index: every two, the first before the second.
 fn round_robin_players(count: usize) -> Vec<(usize, usize)> {
     (0..count).flat_map(|i| (i + 1..count).map(move |j| (i, j))).collect()
 }
@@ -3861,20 +4427,20 @@ fn points_text(value: f64) -> String {
 fn minutes(started: Instant) -> String {
     let seconds = started.elapsed().as_secs();
     let (days, hours, mins) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
-    if days > 0 { format!("{days}d{hours:02}h{mins:02}m") } else { format!("{hours}h{mins:02}m") }
+    if days > 0 { format!("{days}d{hours}h{mins}m") } else { format!("{hours}h{mins}m") }
 }
 
 /// Generation `generation`'s test set (`freeze.rs`): where it is frozen, the games it is drawn from,
 /// and its positions, drawn from the searched ones, as training keeps them. On a source's corpus (a
-/// sourced run's generation 1), `<root>/frozen` on the remote, drawn from the source's test split at
-/// the source's size, shared by every run of that source; in self-play, `gen-<g>/frozen`, drawn from the test games the arenas played for
-/// the generation, at the run's `test_positions`. `train` and the inspectors both find it here, so they
+/// sourced attempt's generation 1), `<root>/frozen` on the remote, drawn from the source's test split at
+/// the source's size, shared by every attempt of that source; in self-play, `gen-<g>/frozen`, drawn from the test games the arenas played for
+/// the generation, at the attempt's `test_positions`. `train` and the inspectors both find it here, so they
 /// never measure against different positions.
 struct TestSet {
     frozen: String,
     games: String,
     source: Option<Source>,
-    /// The positions the run reads, and those the set is frozen at.
+    /// The positions the attempt reads, and those the set is frozen at.
     rows: u64,
     frozen_rows: u64,
 }
@@ -3883,7 +4449,7 @@ impl TestSet {
     fn of(config: &GenConfig, dirs: &Dirs, generation: u32) -> Result<TestSet, String> {
         if let Some(source) = config.on_source(generation) {
             let frozen_rows = source.test_positions()?;
-            // A scaled run uses only its own data: frozen in its own generation, at its scaled size.
+            // A scaled attempt uses only its own data: frozen in its own generation, at its scaled size.
             if let Some(s) = config.scale {
                 let rows = scale::volume(frozen_rows, s, scale::MIN_BATCH);
                 return Ok(TestSet {
@@ -3920,9 +4486,9 @@ impl TestSet {
                 None => game_files(&self.games),
             }
         };
-        // A source's set is on the remote, shared by every run of the source: one smithy at a time
+        // A source's set is on the remote, shared by every attempt of the source: one smithy at a time
         // writes it, under a lease taken only when there is something to write, so a resume waits
-        // for no sync. A run's own set is written under its run's lease.
+        // for no sync. An attempt's own set is written under its attempt's lease.
         let _lease = match self.source {
             Some(_) if !freeze::is_complete(&self.frozen, self.frozen_rows, labelling) => {
                 let path = format!("{}/{}", self.frozen, lease::FILE);
@@ -3934,26 +4500,15 @@ impl TestSet {
         freeze::ensure(&self.frozen, &self.games, files, self.frozen_rows, labelling, curve)
     }
 
-    /// The frozen set, labelled for each of `labelling`'s arms.
+    /// The frozen set, labelled at `labelling`'s polyline.
     fn read(&self, labelling: &Labelling) -> Result<RecordsSource, String> {
         Ok(RecordsSource(freeze::read(&self.frozen, self.rows, labelling)?))
     }
 }
 
-/// An error when the network at `path` was trained under the atan curve (`nnue::ATAN_VERSION`): it may
-/// still play, but neither teaches self-play nor seeds a student, since its centipawns are in the old
-/// unit, not what `sigma(cp / S)` reads.
-fn refuse_atan_teacher(path: &str) -> Result<(), String> {
-    if fattorini::nnue::file_version(path)? == fattorini::nnue::ATAN_VERSION {
-        return Err(format!(
-            "{path} was trained under the old atan curve: it may still play, but neither teaches nor is trained further; start a new run"
-        ));
-    }
-    Ok(())
-}
-
-/// What a sourced run's generation 1 trained on, `corpus.txt` in its directory, written at its first
-/// training and kept: the source's size may grow later, and the record says which size this run had.
+/// What a sourced attempt's generation 1 trained on, `corpus.txt` in its directory, written at its
+/// first training and kept: the source's size may grow later, and the record says which size this
+/// attempt had.
 fn record_corpus(dirs: &Dirs, source: Source, training_positions: u64, test_positions: u64) -> Result<(), String> {
     let path = format!("{}/corpus.txt", dirs.root);
     if Path::new(&path).exists() {
@@ -3966,7 +4521,7 @@ fn record_corpus(dirs: &Dirs, source: Source, training_positions: u64, test_posi
 /// Whether the engine can play `net`'s candidates: every architecture but the transformer, until
 /// MCTS.
 fn engine_plays(net: &NetConfig) -> bool {
-    !matches!(net.architecture.kind, ArchitectureKind::Transformer { .. })
+    !matches!(net.architecture, net_config::Architecture::Transformer(_))
 }
 
 /// A test set held in memory, swept in order.
@@ -4001,6 +4556,26 @@ fn machine_name() -> Result<String, String> {
     Ok(machine.name)
 }
 
+/// What the player named `name` (`publish`'s name, or `PESTO`) plays untuned: the reasoned defaults
+/// in its network's own unit (`SearchParameters::translated` by its pawn scale), PeSTO's as they
+/// are. Its network loaded from this machine's copy, else the remote's; once per name, kept, since
+/// a name always means the same bytes.
+fn untuned_parameters(name: &str) -> Result<SearchParameters, String> {
+    if name == PESTO {
+        return Ok(SearchParameters::DEFAULT);
+    }
+    static KEPT: OnceLock<Mutex<HashMap<String, SearchParameters>>> = OnceLock::new();
+    let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(&parameters) = kept.lock().unwrap().get(name) {
+        return Ok(parameters);
+    }
+    let path = if Path::new(name).exists() { name.to_string() } else { remote::remote_path(name) };
+    let network = fattorini::network::engine::Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?;
+    let parameters = SearchParameters::DEFAULT.translated(network.pawn_percent());
+    kept.lock().unwrap().insert(name.to_string(), parameters);
+    Ok(parameters)
+}
+
 /// The network at `path` by its name, its path under `data/`, which a chore carries and an arena reads it by from the remote: copied there
 /// first, whole, when the remote does not hold it at its size. A network on the remote already
 /// (`players::resolve_network_file` found it there) is named as it is. A network is never rewritten,
@@ -4019,21 +4594,22 @@ fn publish(path: &str) -> Result<String, String> {
 }
 
 
-/// Where generation `generation` of run `run` is read (`readable_of`): this machine's copy while it
-/// has one, else the remote's, where a closed generation moves (`archive.rs`).
-fn readable_dirs(run: &str, generation: u32) -> Dirs {
-    readable_of(Dirs { root: run_dir(run) }, Dirs { root: remote_run_dir(run) }, generation)
+/// Where generation `generation` of attempt `attempt` is read (`readable_of`): this machine's copy
+/// while it has one, else the remote's, where a closed generation moves (`archive.rs`).
+fn readable_dirs(attempt: &str, generation: u32) -> Dirs {
+    readable_of(Dirs { root: attempt_dir(attempt) }, Dirs { root: remote_attempt_dir(attempt) }, generation)
 }
 
-/// `local`'s generation while it has a folder, unless that folder trained nothing (no `lambda-*`)
-/// and `remote`'s did: then it is not the generation's copy but a tune's folder alone, fetched back
-/// to show the tune (`Tune::open`), and the generation itself is the remote's. A running generation,
-/// local and with no arm yet during its self-play, has none on the remote either, so stays local.
+/// `local`'s generation while it has a folder, unless that folder trained nothing (no run's
+/// directory) and `remote`'s did: then it is not the generation's copy but a tune's folder alone,
+/// fetched back to show the tune (`Tune::open`), and the generation itself is the remote's. A running
+/// generation, local and with no run yet during its self-play, has none on the remote either, so
+/// stays local.
 fn readable_of(local: Dirs, remote: Dirs, generation: u32) -> Dirs {
     if !Path::new(&local.generation(generation)).is_dir() {
         return remote;
     }
-    if generation_arms(&local, generation).is_empty() && !generation_arms(&remote, generation).is_empty() {
+    if !has_run(&local, generation) && has_run(&remote, generation) {
         return remote;
     }
     local
@@ -4045,8 +4621,8 @@ fn copy(from: &str, to: &str) -> Result<(), String> {
     std::fs::rename(&partial, to).map_err(|error| format!("{to}: {error}"))
 }
 
-/// Writes `state`, its `boundary` one past the last written: the count of the run's states ever
-/// written, which tells a run's newest copy, here or on the remote (`sync_down`).
+/// Writes `state`, its `boundary` one past the last written: the count of the attempt's states ever
+/// written, which tells an attempt's newest copy, here or on the remote (`sync_down`).
 fn write_state(dirs: &Dirs, state: &GenState) -> Result<(), String> {
     let next = std::fs::read_to_string(dirs.state()).map_or(0, |text| boundary_of(&text)) + 1;
     lan::write_whole(&dirs.state(), &format!("{}boundary\t{next}\n", state.text()))
@@ -4057,12 +4633,17 @@ fn boundary_of(text: &str) -> u64 {
     lan::fields(text).get("boundary").and_then(|value| value.parse().ok()).unwrap_or(0)
 }
 
-/// Brings run `run`'s newest copy here before it resumes: when the remote's `state.txt` is past this
-/// machine's (`boundary_of`), or this machine has none, the remote's top-level files and its open
-/// generation copied down over the local ones, all of them, since the local ones are an older run's.
-/// Closed generations stay on the remote, the mover's. Nothing when the remote has no state.
-fn sync_down(run: &str) -> Result<(), String> {
-    let (local, remote_dir) = (run_dir(run), remote_run_dir(run));
+/// Brings attempt `attempt`'s newest copy here before it resumes: when the remote's `state.txt` is
+/// past this machine's (`boundary_of`), or this machine has none, the remote's top-level files and its
+/// open generation copied down over the local ones, all of them, since the local ones are an older
+/// copy's. Closed generations stay on the remote, the mover's. Nothing when the remote has no state.
+/// A copy here must be the remote's attempt (`check_same_attempt`), refused otherwise; none here, the
+/// remote's is copied down whole, its id with it.
+fn sync_down(attempt: &str) -> Result<(), String> {
+    let (local, remote_dir) = (attempt_dir(attempt), remote_attempt_dir(attempt));
+    if Path::new(&local).is_dir() {
+        check_same_attempt(&local, &remote_dir)?;
+    }
     let Ok(remote_text) = std::fs::read_to_string(format!("{remote_dir}/state.txt")) else {
         return Ok(());
     };
@@ -4072,17 +4653,17 @@ fn sync_down(run: &str) -> Result<(), String> {
         return Ok(());
     }
     let generation_dir = players::generation_dir_name(remote_state.generation);
-    log::info!("{run}: the remote holds its newest state, copying it here");
+    log::info!("{attempt}: the remote holds its newest state, copying it here");
     let keep = |relative: &str| tree::in_open_generation(relative, &generation_dir, lease::FILE);
     let (files, bytes) = tree::copy(&remote_dir, &local, &keep, true)?;
-    log::info!("{run}: {} files, {} bytes copied from the remote", progress::grouped(files), progress::grouped(bytes));
+    log::info!("{attempt}: {} files, {} bytes copied from the remote", progress::grouped(files), progress::grouped(bytes));
     Ok(())
 }
 
-/// `run`'s closed generations still on this machine, for the mover: every one below its state's
+/// `attempt`'s closed generations still on this machine, for the mover: every one below its state's
 /// (promoted), and its state's own once the lineage has stopped.
-fn closed_generations(run: &str) -> Result<Vec<u32>, String> {
-    let dirs = Dirs { root: run_dir(run) };
+fn closed_generations(attempt: &str) -> Result<Vec<u32>, String> {
+    let dirs = Dirs { root: attempt_dir(attempt) };
     let text = std::fs::read_to_string(dirs.state()).map_err(|error| format!("{}: {error}", dirs.state()))?;
     let state = GenState::parse(&text).map_err(|message| format!("{}: {message}", dirs.state()))?;
     let stopped = state.phase == Phase::Stopped;
@@ -4125,10 +4706,11 @@ fn control_request(path: &str) -> Result<String, String> {
 fn start() {
     progress::log_events();
     if !has_gpu() {
-        log::warn!("{NO_GPU}: every job but a full run's training runs, scaled runs train on the CPU");
+        log::warn!("{NO_GPU}: every job but a full attempt's training runs, scaled attempts train on the CPU");
     }
     let machine = machine_name().unwrap_or_else(|message| fail(message));
     let machines = arenas_to_claim().unwrap_or_else(|message| fail(message));
+    home::set_router(&machines.router).unwrap_or_else(|message| fail(message));
     let rank = machines.rank(&machine);
     match rank {
         Some(rank) => log::info!("this smithy ranks {} of {} in {MACHINES_PATH}", rank + 1, machines.machines.len()),
@@ -4217,44 +4799,45 @@ fn arenas_to_claim() -> Result<protocol::Machines, String> {
     protocol::machines(&remote::remote_path(MACHINES_PATH))
 }
 
-/// The name the page and the arenas know a job by, from the words that ask for it: a forge's run's
-/// name (`players::run_name`), a new run's said so until it has a number; a tune's player's; a
-/// source's job's.
+/// The name the page and the arenas know a job by, from the words that ask for it: a forge's
+/// attempt's name (`players::attempt_name`), a new attempt's said so until it has a number; a tune's
+/// player's; a source's job's.
 fn job_name(args: &[String]) -> Result<String, String> {
     match args {
-        [mode, config, run] if mode == "--forge" => Ok(match run.parse::<u32>() {
-            Ok(number) => players::run_name(config, number),
-            Err(_) => format!("{config}, a new run"),
+        [mode, config, attempt] if mode == "--forge" => Ok(match attempt.parse::<u32>() {
+            Ok(number) => players::attempt_name(config, number),
+            Err(_) => format!("{config}, a new attempt"),
         }),
-        [mode, config, run, scaled] if mode == "--forge" && run == "new" && scaled == SCALED => {
-            Ok(format!("{config}, a new run scaled 1/{}", scale::DEFAULT))
+        [mode, config, attempt, scaled] if mode == "--forge" && attempt == "new" && scaled == SCALED => {
+            Ok(format!("{config}, a new attempt scaled 1/{}", scale::DEFAULT))
         }
-        [mode, player] if mode == "--tune" => Ok(format!("tune of {player}")),
+        [mode, player] if mode == TUNE => Ok(format!("tune of {player}")),
+        [mode, player] if mode == TIME_TUNE => Ok(format!("tune of {player}, time")),
         [mode, source] if mode == PLAY && source == PESTO => Ok("PeSTO's play".to_string()),
         [mode, source] if mode == CONVERT && source == "lc0" => Ok(SlotJob::Convert.name()),
-        [mode, source, rest @ ..] if mode == BOOK => {
-            book::check_source(source)?;
-            match rest {
-                [] => {}
-                [flag, weights] if flag == "--weights" && matches!(weights.as_str(), "points" | "counts") => {}
-                _ => return Err(format!("{BOOK} <source> takes --weights points|counts at most")),
-            }
+        [mode, rest @ ..] if mode == BOOK => {
+            book::parse_make_args(rest)?;
             Ok(SlotJob::of(args).expect("a book job's words, checked above").name())
         }
-        [mode, words @ ..] if mode == TEST => Ok(format!("test: {}", matches::Spec::parse(words)?.name())),
-        [mode, number] if mode == RESUME_TEST => Ok(format!("test {number}, resumed")),
+        [mode, source, side, depth] if mode == SCORE_BOOK => {
+            let (side, depth) = score_book_words(source, side, depth)?;
+            Ok(format!("the scores of {source}, {}, depth {depth}", side.text()))
+        }
+        [mode, words @ ..] if mode == TRIAL => Ok(format!("trial: {}", trials::Spec::parse(words)?.name())),
+        [mode, number] if mode == RESUME_TRIAL => Ok(format!("trial {number}, resumed")),
         _ => Err(format!(
-            "a job is --forge <config> <run number or new>, --tune <player>, {TEST} <test>, {PLAY} {PESTO}, {CONVERT} lc0 or {BOOK} <source>"
+            "a job is --forge <config> <attempt number or new>, {TUNE} <player>, {TIME_TUNE} <player>, {TRIAL} <trial>, {PLAY} {PESTO}, {CONVERT} lc0, {BOOK} <source> \
+             or {SCORE_BOOK} <source> <network>@<suffix> <depth>"
         )),
     }
 }
 
-/// A test's job word (`matches::Spec::parse` reads the words after it).
-const TEST: &str = "--test";
-/// A stopped test's resume, by its number.
-const RESUME_TEST: &str = "--resume-test";
-/// The page's screen of the tests, and the config a test's job is of, so the page shows it there.
-const TESTS_SCREEN: &str = "tests";
+/// A trial's job word (`trials::Spec::parse` reads the words after it).
+const TRIAL: &str = "--trial";
+/// A stopped trial's resume, by its number.
+const RESUME_TRIAL: &str = "--resume-trial";
+/// The page's screen of the trials, and the config a trial's job is of, so the page shows it there.
+const TRIALS_SCREEN: &str = "trials";
 
 /// PeSTO's Play job's word: its self-play played into its corpus, in the arena slot.
 const PLAY: &str = "--play";
@@ -4265,17 +4848,33 @@ const CONVERT: &str = "--convert";
 const BOOK: &str = "--book";
 /// The page's screen of the books, and the config a book job is of, so the page shows it there.
 const BOOKS_SCREEN: &str = "books";
+/// A book's scoring's word: every move of a source's book searched on the arenas into a scores file
+/// (`book_scores`), in the arena slot.
+const SCORE_BOOK: &str = "--score-book";
+
+/// A score job's words checked: a source with a graph's name, a side as a trial's, a depth from 1 to
+/// `MAX_SCORE_DEPTH`.
+fn score_book_words(source: &str, side: &str, depth: &str) -> Result<(trials::Side, u32), String> {
+    book::check_source(source)?;
+    let side = trials::Side::parse(side)?;
+    let depth = depth.parse::<u32>().ok().filter(|depth| (1..=MAX_SCORE_DEPTH).contains(depth)).ok_or(format!("{SCORE_BOOK}: the depth is 1 to {MAX_SCORE_DEPTH}, not {depth:?}"))?;
+    Ok((side, depth))
+}
+
+/// The deepest scoring asked for: depth 20 costs about a second of one thread a move, and each
+/// depth more about half again.
+const MAX_SCORE_DEPTH: u32 = 30;
 
 /// The config the job `args` asks for is of: a forge's own; pesto for pesto's tune and its Play;
-/// lc0 for its Convert; the books' screen for a book job; for a network's tune, its run's config.
+/// lc0 for its Convert; the books' screen for a book job; for a network's tune, its attempt's config.
 fn job_config(args: &[String]) -> Option<String> {
     match args {
         [mode, config, ..] if mode == "--forge" => Some(config.clone()),
-        [mode, player] if mode == "--tune" && player == PESTO => Some(PESTO.to_string()),
-        [mode, player] if mode == "--tune" => players::parse_network_name(player).ok().map(|parsed| parsed.config),
+        [mode, player] if tune_kind(mode).is_some() && player == PESTO => Some(PESTO.to_string()),
+        [mode, player] if tune_kind(mode).is_some() => players::parse_network_name(player).ok().map(|parsed| parsed.config),
         [mode, source] if mode == PLAY || mode == CONVERT => Some(source.clone()),
-        [mode, ..] if mode == BOOK => Some(BOOKS_SCREEN.to_string()),
-        [mode, ..] if mode == TEST || mode == RESUME_TEST => Some(TESTS_SCREEN.to_string()),
+        [mode, ..] if mode == BOOK || mode == SCORE_BOOK => Some(BOOKS_SCREEN.to_string()),
+        [mode, ..] if mode == TRIAL || mode == RESUME_TRIAL => Some(TRIALS_SCREEN.to_string()),
         _ => None,
     }
 }
@@ -4290,7 +4889,8 @@ fn run_job(status: &Status, args: &[String]) {
     let kind = match args.first().map(String::as_str) {
         Some("--forge") => "a forge",
         Some(PLAY) => "a source's corpus",
-        Some(TEST | RESUME_TEST) => "a test",
+        Some(TRIAL | RESUME_TRIAL) => "a trial",
+        Some(SCORE_BOOK) => "a book's scoring",
         _ => "a tune",
     };
     log::info!("job {name} ({kind}) started");
@@ -4300,7 +4900,7 @@ fn run_job(status: &Status, args: &[String]) {
         Ok(message) => message,
         Err(message) => format!("failed: {message}"),
     };
-    // A new run is named once it has a number.
+    // A new attempt is named once it has a number.
     let name = status.lock().job.clone().unwrap_or(name);
     log::info!("job {name}: {line}");
     {
@@ -4315,8 +4915,8 @@ fn run_job(status: &Status, args: &[String]) {
 /// The last job started, kept for the page of the next smithy: its words, one a line.
 const LAST_JOB_PATH: &str = "data/smithy-last.txt";
 
-/// Records `words` as the last job: a forge's with its run's number, a new run's once it has one, so
-/// the next smithy's page shows that run. The page's memory only, so a failure to write it is said
+/// Records `words` as the last job: a forge's with its attempt's number, a new attempt's once it has one, so
+/// the next smithy's page shows that attempt. The page's memory only, so a failure to write it is said
 /// and nothing more.
 fn remember_job(words: &[String]) {
     if let Err(error) = std::fs::write(LAST_JOB_PATH, words.join("\n") + "\n") {
@@ -4344,14 +4944,17 @@ fn last_job() -> Shared {
         };
     match args.as_slice() {
         [mode, _, _] if mode == "--forge" => {
-            let Ok((config, net)) = load_run_config(&name) else {
+            let Ok((config, net)) = load_attempt_config(&name) else {
                 return fresh();
             };
             let files = ForgeFiles::of(&name, &config, &net);
             shared.state_path = Some(Dirs { root: files.root.clone() }.state());
             shared.forge = Some(files);
         }
-        [mode, player] if mode == "--tune" => shared.tune = tune_args(player).and_then(|args| Tune::open(&args)).ok(),
+        [mode, player] if tune_kind(mode).is_some() => {
+            let kind = tune_kind(mode).expect("a tune's word, checked above");
+            shared.tune = tune_args(player, kind).and_then(|args| Tune::open(&args)).ok();
+        }
         // PeSTO's play: its corpus, on its page, says where it stands.
         [mode, _] if mode == PLAY => {}
         _ => return fresh(),
@@ -4359,16 +4962,17 @@ fn last_job() -> Shared {
     shared
 }
 
-/// One job of the arena slot, `--forge <config> <run>`, `--tune <player>` or `--play pesto`, until it
-/// ends or `Status::job_stop` is raised.
+/// One job of the arena slot, `--forge <config> <attempt>`, `--tune <player>` or `--play pesto`, until
+/// it ends or `Status::job_stop` is raised.
 fn job(status: &Status, args: &[String]) -> Result<String, String> {
     match args {
-        [mode, config, run] if mode == "--forge" => forge(status, config, run, None),
-        [mode, config, run, scaled] if mode == "--forge" && scaled == SCALED => forge(status, config, run, Some(scale::DEFAULT)),
-        [mode, player] if mode == "--tune" => tune_job(status, player),
+        [mode, config, attempt] if mode == "--forge" => forge(status, config, attempt, None),
+        [mode, config, attempt, scaled] if mode == "--forge" && scaled == SCALED => forge(status, config, attempt, Some(scale::DEFAULT)),
+        [mode, player] if tune_kind(mode).is_some() => tune_job(status, player, tune_kind(mode).expect("a tune's word, checked above")),
         [mode, source] if mode == PLAY && source == PESTO => play_pesto(status),
-        [mode, words @ ..] if mode == TEST => test_job(status, words),
-        [mode, number] if mode == RESUME_TEST => resume_test_job(status, number),
+        [mode, words @ ..] if mode == TRIAL => trial_job(status, words),
+        [mode, number] if mode == RESUME_TRIAL => resume_trial_job(status, number),
+        [mode, source, side, depth] if mode == SCORE_BOOK => score_book_job(status, source, side, depth),
         _ => Err(job_name(args).err().unwrap_or_else(|| format!("{} is no job of the arena slot", args.join(" ")))),
     }
 }
@@ -4459,8 +5063,8 @@ fn settle_segments(root: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The job's chore counter and state file: chore ids continue from `chores_path`, and a training
-/// run's state is read from `state_path` for the page.
+/// The job's chore counter and state file: chore ids continue from `chores_path`, and an attempt's
+/// state is read from `state_path` for the page.
 fn begin(shared: &Mutex<Shared>, chores_path: &str, state_path: Option<String>) -> Result<(), String> {
     let next_chore = match std::fs::read_to_string(chores_path) {
         Ok(text) => text.trim().parse().map_err(|_| format!("{chores_path}: {text:?} is not a chore number"))?,
@@ -4473,116 +5077,249 @@ fn begin(shared: &Mutex<Shared>, chores_path: &str, state_path: Option<String>) 
     Ok(())
 }
 
-/// `--tune <player>`: a tune (`tune.rs`) of `player` as its config's `tune:` says (`tune_args`), its
-/// pairs dealt to the arenas until it is done or stopped, then its result written to the player's
-/// `parameters.txt`. One tune a player: an unfinished one resumes, a finished one is refused, since
-/// retuning is not supported yet.
-fn tune_job(status: &Status, player: &str) -> Result<String, String> {
+/// `--tune <player>` or `--time-tune <player>`: a tune (`tune.rs`) of `kind` of `player` as its
+/// config's `tune:` says (`tune_args`), its pairs dealt to the arenas until it is done or stopped,
+/// then its result written to the player's `search-parameters.txt` or `time-parameters.txt`. One
+/// tune of each kind a player: an unfinished one resumes, a finished one is refused, since retuning
+/// is not supported yet.
+fn tune_job(status: &Status, player: &str, kind: TuneKind) -> Result<String, String> {
     // The arenas read the tuned network from the remote, and the tune's files go there.
     remote::check_mounted().map_err(|error| error.to_string())?;
-    let args = tune_args(player)?;
+    let args = tune_args(player, kind)?;
     status.lock().scaled_job = args.scale.is_some();
     // Taken before the tune opens, which fetches the remote's copy when it is further on.
-    let _lease = lease::take(&tune::lease_path(player)?, player)?;
-    let tune = Tune::open(&args)?;
+    let _lease = lease::take(&tune::lease_path(player, kind)?, player)?;
+    let mut tune = Tune::open(&args)?;
     if tune.done() {
         return Err(format!(
-            "{player} is tuned already, in {}: retuning is not supported yet; move or delete that folder by hand to tune it again",
+            "{player}'s {} is tuned already, in {}: retuning is not supported yet; move or delete that folder by hand to tune it again",
+            kind.text(),
             tune.dir()
         ));
     }
-    remember_job(&["--tune".to_string(), player.to_string()]);
+    remember_job(&tune_words(player, kind));
     let network = match &tune.network {
-        Some(path) => Some(fattorini::nnue::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?),
+        Some(path) => Some(fattorini::network::engine::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?),
         None => None,
     };
-    // The speed every arena's clock is scaled to: this machine's, loaded as an arena's would be.
-    let reference_nps = match tune.limit() {
-        Limit::Clock(_) => {
-            let threads = (std::thread::available_parallelism().map_or(1, |cores| cores.get()) / 2).max(1);
-            log::info!("benching this machine on {threads} threads, the arenas' reference speed");
-            let nps = loaded_bench(network.as_ref(), threads);
-            log::info!("bench: {nps:.0} nodes per second per thread");
+    // The speed every arena's clock is scaled to: this machine's, loaded as an arena's would be,
+    // benched at the tune's first start alone and kept in its spec, so a restart never moves it.
+    let reference_nps = match (tune.limit(), tune.reference_nps) {
+        (Limit::Clock(_), Some(nps)) => {
+            log::info!("the tune's reference speed, benched at its first start: {nps:.0} nodes per second per thread");
             Some(nps)
         }
-        Limit::Depth(_) => None,
+        (Limit::Clock(_), None) => {
+            let threads = (std::thread::available_parallelism().map_or(1, |cores| cores.get()) / 2).max(1);
+            log::info!("benching this machine on {threads} threads, the arenas' reference speed for the whole tune");
+            let nps = loaded_bench(network.as_ref(), threads);
+            log::info!("bench: {nps:.0} nodes per second per thread");
+            tune.record_reference(nps)?;
+            Some(nps)
+        }
+        (Limit::Depth(_), _) => None,
     };
     begin(&status.shared, &format!("{}/chores.txt", tune.dir()), None)?;
     status.lock().reference_nps = reference_nps;
     run_tune(&status.shared, tune, &status.job_stop)
 }
 
-/// One side of a test as its chores name it: its network by its name on the remote (`publish`) or
-/// `PESTO`, the parameters it plays with in full, and its network loaded, for the bench.
-struct TestPlayer {
+/// One side of a trial as its chores name it: its network by its name on the remote (`publish`) or
+/// `PESTO`, the parameters it plays with in full, its time parameters in full (`None`, the default
+/// clock), and its network loaded, for the bench.
+struct TrialPlayer {
     name: String,
     parameters: SearchParameters,
-    network: Option<fattorini::nnue::Network>,
+    time: Option<TimeParameters>,
+    network: Option<fattorini::network::engine::Network>,
 }
 
-/// `side` resolved: a forge run's network or PeSTO, with its tune when it plays tuned, which it must
-/// then have.
-fn test_player(side: &matches::Side) -> Result<TestPlayer, String> {
+/// `side` resolved: a forge attempt's network or PeSTO, with the tunes its suffix names, which it must
+/// then have (the developer, 2026-11-13: refused, never the defaults quietly).
+fn trial_player(side: &trials::Side) -> Result<TrialPlayer, String> {
     let player = players::FattoriniPlayer::resolve(&side.player)?;
-    let parameters = match (side.tuned, player.own_tuning()?) {
-        (false, _) => SearchParameters::DEFAULT,
-        (true, Tuning::Parameters(parameters)) => parameters,
-        (true, Tuning::Untuned) => return Err(format!("{} has no tune: it can only play its defaults", side.player)),
+    let time = if side.tuning.time_tuned() {
+        Some(player.own_time_tuning()?.ok_or_else(|| format!("{} has no time tune: no @search-time-tuned", side.player))?)
+    } else {
+        None
     };
     let (name, network) = match &player.network {
         Some(path) => {
-            let network = fattorini::nnue::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?;
+            let network = fattorini::network::engine::Network::load(path).map_err(|error| format!("failed to load network {path}: {error}"))?;
             (publish(path)?, Some(network))
         }
         None => (PESTO.to_string(), None),
     };
-    Ok(TestPlayer { name, parameters, network })
+    // Untuned, the defaults in the network's own unit, PeSTO's as they are.
+    let untuned = network.as_ref().map_or(SearchParameters::DEFAULT, |network| SearchParameters::DEFAULT.translated(network.pawn_percent()));
+    let parameters = match (side.tuning.search_tuned(), player.own_tuning()?) {
+        (false, _) => untuned,
+        (true, Tuning::Parameters(parameters)) => parameters,
+        (true, Tuning::Untuned) => return Err(format!("{} has no search tune: it can only play @untuned", side.player)),
+    };
+    Ok(TrialPlayer { name, parameters, time, network })
 }
 
-/// The time of day a test's log records, in UTC.
+/// How often a scoring's file is copied to the remote, beside its end.
+const SCORES_MIRROR_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// `parameters` as one header value, `name=value` pairs joined by commas, as a chore's player writes
+/// them.
+fn parameters_text(parameters: &SearchParameters) -> String {
+    SearchParameters::NAMES.iter().zip(parameters.values()).map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join(",")
+}
+
+/// `--score-book <source> <side> <depth>`: every move of `source`'s book still without a score in
+/// its scores file searched on the arenas to `depth` by `side` (`book_scores`), each record checked
+/// and appended, the file copied to the remote every `SCORES_MIRROR_EVERY` and at the end. A build
+/// with uncommitted changes is refused: its scores could not name the code that made them.
+fn score_book_job(status: &Status, source: &str, side: &str, depth: &str) -> Result<String, String> {
+    let (side, depth) = score_book_words(source, side, depth)?;
+    remote::check_mounted().map_err(|error| error.to_string())?;
+    let commit = protocol::current_commit();
+    if commit == "unknown" || commit.contains("(modified)") {
+        return Err(format!("this build is {commit}: commit first, so the scores name the code that made them"));
+    }
+    let player = trial_player(&side)?;
+    let (graph_header, moves) = book::book_moves(source)?;
+    let graph_value = |name: &str| graph_header.iter().find(|(held, _)| held == name).map_or(String::new(), |(_, value)| value.clone());
+    log::info!("benching {} at depth {}, one thread: every arena's search must count the same nodes", side.text(), fattorini::bench::BENCH_DEPTH);
+    let bench_nodes = fattorini::bench::bench_with(player.network.as_ref(), player.parameters, fattorini::bench::BENCH_DEPTH).0;
+    log::info!("bench: {bench_nodes} nodes");
+    let header: Vec<(String, String)> = [
+        ("source", source.to_string()),
+        ("graph_min_games", graph_value("min_games")),
+        ("graph_built", graph_value("built")),
+        ("book_moves", moves.len().to_string()),
+        ("network", player.name.clone()),
+        ("side", side.text()),
+        ("parameters", parameters_text(&player.parameters)),
+        ("commit", commit.clone()),
+        ("depth", depth.to_string()),
+        ("max_nodes", protocol::SCORE_MAX_NODES.to_string()),
+        ("threads", "1".to_string()),
+        ("hash_mb", protocol::SCORE_HASH_MB.to_string()),
+        ("tablebases", "none".to_string()),
+        ("bench_nodes", bench_nodes.to_string()),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), value))
+    .collect();
+    let path = format!("{}/{}", book::folder(source), book_scores::file_name(&side.player, side.tuning, depth));
+    // The remote's copy is the scoring so far, after a stop or on another machine.
+    let remote_copy = remote::remote_path(&path);
+    if !Path::new(&path).is_file() && Path::new(&remote_copy).is_file() {
+        remote::copy_replacing(&remote_copy, &path).map_err(|error| error.to_string())?;
+    }
+    let file = book_scores::ScoresFile::open(&path, &header)?;
+    let total = moves.len() as u64;
+    let pending: Vec<book::BookMove> = moves.into_iter().filter(|book_move| !file.scored.contains(&(book_move.parent, book_move.book_move))).collect();
+    let before = total - pending.len() as u64;
+    let mirror = || remote::copy_replacing(&path, &remote_copy).map_err(|error| error.to_string());
+    if pending.is_empty() {
+        mirror()?;
+        return Ok(format!("{path}: every one of the book's {} moves scored already", progress::grouped(total)));
+    }
+    begin(&status.shared, &format!("{}/chores.txt", book::folder(source)), None)?;
+    log::info!(
+        "scoring {source}'s book with {} at depth {depth}: {} of {} moves to go, into {path}",
+        side.text(),
+        progress::grouped(pending.len()),
+        progress::grouped(total)
+    );
+    {
+        let mut shared = status.lock();
+        shared.epoch += 1;
+        shared.score = Some(ScoreDealing {
+            source: source.to_string(),
+            side: side.text(),
+            network: player.name,
+            parameters: player.parameters,
+            depth,
+            commit,
+            bench_nodes,
+            free: (0..pending.len() as u32).collect(),
+            done: vec![false; pending.len()],
+            moves: pending,
+            done_count: 0,
+            total,
+            before,
+            file,
+            rejected: 0,
+            refused: Vec::new(),
+            started: Instant::now(),
+        });
+        shared.work = Some(Work::Score);
+    }
+    let mut mirrored = Instant::now();
+    let complete = loop {
+        let complete = status.lock().score.as_ref().is_some_and(ScoreDealing::complete);
+        if complete || status.job_stop.load(Ordering::SeqCst) {
+            break complete;
+        }
+        if mirrored.elapsed() >= SCORES_MIRROR_EVERY {
+            mirrored = Instant::now();
+            if let Err(message) = mirror() {
+                log::warn!("the scores not copied to {}: {message}", remote::this_root());
+            }
+        }
+        std::thread::sleep(POLL);
+    };
+    let done = {
+        let mut shared = status.lock();
+        shared.work = Some(Work::Idle);
+        shared.epoch += 1;
+        shared.score.as_ref().map_or(0, |score| score.before + score.done_count)
+    };
+    mirror()?;
+    let said = format!("{} of the book's {} moves scored, in {remote_copy}", progress::grouped(done), progress::grouped(total));
+    Ok(if complete { said } else { format!("stopped, {said}; start it again to go on") })
+}
+
+/// The time of day a trial's log records, in UTC.
 fn log_time() -> String {
     let now = time::OffsetDateTime::now_utc();
     format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", now.year(), u8::from(now.month()), now.day(), now.hour(), now.minute())
 }
 
-/// `--test <words>`: a new test, numbered past every kept one, the oldest past `matches::KEPT`
-/// going with their games first (`play_test`).
-fn test_job(status: &Status, words: &[String]) -> Result<String, String> {
-    let spec = matches::Spec::parse(words)?;
+/// `--trial <words>`: a new trial, numbered past every kept one, the oldest past `trials::KEPT`
+/// going with their games first (`play_trial`).
+fn trial_job(status: &Status, words: &[String]) -> Result<String, String> {
+    let spec = trials::Spec::parse(words)?;
     unscaled(&spec.challenger.player)?;
     unscaled(&spec.champion.player)?;
-    let dir = matches::TESTS_DIR.to_string();
+    let dir = trials::TRIALS_DIR.to_string();
     std::fs::create_dir_all(&dir).map_err(|error| format!("{dir}: {error}"))?;
     // Room for this one among the kept.
-    matches::prune(&dir, matches::KEPT - 1)?;
-    let number = matches::next_number(&dir);
-    play_test(status, &dir, &spec, number, log_time(), Vec::new())
+    trials::prune(&dir, trials::KEPT - 1)?;
+    let number = trials::next_number(&dir);
+    play_trial(status, &dir, &spec, number, log_time(), Vec::new())
 }
 
-/// `--resume-test <number>`: a stopped test still kept, from its recorded pairs, under its own number
+/// `--resume-trial <number>`: a stopped trial still kept, from its recorded pairs, under its own number
 /// and start; its log line replaced when it ends.
-fn resume_test_job(status: &Status, number: &str) -> Result<String, String> {
-    let number: u32 = number.parse().map_err(|_| format!("{number:?} is no test's number"))?;
-    let dir = matches::TESTS_DIR.to_string();
-    let record = matches::read_log(&dir).into_iter().find(|record| record.number == number).ok_or_else(|| format!("test {number} is not kept"))?;
+fn resume_trial_job(status: &Status, number: &str) -> Result<String, String> {
+    let number: u32 = number.parse().map_err(|_| format!("{number:?} is no trial's number"))?;
+    let dir = trials::TRIALS_DIR.to_string();
+    let record = trials::read_log(&dir).into_iter().find(|record| record.number == number).ok_or_else(|| format!("trial {number} is not kept"))?;
     if !record.stopped() {
-        return Err(format!("test {number} ended: {}; only a stopped test resumes", record.verdict));
+        return Err(format!("trial {number} ended: {}; only a stopped trial resumes", record.verdict));
     }
     let spec = record.spec()?;
-    let pairs = recorded_pairs(&matches::pairs_path(&dir, number), 1)?.remove(0);
-    play_test(status, &dir, &spec, number, record.started, pairs)
+    let pairs = recorded_pairs(&trials::pairs_path(&dir, number), 1)?.remove(0);
+    play_trial(status, &dir, &spec, number, record.started, pairs)
 }
 
 /// Test `number` of `spec` (`matches.rs`), in `dir`, started at `started`, from `pairs` already
 /// played: its pairs dealt to the arenas as a gate's are, one pairing, the challenger first, until its
 /// rule decides or it is stopped; then logged, its line replacing any it had. A stopped test is logged
 /// as stopped, with what it had, and may be resumed while it is kept.
-fn play_test(status: &Status, dir: &str, spec: &matches::Spec, number: u32, started: String, pairs: Vec<i32>) -> Result<String, String> {
+fn play_trial(status: &Status, dir: &str, spec: &trials::Spec, number: u32, started: String, pairs: Vec<i32>) -> Result<String, String> {
     let resumed_games = 2 * pairs.len() as u64;
     // The arenas read the networks from the remote.
     remote::check_mounted().map_err(|error| error.to_string())?;
-    let challenger = test_player(&spec.challenger)?;
-    let champion = test_player(&spec.champion)?;
+    let challenger = trial_player(&spec.challenger)?;
+    let champion = trial_player(&spec.champion)?;
     let reference_nps = match spec.limit {
         Limit::Clock(_) => {
             let threads = (std::thread::available_parallelism().map_or(1, |cores| cores.get()) / 2).max(1);
@@ -4593,13 +5330,18 @@ fn play_test(status: &Status, dir: &str, spec: &matches::Spec, number: u32, star
         }
         Limit::Depth(_) => None,
     };
-    let record = matches::pairs_path(dir, number);
+    let record = trials::pairs_path(dir, number);
     begin(&status.shared, &format!("{dir}/chores.txt"), None)?;
     mark_start(&record)?;
-    let mixed = if spec.mixed() { ", one side tuned and the other not" } else { "" };
+    // Logged at once as interrupted, replaced by its final line when it ends: a trial that dies
+    // without ending (a power cut, a crash) stays listed and resumable, and `prune` never removes
+    // its files unseen.
+    let at_start = trials::judge(spec.kind, &pairs);
+    trials::put(dir, &trial_record(spec, number, &started, at_start.games, at_start.challenger_points, trials::INTERRUPTED.to_string()))?;
+    let mixed = if spec.mixed() { ", the two sides tuned differently" } else { "" };
     let resumed = if resumed_games > 0 { format!(", resumed at {} games", progress::grouped(resumed_games)) } else { String::new() };
     log::info!(
-        "test {number}: {} ({}), {} against {}, {}{mixed}{resumed}",
+        "trial {number}: {} ({}), {} against {}, {}{mixed}{resumed}",
         spec.kind.name(),
         spec.kind.settings(),
         spec.challenger.text(),
@@ -4609,8 +5351,12 @@ fn play_test(status: &Status, dir: &str, spec: &matches::Spec, number: u32, star
     {
         let mut shared = status.lock();
         shared.reference_nps = reference_nps;
-        shared.test = Some(TestDealing { limit: spec.limit.clone(), parameters: [challenger.parameters, champion.parameters] });
-        shared.view = View::Test { number, spec: spec.clone() };
+        shared.trial = Some(TrialDealing {
+            limit: spec.limit.clone(),
+            parameters: [challenger.parameters, champion.parameters],
+            time: [challenger.time, champion.time],
+        });
+        shared.view = View::Trial { number, spec: spec.clone() };
         shared.epoch += 1;
         shared.pairs = vec![pairs];
         shared.pair_wdl = recorded_wdl(&record, 1);
@@ -4619,13 +5365,13 @@ fn play_test(status: &Status, dir: &str, spec: &matches::Spec, number: u32, star
             pairings: vec![(challenger.name, champion.name)],
             wanted: spec.kind.max_pairs(),
             record: record.clone(),
-            sides: [challenger.parameters, champion.parameters],
+            sides: vec![[challenger.parameters, champion.parameters]],
         });
     }
-    // Its progress, bar and gauge, is the page's, drawn from its view (`test_view`).
+    // Its progress, bar and gauge, is the page's, drawn from its view (`trial_view`).
     let (judged, stopped) = loop {
         let pairs = status.lock().pairs.first().cloned().unwrap_or_default();
-        let judged = matches::judge(spec.kind, &pairs);
+        let judged = trials::judge(spec.kind, &pairs);
         if judged.verdict.is_some() {
             break (judged, false);
         }
@@ -4638,44 +5384,38 @@ fn play_test(status: &Status, dir: &str, spec: &matches::Spec, number: u32, star
         let mut shared = status.lock();
         shared.work = Some(Work::Idle);
         shared.epoch += 1;
-        shared.test = None;
+        shared.trial = None;
     }
     let verdict = match (&judged.verdict, stopped) {
         (Some(verdict), _) => verdict.clone(),
+        // A duel's status is its bounds alone, named here as its column names them on the page.
+        (None, _) if spec.kind == trials::Kind::Duel => format!("stopped: thresholds {}", judged.status),
         (None, _) => format!("stopped: {}", judged.status),
     };
-    matches::put(
-        dir,
-        &matches::Record {
-            number,
-            started,
-            ended: log_time(),
-            kind: spec.kind.name().to_string(),
-            settings: spec.kind.settings(),
-            challenger: spec.challenger.text(),
-            champion: spec.champion.text(),
-            limit: spec.limit.text(),
-            games: judged.games,
-            challenger_points: judged.challenger_points,
-            verdict: verdict.clone(),
-            mixed: spec.mixed(),
-        },
-    )?;
+    trials::put(dir, &trial_record(spec, number, &started, judged.games, judged.challenger_points, verdict.clone()))?;
     Ok(format!(
-        "test {number}: {verdict}, after {} games, the champion {} of them{mixed}",
+        "trial {number}: {verdict}, after {} games, the champion {} of them{mixed}",
         judged.games,
         points_text(judged.games as f64 - judged.challenger_points)
     ))
 }
 
-/// The nodes per second of one search thread on this machine with `network`, loaded: `fattorini bench` on
-/// `threads` threads at once, the mean of the threads.
-fn loaded_bench(network: Option<&fattorini::nnue::Network>, threads: usize) -> f64 {
-    let runs: Vec<(u64, f64)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads).map(|_| scope.spawn(move || fattorini::bench::bench(network))).collect();
-        handles.into_iter().map(|handle| handle.join().expect("a bench thread panicked")).collect()
-    });
-    runs.iter().map(|&(nodes, seconds)| nodes as f64 / seconds.max(1e-9)).sum::<f64>() / runs.len().max(1) as f64
+/// Test `number`'s log line, ended now.
+fn trial_record(spec: &trials::Spec, number: u32, started: &str, games: u64, challenger_points: f64, verdict: String) -> trials::Record {
+    trials::Record {
+        number,
+        started: started.to_string(),
+        ended: log_time(),
+        kind: spec.kind.name().to_string(),
+        settings: spec.kind.settings(),
+        challenger: spec.challenger.text(),
+        champion: spec.champion.text(),
+        limit: spec.limit.text(),
+        games,
+        challenger_points,
+        verdict,
+        mixed: spec.mixed(),
+    }
 }
 
 /// How often a tune's files that change along it are copied to the remote (`Tune::mirror`), beside its
@@ -4734,25 +5474,26 @@ fn run_tune(shared: &Arc<Mutex<Shared>>, tune: Tune, stop: &AtomicBool) -> Resul
     }
     tune.finish()?;
     tune.hand_over()?;
-    Ok(format!("{} pairs done, theta rounded into {}, its folder moved to {}", progress::grouped(tune.pairs), tune.parameters_path(), remote::this_root()))
+    Ok(format!("{} pairs done, theta written to {}, its folder moved to {}", progress::grouped(tune.pairs), tune.parameters_path(), remote::this_root()))
 }
 
 /// Whether libtorch sees a CUDA device here, probed once. Training would otherwise fall back to the
-/// CPU without a word (`Device::cuda_if_available`), so a full run, which trains every generation,
-/// is refused without one; a scaled run trains on the CPU, as every other job runs anywhere.
+/// CPU without a word (`Device::cuda_if_available`), so a full attempt, which trains every
+/// generation, is refused without one; a scaled attempt trains on the CPU, as every other job runs
+/// anywhere.
 fn has_gpu() -> bool {
     static GPU: OnceLock<bool> = OnceLock::new();
     *GPU.get_or_init(tch::Cuda::is_available)
 }
 
-/// Whether a run of `scale` (`GenConfig::scale`) needs the GPU this machine lacks: a full one.
+/// Whether an attempt of `scale` (`GenConfig::scale`) needs the GPU this machine lacks: a full one.
 fn lacks_gpu(scale: Option<u64>) -> bool {
     scale.is_none() && !has_gpu()
 }
 
-/// Whether a run of `scale` at `phase` needs the GPU this machine lacks (`gpu` false): a full run's
-/// training alone. Self-play, the round robin and the gate are played by the arenas on `.nnue` files,
-/// so they run anywhere, and a run can play here and train elsewhere.
+/// Whether an attempt of `scale` at `phase` needs the GPU this machine lacks (`gpu` false): a full
+/// attempt's training alone. Self-play, the round robin and the gate are played by the arenas on
+/// `.nnue` files, so they run anywhere, and an attempt can play here and train elsewhere.
 fn needs_gpu_now(scale: Option<u64>, phase: Phase, gpu: bool) -> bool {
     scale.is_none() && phase == Phase::Train && !gpu
 }
@@ -4760,108 +5501,111 @@ fn needs_gpu_now(scale: Option<u64>, phase: Phase, gpu: bool) -> bool {
 /// Why a forge is refused on a machine without `has_gpu`, as the page says it too.
 const NO_GPU: &str = "no CUDA GPU on this machine: training is not available here";
 
-/// How often a training's state is copied to the remote (`Run::copy_up`): a crash loses at most
+/// How often a training's state is copied to the remote (`Attempt::copy_up`): a crash loses at most
 /// this much, and nine lambdas' weights and optimizers every round would be much for a home upload.
 const COPY_UP_EVERY: Duration = Duration::from_secs(30 * 60);
 
-/// The word after `--forge <config> new` that asks for a scaled run, at `scale::DEFAULT`.
+/// The word after `--forge <config> new` that asks for a scaled attempt, at `scale::DEFAULT`.
 const SCALED: &str = "scaled";
 
-/// Run `run`'s lease key (`lease.rs`), `run` a run's name.
-fn run_lease_path(run: &str) -> String {
-    remote::remote_path(&format!("{}/{}", run_dir(run), lease::FILE))
+/// Attempt `attempt`'s lease key (`lease.rs`), `attempt` an attempt's name.
+fn attempt_lease_path(attempt: &str) -> String {
+    remote::remote_path(&format!("{}/{}", attempt_dir(attempt), lease::FILE))
 }
 
-/// Run `run` of config `name`, a number or `new`; `scale`, a new run's `1/s` (`GenConfig::scale`),
-/// none for a full one and for an existing run, which keeps the scale it started with.
-fn forge(status: &Status, name: &str, run: &str, scale: Option<u64>) -> Result<String, String> {
-    // A full run needs the GPU; a scaled one trains on the CPU, that being what it is for.
-    if run == "new" && lacks_gpu(scale) {
+/// Attempt `attempt` of config `name`, a number or `new`; `scale`, a new attempt's `1/s`
+/// (`GenConfig::scale`), none for a full one and for an existing attempt, which keeps the scale it
+/// started with.
+fn forge(status: &Status, name: &str, attempt: &str, scale: Option<u64>) -> Result<String, String> {
+    // A full attempt needs the GPU; a scaled one trains on the CPU, that being what it is for.
+    if attempt == "new" && lacks_gpu(scale) {
         return Err(NO_GPU.to_string());
     }
-    if scale.is_some() && run != "new" {
-        return Err(format!("{name} run {run}: a run keeps the scale it started with, so only a new run takes one"));
+    if scale.is_some() && attempt != "new" {
+        return Err(format!("{name} attempt {attempt}: an attempt keeps the scale it started with, so only a new attempt takes one"));
     }
     if scale == Some(0) {
         return Err("a scale is a whole number from 1".to_string());
     }
-    if players::is_run_suffixed(name) {
-        return Err(format!("{name}: a config's name may not end in -r<digits>, which reads as a run's number; rename it"));
+    if players::is_attempt_suffixed(name) {
+        return Err(format!("{name}: a config's name may not end in -a<digits>, which reads as an attempt's number; rename it"));
     }
-    // A new run is refused before its directory is made, so a refusal leaves no empty run behind.
-    if run == "new" {
+    // A new attempt is refused before its directory is made, so a refusal leaves no empty attempt behind.
+    if attempt == "new" {
         let (config, _) = load_config(&preprocessing_config::net_config_path(name))?;
         check_forge_name(name, config.source)?;
-        // A scaled run reads a share of its source, so starts on what is there.
+        // A scaled attempt reads a share of its source, so starts on what is there.
         if let Some(source) = config.source.filter(|source| scale.is_none() && !source.is_complete()) {
             return Err(source.incomplete());
         }
     }
-    // The arenas read every network from the remote, and the run's files go there.
+    // The arenas read every network from the remote, and the attempt's files go there.
     remote::check_mounted().map_err(|error| error.to_string())?;
-    // A run started in another smithy may be on the remote alone, and a new one never takes its number.
-    let (runs, remote_runs) = (runs_of(name), players::runs_in(&remote::remote_path(&players::config_dir(name))));
-    let number = match run {
-        "new" => next_run_number(&runs, &remote_runs),
+    // An attempt started in another smithy may be on the remote alone, and a new one never takes its
+    // number: the remote, the attempts' source of truth, numbers it, and it is claimed there at once.
+    let remote_config_dir = remote::remote_path(&players::config_dir(name));
+    let (attempts, remote_attempts) = (attempts_of(name), players::attempts_in(&remote_config_dir));
+    let number = match attempt {
+        "new" => claim_attempt(
+            &remote_attempts,
+            &remote_config_dir,
+            &|number| attempt_dir(&players::attempt_name(name, number)),
+            &|number| remote_attempt_dir(&players::attempt_name(name, number)),
+            &frozen_config_text(name, scale)?,
+        )?,
         number => number
             .parse::<u32>()
             .ok()
-            .filter(|number| runs.contains(number) || remote_runs.contains(number))
-            .ok_or(format!("{name} has no run {number}"))?,
+            .filter(|number| attempts.contains(number) || remote_attempts.contains(number))
+            .ok_or(format!("{name} has no attempt {number}"))?,
     };
-    let run_name = players::run_name(name, number);
-    let dirs = Dirs { root: run_dir(&run_name) };
-    // Held until the job ends: no other smithy runs this run meanwhile (`lease.rs`). Taken before
+    let attempt_name = players::attempt_name(name, number);
+    let dirs = Dirs { root: attempt_dir(&attempt_name) };
+    // Held until the job ends: no other smithy runs this attempt meanwhile (`lease.rs`). Taken before
     // anything is read, so nothing read is another smithy's half-written state.
-    let _lease = lease::take(&run_lease_path(&run_name), &run_name)?;
-    if run != "new" {
-        sync_down(&run_name)?;
+    let _lease = lease::take(&attempt_lease_path(&attempt_name), &attempt_name)?;
+    if attempt != "new" {
+        sync_down(&attempt_name)?;
     }
-    // A run's state is written as it starts, so one without it, here and on the remote, has lost it:
-    // starting it over at generation 1 would overwrite what it had, here and, through the mover, on
+    // An attempt's state is written as it starts, so one without it, here and on the remote, has lost
+    // it: starting it over at generation 1 would overwrite what it had, here and, through the mover, on
     // the remote.
-    if run != "new" && !Path::new(&dirs.state()).is_file() {
+    if attempt != "new" && !Path::new(&dirs.state()).is_file() {
         return Err(format!(
-            "{run_name} has no {}, here or on the remote: refused rather than started over at generation 1; delete its directory to start afresh",
+            "{attempt_name} has no {}, here or on the remote: refused rather than started over at generation 1; delete its directory to start afresh",
             dirs.state()
         ));
     }
-    if run != "new"
-        && let Some(state) = run_state(&dirs)
-        && needs_gpu_now(load_run_config(&run_name)?.0.scale, state.phase, has_gpu())
+    if attempt != "new"
+        && let Some(state) = attempt_state(&dirs)
+        && needs_gpu_now(load_attempt_config(&attempt_name)?.0.scale, state.phase, has_gpu())
     {
         return Err(NO_GPU.to_string());
     }
     std::fs::create_dir_all(&dirs.root).map_err(|error| format!("{}: {error}", dirs.root))?;
-    freeze_run_config(&run_name, name, scale)?;
-    let (config, net) = load_run_config(&run_name)?;
+    freeze_attempt_config(&attempt_name, name, scale)?;
+    let (config, net) = load_attempt_config(&attempt_name)?;
     check_forge_name(name, config.source)?;
     {
         let mut shared = status.lock();
         shared.forge_depth = Some(config.depth());
         shared.scaled_job = config.scale.is_some();
     }
-    // A sourced run's generation 1 trains on its source's whole corpus: refused until it is complete.
-    // A scaled run reads a share of it, so starts on what is there.
-    if let Some(source) = config.source.filter(|_| run_state(&dirs).is_none_or(|state| state.generation == 1))
+    // A sourced attempt's generation 1 trains on its source's whole corpus: refused until it is complete.
+    // A scaled attempt reads a share of it, so starts on what is there.
+    if let Some(source) = config.source.filter(|_| attempt_state(&dirs).is_none_or(|state| state.generation == 1))
         && config.scale.is_none()
         && !source.is_complete() {
             return Err(source.incomplete());
         }
-    status.lock().job = Some(run_name.clone());
+    status.lock().job = Some(attempt_name.clone());
     remember_job(&["--forge".to_string(), name.to_string(), number.to_string()]);
-    log::info!("run {number} of {name}, {run_name}, in {}", dirs.root);
+    log::info!("attempt {number} of {name}, {attempt_name}, in {}", dirs.root);
     let mut state = match std::fs::read_to_string(dirs.state()) {
         Ok(text) => GenState::parse(&text).map_err(|message| format!("{}: {message}", dirs.state()))?,
         Err(_) => {
-            let state = GenState {
-                generation: 1,
-                // Generation 1 trains on its source's corpus, already made.
-                phase: Phase::Train,
-                // A polyline run has no grid: its centre is never read.
-                center_hundredths: (config.grid_center.unwrap_or(0.5) * 100.0).round() as i32,
-                step_hundredths: STEP_HUNDREDTHS,
-            };
+            // Generation 1 trains on its source's corpus, already made.
+            let state = GenState { generation: 1, phase: Phase::Train };
             write_state(&dirs, &state)?;
             std::fs::write(dirs.log(), "generation\twinner\tgate_games\tgate_share\tpassed\n")
                 .map_err(|error| format!("{}: {error}", dirs.log()))?;
@@ -4869,13 +5613,13 @@ fn forge(status: &Status, name: &str, run: &str, scale: Option<u64>) -> Result<S
         }
     };
     begin(&status.shared, &dirs.chores(), Some(dirs.state()))?;
-    status.lock().forge = Some(ForgeFiles::of(&run_name, &config, &net));
+    status.lock().forge = Some(ForgeFiles::of(&attempt_name, &config, &net));
 
-    // Every run's closed generations, not only this one's: a lineage stopped long ago is moved by
-    // whichever run starts next.
+    // Every attempt's closed generations, not only this one's: a lineage stopped long ago is moved by
+    // whichever attempt starts next.
     let archiver = Archiver::start(archive::Hooks { closed: closed_generations, say }, Arc::clone(&status.job_stop));
-    let run = Run {
-        name: run_name,
+    let attempt = Attempt {
+        name: attempt_name,
         config: &config,
         net: &net,
         dirs,
@@ -4883,25 +5627,25 @@ fn forge(status: &Status, name: &str, run: &str, scale: Option<u64>) -> Result<S
         stop: Arc::clone(&status.job_stop),
         archiver: &archiver,
     };
-    let result = run_generations(&run, &mut state);
+    let result = attempt_generations(&attempt, &mut state);
     // Before the lease goes, everything another smithy needs to go on: a planned move loses nothing.
-    if let Err(message) = run.copy_up(state.generation) {
-        log::warn!("{}: its files not all copied to {}: {message}", run.name, remote::this_root());
+    if let Err(message) = attempt.copy_up(state.generation) {
+        log::warn!("{}: its files not all copied to {}: {message}", attempt.name, remote::this_root());
     }
-    drop(run);
+    drop(attempt);
     // With nothing left to do, the move under way is let finish, else a stopped lineage would never
     // be moved by itself.
     archiver.finish(say);
     result
 }
 
-fn run_generations(run: &Run, state: &mut GenState) -> Result<String, String> {
+fn attempt_generations(attempt: &Attempt, state: &mut GenState) -> Result<String, String> {
     let stopped = || "stopped; start it again to resume".to_string();
     loop {
-        if state.phase == Phase::Done && !engine_plays(run.net) {
+        if state.phase == Phase::Done && !engine_plays(attempt.net) {
             return Ok(
-                "this run is finished: the engine cannot play a transformer yet, so it has no round robin; compare its \
-                 lambdas' history.tsv, or train it again as a new run"
+                "this attempt is finished: the engine cannot play a transformer yet, so it has no round robin; compare its \
+                 lambdas' history.tsv, or train it again as a new attempt"
                     .to_string(),
             );
         }
@@ -4909,25 +5653,23 @@ fn run_generations(run: &Run, state: &mut GenState) -> Result<String, String> {
         // log it twice.
         if state.phase == Phase::Stopped {
             return Ok(format!(
-                "generation {}: the lineage stopped at its failed gate (generations.tsv has it); start a new run to begin again",
+                "generation {}: the lineage stopped at its failed gate (generations.tsv has it); start a new attempt to begin again",
                 state.generation
             ));
         }
-        // A polyline run trains one arm every generation; a grid run its grid's.
-        let arms = arms_of(run.config, state);
-        let training_set = if let Some(source) = run.config.on_source(state.generation) {
+        let training_set = if let Some(source) = attempt.config.on_source(state.generation) {
             source.corpus().to_string()
         } else {
-            format!("{} positions", progress::grouped(run.config.training_positions()))
+            format!("{} positions", progress::grouped(attempt.config.training_positions()))
         };
-        log::info!("generation {}: lambda {}, {training_set}", state.generation, lambdas_text(&arms));
+        log::info!("generation {}: the polyline, {training_set}", state.generation);
         if state.phase == Phase::Play {
-            if let Ended::Stopped = run.play(state)? {
+            if let Ended::Stopped = attempt.play(state)? {
                 return Ok(stopped());
             }
             state.phase = Phase::Train;
-            run.boundary(state)?;
-            if needs_gpu_now(run.config.scale, state.phase, has_gpu()) {
+            attempt.boundary(state)?;
+            if needs_gpu_now(attempt.config.scale, state.phase, has_gpu()) {
                 return Ok(format!(
                     "generation {}: self-play done; training waits for Resume on a machine with CUDA",
                     state.generation
@@ -4935,151 +5677,111 @@ fn run_generations(run: &Run, state: &mut GenState) -> Result<String, String> {
             }
         }
         if state.phase == Phase::Train {
-            if let Ended::Stopped = run.train(state, &arms)? {
+            if let Ended::Stopped = attempt.train(state)? {
                 return Ok(stopped());
             }
             // A network the engine cannot play ends at its training: no round robin, no winner.
-            state.phase = if engine_plays(run.net) { Phase::RoundRobin } else { Phase::Done };
-            run.boundary(state)?;
+            state.phase = if engine_plays(attempt.net) { Phase::RoundRobin } else { Phase::Done };
+            attempt.boundary(state)?;
             if state.phase == Phase::Done {
                 continue;
             }
         }
-        // A lambda whose best checkpoint is step 0 fell back to its teacher: nothing it trained beat the
-        // teacher's own weights, so its candidate is the teacher. It plays no round robin, whose copies
-        // of the teacher would only add noise, and a winner among them would meet itself at the gate;
-        // with none left, the generation learned nothing, a failed gate without a game (the developer,
-        // 2026-10-30).
-        let learned = learned_arms(&run.dirs, state.generation, &arms);
-        let (winner, pass, share, gate_games) = if learned.is_empty() {
-            log::warn!(
-                "generation {}: every lambda fell back to the teacher, its best checkpoint step 0; no round robin, no gate",
-                state.generation
-            );
-            (None, false, 0.0, 0)
-        } else {
-            let fell_back = arms.len() - learned.len();
-            if fell_back > 0 {
-                log::info!("{fell_back} of {} lambdas fell back to the teacher and play no round robin", arms.len());
-            }
-            let winner = if learned.len() == 1 {
-                log::info!("one lambda learned, {}: no round robin, straight to the gate", learned[0]);
-                learned[0]
-            } else {
-                // Two arms or more are a grid's: a polyline run trains one.
-                let constants: Vec<f64> = learned.iter().map(|arm| arm.constant().expect("a grid's arm is a constant")).collect();
-                let (ended, winner) = run.round_robin(state, &constants)?;
-                if let Ended::Stopped = ended {
-                    return Ok(stopped());
-                }
-                ArmLambda::Constant(winner)
-            };
-            state.phase = Phase::Gate;
-            run.boundary(state)?;
-            let (ended, pass, share) = run.gate(state, winner)?;
-            if let Ended::Stopped = ended {
-                return Ok(stopped());
-            }
-            let gate_games = std::fs::read_to_string(run.dirs.gate(state.generation))
-                .map_or(0, |text| text.lines().filter(|line| !line.starts_with('#')).count() * 2);
-            (Some(winner), pass, share, gate_games)
-        };
-        let winner_text = winner.map_or("none".to_string(), |winner| winner.to_string());
+        // The budget's round robin among the run's own checkpoints, the winner exported as its
+        // candidate. Step 0 is never one: a budget never falls back to its teacher.
+        if let Ended::Stopped = attempt.budget_round_robin(state)? {
+            return Ok(stopped());
+        }
+        state.phase = Phase::Gate;
+        attempt.boundary(state)?;
+        let (ended, pass, share) = attempt.gate(state)?;
+        if let Ended::Stopped = ended {
+            return Ok(stopped());
+        }
+        let gate_games = std::fs::read_to_string(attempt.dirs.gate(state.generation))
+            .map_or(0, |text| text.lines().filter(|line| !line.starts_with('#')).count() * 2);
+        // The winner column says the polyline, as every winner since the grid (`players::attempt_winner`).
+        let winner = preprocessing_config::POLYLINE_TEXT;
         std::fs::OpenOptions::new()
             .append(true)
-            .open(run.dirs.log())
-            .and_then(|mut file| writeln!(file, "{}\t{winner_text}\t{gate_games}\t{share:.4}\t{pass}", state.generation))
-            .map_err(|error| format!("{}: {error}", run.dirs.log()))?;
+            .open(attempt.dirs.log())
+            .and_then(|mut file| writeln!(file, "{}\t{winner}\t{gate_games}\t{share:.4}\t{pass}", state.generation))
+            .map_err(|error| format!("{}: {error}", attempt.dirs.log()))?;
 
-        // A scaled run checks the pipeline, not strength: a network trained on a sliver of the data may
+        // A scaled attempt checks the pipeline, not strength: a network trained on a sliver of the data may
         // well lose its gate, so its winner teaches the next generation all the same, the failure
-        // recorded in generations.tsv (the developer, 2026-10-30). A generation that learned nothing
-        // has no winner to promote.
-        let scaled_on = !pass && run.config.scale.is_some() && winner.is_some();
-        let nothing_learned = winner.is_none();
-        let winner = winner.unwrap_or(ArmLambda::Constant(0.0));
+        // recorded in generations.tsv (the developer, 2026-10-30).
+        let scaled_on = !pass && attempt.config.scale.is_some();
         if pass || scaled_on {
             // The winner becomes the next generation's teacher: its candidate network, and the
             // checkpoint it was exported from, for the next generation's warm start.
-            let lambda_dir = run.dirs.arm(state.generation, winner);
-            let step = candidates::read_candidate_step(&lambda_dir)?;
-            let checkpoint = checkpoint_store::checkpoint_path(&format!("{lambda_dir}/checkpoints"), step);
+            let run_dir = attempt.dirs.run(state.generation);
+            let step = candidates::read_candidate_step(&run_dir)?;
+            let checkpoint = checkpoint_store::checkpoint_path(&format!("{run_dir}/checkpoints"), step);
             let next = state.generation + 1;
-            std::fs::create_dir_all(run.dirs.generation(next)).map_err(|error| format!("{}: {error}", run.dirs.generation(next)))?;
-            copy(&checkpoint, &run.dirs.teacher_vs(next))?;
-            copy(&generation::candidate_network_path(&lambda_dir), &run.dirs.teacher_nnue(next))?;
+            std::fs::create_dir_all(attempt.dirs.generation(next)).map_err(|error| format!("{}: {error}", attempt.dirs.generation(next)))?;
+            copy(&checkpoint, &attempt.dirs.teacher_vs(next))?;
+            copy(&generation::candidate_network_path(&run_dir), &attempt.dirs.teacher_nnue(next))?;
             // The new teacher on the remote at once, where the arenas will read it.
-            publish(&run.dirs.teacher_nnue(next))?;
-            log::info!("generation {} promoted: lambda {winner} teaches generation {next}", state.generation);
-            // A polyline run has no grid to move: its state's centre stays, never read.
-            let (center_hundredths, step_hundredths) = match winner.constant() {
-                Some(winner) => next_grid(run.config.on_source(state.generation).is_some(), winner),
-                None => (state.center_hundredths, state.step_hundredths),
-            };
-            *state = GenState { generation: next, phase: Phase::Play, center_hundredths, step_hundredths };
+            publish(&attempt.dirs.teacher_nnue(next))?;
+            log::info!("generation {} promoted: its candidate teaches generation {next}", state.generation);
+            *state = GenState { generation: next, phase: Phase::Play };
         } else {
             // A generation has one training set, so a failed gate leaves nothing to try: the lineage
-            // stops, a new run starting over (the developer, 2026-11-02). The boundary that closes the
+            // stops, a new attempt starting over (the developer, 2026-11-02). The boundary that closes the
             // generation: the mover takes it from here.
             state.phase = Phase::Stopped;
-            run.boundary(state)?;
-            let why = if nothing_learned {
-                "learned nothing, every lambda falling back to the teacher".to_string()
-            } else if let Some(source) = run.config.on_source(state.generation) {
+            attempt.boundary(state)?;
+            let why = if let Some(source) = attempt.config.on_source(state.generation) {
                 format!("on {} failed its gate against {PESTO}, so the network is wrong", source.corpus())
             } else {
                 "failed its gate".to_string()
             };
-            return Ok(format!("generation {} {why}: the run stops here (generations.tsv has its gate)", state.generation));
+            return Ok(format!("generation {} {why}: the attempt stops here (generations.tsv has its gate)", state.generation));
         }
         // A promotion ends the job: the next generation plays a new training set, so the developer
         // starts it, by Resume, once the gate has been read.
-        run.boundary(state)?;
+        attempt.boundary(state)?;
         return Ok(if scaled_on {
             format!(
-                "generation {} failed its gate, promoted all the same in a scaled run, lambda {winner}: generation {} waits for Resume",
+                "generation {} failed its gate, promoted all the same in a scaled attempt: generation {} waits for Resume",
                 state.generation - 1,
                 state.generation
             )
         } else {
-            format!("generation {} promoted, lambda {winner}: generation {} waits for Resume", state.generation - 1, state.generation)
+            format!("generation {} promoted: generation {} waits for Resume", state.generation - 1, state.generation)
         });
     }
-}
-
-/// The lambdas of generation `generation` that learned something: their candidate is a checkpoint
-/// after step 0. One whose candidate record cannot be read is kept, as before this check, and its
-/// round robin says what is wrong.
-fn learned_arms(dirs: &Dirs, generation: u32, arms: &[ArmLambda]) -> Vec<ArmLambda> {
-    arms.iter().copied().filter(|&arm| candidates::read_candidate_step(&dirs.arm(generation, arm)).map_or(true, |step| step > 0)).collect()
-}
-
-/// `learned_arms` of a grid's constant lambdas.
-fn learned_lambdas(dirs: &Dirs, generation: u32, lambdas: &[f64]) -> Vec<f64> {
-    let arms: Vec<ArmLambda> = lambdas.iter().map(|&lambda| ArmLambda::Constant(lambda)).collect();
-    learned_arms(dirs, generation, &arms).into_iter().filter_map(ArmLambda::constant).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A teacher's header alone decides: version 1, the atan curve, refused; version 2 accepted.
+    /// An NNUE config is Elo's whether it writes the unit or not; `lc0` and an unknown unit are errors.
     #[test]
-    fn an_atan_teacher_is_refused_and_a_logistic_one_accepted() {
-        let path = std::env::temp_dir().join(format!("smithy-teacher-{}.nnue", std::process::id())).to_str().unwrap().to_string();
-        for (version, refused) in [(fattorini::nnue::ATAN_VERSION, true), (fattorini::nnue::VERSION, false)] {
-            let mut bytes = fattorini::nnue::MAGIC.to_vec();
-            bytes.extend_from_slice(&version.to_le_bytes());
-            std::fs::write(&path, &bytes).unwrap();
-            assert_eq!(refuse_atan_teacher(&path).is_err(), refused, "version {version}");
+    fn an_nnue_config_is_elos_and_refuses_another_unit() {
+        fattorini::pipeline::repository_root::enter_for_tests();
+        let text = PESTO_FORGE.lines().filter(|line| !line.starts_with("unit:")).collect::<Vec<_>>().join("\n");
+        let dir = std::env::temp_dir().join(format!("smithy-unit-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml").to_str().unwrap().to_string();
+        let net_with = |unit: Option<&str>| {
+            std::fs::write(&path, format!("{text}\n{}", unit.map_or(String::new(), |unit| format!("unit: {unit}\n")))).unwrap();
+            load_config(&path).map(|(_, net)| net)
+        };
+        for unit in [None, Some("elo")] {
+            let net = net_with(unit).unwrap();
+            assert_eq!((net.unit(), net.s_pawns()), (net_config::Unit::Elo, fattorini::labels::S_PAWNS), "{unit:?}");
         }
-        std::fs::remove_file(&path).ok();
+        assert!(net_with(Some("lc0")).unwrap_err().contains("unit: lc0 is refused"));
+        assert!(net_with(Some("pawns")).is_err(), "an unknown unit");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn a_run_s_files_are_read_here_first_then_on_the_remote() {
-        let scratch = std::env::temp_dir().join(format!("smithy-run-home-{}", std::process::id()));
+    fn an_attempt_s_files_are_read_here_first_then_on_the_remote() {
+        let scratch = std::env::temp_dir().join(format!("smithy-attempt-home-{}", std::process::id()));
         std::fs::remove_dir_all(&scratch).ok();
         let root = scratch.to_str().unwrap().replace('\\', "/");
         let (local, remote) = (format!("{root}/local"), format!("{root}/remote"));
@@ -5089,13 +5791,13 @@ mod tests {
         let home = || home_of(Dirs { root: local.clone() }, Dirs { root: remote.clone() }).root;
         // On the remote alone: its frozen config and its home are there.
         assert_eq!(frozen_config(&roots), None);
-        std::fs::write(format!("{remote}/{RUN_CONFIG}"), "").unwrap();
-        assert_eq!(frozen_config(&roots), Some(format!("{remote}/{RUN_CONFIG}")));
+        std::fs::write(format!("{remote}/{ATTEMPT_CONFIG}"), "").unwrap();
+        assert_eq!(frozen_config(&roots), Some(format!("{remote}/{ATTEMPT_CONFIG}")));
         assert_eq!(home(), remote);
         // Here too: this machine's copy first.
-        std::fs::write(format!("{local}/{RUN_CONFIG}"), "").unwrap();
+        std::fs::write(format!("{local}/{ATTEMPT_CONFIG}"), "").unwrap();
         std::fs::write(Dirs { root: local.clone() }.state(), "").unwrap();
-        assert_eq!(frozen_config(&roots), Some(format!("{local}/{RUN_CONFIG}")));
+        assert_eq!(frozen_config(&roots), Some(format!("{local}/{ATTEMPT_CONFIG}")));
         assert_eq!(home(), local);
         std::fs::remove_dir_all(&scratch).ok();
     }
@@ -5112,9 +5814,9 @@ mod tests {
     #[test]
     fn a_scaled_run_s_own_config_is_scaled_and_configs_refuse_a_scale() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let (full, full_net) = load_config(&preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
+        let (full, full_net) = load_config(&scratch_config("pesto-full", PESTO_FORGE)).unwrap();
         assert_eq!(full.scale, None);
-        let text = std::fs::read_to_string(preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
+        let text = PESTO_FORGE;
         let dir = std::env::temp_dir().join(format!("smithy-scaled-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml").to_str().unwrap().to_string();
@@ -5123,28 +5825,30 @@ mod tests {
         assert_eq!(scaled.scale, Some(1024));
         assert!(scaled.training_positions < full.training_positions);
         assert!(scaled_net.training.steps_per_round < full_net.training.steps_per_round);
-        assert!(scaled.depth() < full.depth(), "a scaled run searches shallower");
+        assert!(scaled.depth() < full.depth(), "a scaled attempt searches shallower");
         std::fs::write(&path, format!("{text}\nscale: 0\n")).unwrap();
         assert!(load_config(&path).is_err(), "a scale of 0");
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn a_config_of_a_kind_this_binary_does_not_know_is_an_error_not_a_panic() {
-        // The server reads every config in `configs/`: one written for a newer binary must leave it
-        // running, that config simply not a forge to it.
+    fn a_config_this_binary_does_not_know_is_an_error_not_a_panic() {
+        // The server reads every config in `configs/`: one written for a newer binary, or an older one,
+        // must leave it running, that config simply not a forge to it.
         fattorini::pipeline::repository_root::enter_for_tests();
-        let text = std::fs::read_to_string(preprocessing_config::net_config_path("lc0-psq-threats-screlu")).unwrap();
-        let (kind, unknown) = ("kind: psq_threats_screlu", "kind: a_kind_from_the_future");
-        assert!(text.contains(kind), "lc0-psq-threats-screlu's kind line");
+        let text = PESTO_FORGE;
+        let core = "core: psq";
+        assert!(text.contains(core), "the fixture's core line");
         let dir = std::env::temp_dir().join(format!("smithy-unknown-kind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml").to_str().unwrap().to_string();
-        std::fs::write(&path, text.replace(kind, unknown)).unwrap();
-        let loaded = std::panic::catch_unwind(|| load_config(&path));
+        for (replacement, expected) in [("core: a_core_from_the_future", "a_core_from_the_future"), ("kind: psq_threats_screlu", "is retired")] {
+            std::fs::write(&path, text.replace(core, replacement)).unwrap();
+            let loaded = std::panic::catch_unwind(|| load_config(&path));
+            let message = loaded.expect("no panic").expect_err(replacement);
+            assert!(message.contains(expected), "{message}");
+        }
         std::fs::remove_dir_all(&dir).ok();
-        let message = loaded.expect("no panic").expect_err("an unknown kind");
-        assert!(message.contains("a_kind_from_the_future"), "{message}");
     }
 
     #[test]
@@ -5164,6 +5868,10 @@ mod tests {
         // One file already holds the share: it alone.
         assert_eq!(paths(scaled_share(files(&[200_000, 200_000]), 1024)), ["f0"]);
         assert_eq!(paths(scaled_share(files(&[10, 20]), 1)), ["f0", "f1"], "a scale of 1 is the whole corpus");
+        // A 10B corpus of 1M-position files: 1/1024 would be about 9.8M, capped at 2^20, two files.
+        assert_eq!(paths(scaled_share(files(&[1_000_000; 10_000]), 1024)), ["f0", "f1"], "the cap, not 1/1024");
+        // One file above the cap is still taken whole.
+        assert_eq!(paths(scaled_share(files(&[5_000_000_000, 5_000_000_000]), 1024)), ["f0"]);
     }
 
     #[test]
@@ -5171,7 +5879,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("smithy-boundary-{}", std::process::id())).to_str().unwrap().replace('\\', "/");
         std::fs::remove_dir_all(&root).ok();
         let dirs = Dirs { root: root.clone() };
-        let state = GenState { generation: 2, phase: Phase::Train, center_hundredths: 3, step_hundredths: 1 };
+        let state = GenState { generation: 2, phase: Phase::Train };
         write_state(&dirs, &state).unwrap();
         write_state(&dirs, &state).unwrap();
         let text = std::fs::read_to_string(dirs.state()).unwrap();
@@ -5182,11 +5890,106 @@ mod tests {
     }
 
     #[test]
-    fn a_new_run_is_numbered_past_every_run_here_and_on_the_remote() {
-        assert_eq!(next_run_number(&[], &[]), 1);
-        assert_eq!(next_run_number(&[1, 2], &[1]), 3);
-        // Run 3 lives on the remote alone, its local directory gone: a new run must not take its number.
-        assert_eq!(next_run_number(&[1, 2], &[1, 2, 3]), 4);
+    fn a_new_run_is_numbered_past_every_run_on_the_remote() {
+        assert_eq!(next_attempt_number(&[]), 1);
+        assert_eq!(next_attempt_number(&[1]), 2);
+        // Attempt 3 lives on the remote alone, its local directory gone: a new attempt must not take its number.
+        assert_eq!(next_attempt_number(&[1, 2, 3]), 4);
+    }
+
+    /// A scratch remote and local config directory: `(remote parent, local parent)`, and attempt n's
+    /// directory under each.
+    fn claim_dirs(name: &str) -> (String, String) {
+        let root = scratch(name);
+        (format!("{root}/remote/data/networks/c"), format!("{root}/local/data/networks/c"))
+    }
+
+    fn claim(remote: &str, local: &str) -> Result<u32, String> {
+        claim_attempt(
+            &players::attempts_in(remote),
+            remote,
+            &|number| format!("{local}/attempt-{number}"),
+            &|number| format!("{remote}/attempt-{number}"),
+            "frozen: config\n",
+        )
+    }
+
+    #[test]
+    fn a_new_attempt_claims_its_number_on_the_remote_and_is_copied_down() {
+        let (remote, local) = claim_dirs("claim");
+        std::fs::create_dir_all(format!("{remote}/attempt-1")).unwrap();
+        assert_eq!(claim(&remote, &local), Ok(2));
+        let id = read_attempt_id(&format!("{remote}/attempt-2")).expect("an id on the remote");
+        assert_eq!(id.len(), 32);
+        assert_eq!(read_attempt_id(&format!("{local}/attempt-2")), Some(id), "the same id here");
+        for dir in [&remote, &local] {
+            assert_eq!(std::fs::read_to_string(format!("{dir}/attempt-2/{ATTEMPT_CONFIG}")).unwrap(), "frozen: config\n");
+        }
+        // The next claim draws another id.
+        assert_eq!(claim(&remote, &local), Ok(3));
+        assert_ne!(read_attempt_id(&format!("{remote}/attempt-3")), read_attempt_id(&format!("{remote}/attempt-2")));
+    }
+
+    #[test]
+    fn a_number_taken_between_the_listing_and_the_claim_moves_the_claim_on() {
+        let (remote, local) = claim_dirs("claim-race");
+        std::fs::create_dir_all(format!("{remote}/attempt-1")).unwrap();
+        // Listed as holding attempt 1 alone; attempt 2 made meanwhile by another smithy.
+        let listed = players::attempts_in(&remote);
+        std::fs::create_dir_all(format!("{remote}/attempt-2")).unwrap();
+        let number = claim_attempt(
+            &listed,
+            &remote,
+            &|number| format!("{local}/attempt-{number}"),
+            &|number| format!("{remote}/attempt-{number}"),
+            "frozen: config\n",
+        );
+        assert_eq!(number, Ok(3));
+        assert!(!Path::new(&format!("{remote}/attempt-2/{ATTEMPT_ID}")).exists(), "the other smithy's left alone");
+    }
+
+    #[test]
+    fn a_stale_local_copy_under_the_claimed_number_is_refused_and_the_claim_undone() {
+        let (remote, local) = claim_dirs("claim-stale");
+        for number in [1, 2] {
+            std::fs::create_dir_all(format!("{remote}/attempt-{number}")).unwrap();
+        }
+        // Local attempt 3, which the remote does not hold, does not count in the numbering.
+        std::fs::create_dir_all(format!("{local}/attempt-3")).unwrap();
+        std::fs::write(format!("{local}/attempt-3/state.txt"), "generation\t1\n").unwrap();
+        let refused = claim(&remote, &local).unwrap_err();
+        assert!(refused.contains("attempt-3") && refused.contains("stale"), "{refused}");
+        assert!(!Path::new(&format!("{remote}/attempt-3")).exists(), "the claim undone");
+        assert!(Path::new(&format!("{local}/attempt-3/state.txt")).is_file(), "nothing deleted here");
+    }
+
+    #[test]
+    fn a_remote_refusing_the_claim_leaves_no_local_attempt() {
+        let (remote, local) = claim_dirs("claim-refused");
+        // The remote's config directory is a file: nothing can be made under it.
+        std::fs::create_dir_all(Path::new(&remote).parent().unwrap()).unwrap();
+        std::fs::write(&remote, "").unwrap();
+        assert!(claim(&remote, &local).is_err());
+        assert!(!Path::new(&local).exists());
+    }
+
+    #[test]
+    fn copies_of_one_attempt_are_told_by_their_ids() {
+        let root = scratch("same-attempt");
+        let (here, there) = (format!("{root}/here"), format!("{root}/there"));
+        for dir in [&here, &there] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        assert!(check_same_attempt(&here, &there).is_err(), "no id on either side");
+        std::fs::write(format!("{there}/{ATTEMPT_ID}"), "0123abcd\n").unwrap();
+        let missing = check_same_attempt(&here, &there).unwrap_err();
+        assert!(missing.contains(&format!("{here}/{ATTEMPT_ID}")), "{missing}");
+        // A hand-written id's trailing newline is no difference.
+        std::fs::write(format!("{here}/{ATTEMPT_ID}"), "0123abcd").unwrap();
+        assert_eq!(check_same_attempt(&here, &there), Ok(()));
+        std::fs::write(format!("{here}/{ATTEMPT_ID}"), "ffff0000\n").unwrap();
+        assert!(check_same_attempt(&here, &there).unwrap_err().contains("two attempts"));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -5230,8 +6033,8 @@ mod tests {
     }
 
     #[test]
-    fn a_test_s_wins_losses_and_draws_are_its_records_seventh_field_over_the_counted_pairs() {
-        use matches::Wdl;
+    fn a_trial_s_wins_losses_and_draws_are_its_records_seventh_field_over_the_counted_pairs() {
+        use trials::Wdl;
         let dir = scratch("recorded-wdl");
         let record = format!("{dir}/pairs.tsv");
         // An older line without the field, then two with it, a start between.
@@ -5244,40 +6047,21 @@ mod tests {
         assert_eq!(read, vec![vec![None, Some(Wdl { wins: 2, losses: 0, draws: 0 }), Some(Wdl { wins: 1, losses: 0, draws: 1 })]]);
         assert_eq!(read[0].len(), recorded_pairs(&record, 1).unwrap()[0].len(), "aligned with the pairs");
         assert!(recorded_wdl(&format!("{dir}/none.tsv"), 1)[0].is_empty());
-        let spec = matches::Spec::parse(&["match", "3", "aa@untuned", "bb@untuned", "depth 9"].map(str::to_string)).unwrap();
+        let spec = trials::Spec::parse(&["match", "3", "aa@untuned", "bb@untuned", "depth 9"].map(str::to_string)).unwrap();
         let wdl_of = |view: WorkView| match view {
-            WorkView::Test { wdl, .. } => wdl,
-            _ => panic!("a test's view"),
+            WorkView::Trial { wdl, .. } => wdl,
+            _ => panic!("a trial's view"),
         };
         // The older line's pair unknown: no sum.
-        assert_eq!(wdl_of(test_view(1, &spec, &[0, 2, 1], &read[0], &[])), None);
+        assert_eq!(wdl_of(trial_view(1, &spec, &[0, 2, 1], &read[0], &[])), None);
         // Its pairs all known: their sum.
-        assert_eq!(wdl_of(test_view(1, &spec, &[2, 1], &read[0][1..], &[])), Some(Wdl { wins: 3, losses: 0, draws: 1 }));
+        assert_eq!(wdl_of(trial_view(1, &spec, &[2, 1], &read[0][1..], &[])), Some(Wdl { wins: 3, losses: 0, draws: 1 }));
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn the_grid_is_nine_hundredths_centred_and_clamped() {
-        assert_eq!(grid(95, 1), (91..=99).collect::<Vec<_>>());
-        assert_eq!(grid(97, 1), (91..=99).collect::<Vec<_>>(), "clamped at the top");
-        assert_eq!(grid(50, 1), (46..=54).collect::<Vec<_>>());
-        assert_eq!(grid(2, 1), (1..=9).collect::<Vec<_>>(), "clamped at the bottom");
-    }
-
-    #[test]
-    fn the_coarse_grid_spans_a_tenth_to_nine_tenths() {
-        assert_eq!(grid(COARSE_CENTER_HUNDREDTHS, COARSE_STEP_HUNDREDTHS), (1..=9).map(|tenth| tenth * 10).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn a_generation_on_a_source_hands_the_coarse_grid_on_a_self_play_one_the_fine() {
-        assert_eq!(next_grid(true, 0.02), (50, 10));
-        assert_eq!(next_grid(false, 0.37), (37, 1));
-    }
-
-    #[test]
     fn a_state_reads_back_what_it_wrote() {
-        let state = GenState { generation: 3, phase: Phase::RoundRobin, center_hundredths: 96, step_hundredths: 10 };
+        let state = GenState { generation: 3, phase: Phase::RoundRobin };
         assert_eq!(GenState::parse(&state.text()), Ok(state));
         let stopped = GenState { phase: Phase::Stopped, ..state };
         assert_eq!(GenState::parse(&stopped.text()), Ok(stopped));
@@ -5290,25 +6074,9 @@ mod tests {
     }
 
     #[test]
-    fn a_lambda_whose_candidate_is_step_0_fell_back_to_its_teacher() {
-        let root = std::env::temp_dir().join(format!("smithy-learned-{}", std::process::id())).to_str().unwrap().replace('\\', "/");
-        std::fs::remove_dir_all(&root).ok();
-        let dirs = Dirs { root: root.clone() };
-        for (lambda, step) in [(0.1, "0"), (0.2, "8192"), (0.3, "0")] {
-            let dir = dirs.arm(2, ArmLambda::Constant(lambda));
-            std::fs::create_dir_all(&dir).unwrap();
-            candidates::write_record(&candidates::candidate_record_path(&dir), &[("step", step.to_string())]);
-        }
-        // 0.4 has no candidate record: kept, its round robin saying what is wrong.
-        assert_eq!(learned_lambdas(&dirs, 2, &[0.1, 0.2, 0.3, 0.4]), vec![0.2, 0.4]);
-        assert_eq!(learned_lambdas(&dirs, 2, &[0.1, 0.3]), Vec::<f64>::new(), "every one fell back: nothing learned");
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn a_state_without_a_step_reads_as_the_fine_grid() {
-        let text = "generation\t2\nphase\tplay\ncenter\t2\n";
-        assert_eq!(GenState::parse(text).map(|state| state.step_hundredths), Ok(STEP_HUNDREDTHS));
+    fn a_state_written_under_the_grid_reads_back_its_centre_and_step_ignored() {
+        let text = "generation\t2\nphase\tplay\ncenter\t2\nstep\t1\n";
+        assert_eq!(GenState::parse(text), Ok(GenState { generation: 2, phase: Phase::Play }));
     }
 
     use fattorini::pipeline::protocol::task_body;
@@ -5319,6 +6087,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A PeSTO forge config in the format this build reads, psq_v1's network: the tests' own, so they
+    /// never depend on `configs/`.
+    const PESTO_FORGE: &str = "training_positions: 1073741824\ntest_positions: 4194304\nround_robin_pairs: 400\ngate_elo_d: 35\n\
+        tune:\n  length: default\n  control: 10+0.1\nunit: elo\nlabels: pesto\n\
+        architecture:\n  core: psq\n  threats: true\n  embedding_dim: 256\n  transform_output: screlu\n  \
+        head:\n    hidden_dim: []\n    piece_counts: false\n\
+        training:\n  training_batch_size: 4096\n  test_batch_size: 16384\n  steps_per_round: 4096\n  epochs: 4\n  \
+        learning_rate: [1.0e-3, 1.0e-5]\n  warmup_rounds: 1\n";
+
+    /// An Lc0 forge config in the format this build reads, halfk_v1's network, for the same reason.
+    const LC0_FORGE: &str = "training_positions: 1073741824\ntest_positions: 4194304\nround_robin_pairs: 400\ngate_elo_d: 35\n\
+        tune:\n  length: default\n  control: 10+0.1\nunit: elo\nlabels: lc0\n\
+        architecture:\n  core: halfk\n  king_buckets: 8\n  threats: true\n  embedding_dim: 512\n  transform_output: screlu\n  \
+        head:\n    hidden_dim: [16, 32]\n    piece_counts: false\n\
+        training:\n  training_batch_size: 8192\n  test_batch_size: 16384\n  steps_per_round: 4096\n  epochs: 4\n  \
+        learning_rate: [1.0e-3, 1.0e-5]\n  warmup_rounds: 1\n";
+
+    /// `text` written as a config file in a scratch directory of its own: its path.
+    fn scratch_config(name: &str, text: &str) -> String {
+        let path = format!("{}/{name}.yaml", scratch(name));
+        std::fs::write(&path, text).unwrap();
+        path
     }
 
     /// One game with the tags of task `seq` of `chore`, played from `fen` by `moves`.
@@ -5356,15 +6148,10 @@ mod tests {
     }
 
     #[test]
-    fn every_committed_forge_config_loads_and_the_others_are_not_forges() {
+    fn the_committed_configs_are_the_sources_and_the_simplified_networks_forges() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        for (name, source) in [("pesto-psq-threats-screlu", Some(Source::Pesto)), ("lc0-psq-threats-screlu", Some(Source::Lc0)),
-            ("lc0-halfk-threats-screlu", Some(Source::Lc0)),
-            ("pesto-halfk-threats-screlu", Some(Source::Pesto)), ("lc0-halfk-threats-screlu-hidden", Some(Source::Lc0)),
-            ("lc0-halfk-threats-pairwise-hidden", Some(Source::Lc0))]
-        {
-            let (config, _) = load_config(&preprocessing_config::net_config_path(name)).unwrap_or_else(|message| panic!("{message}"));
-            assert_eq!(config.source, source, "{name}");
+        for name in ["lc0-psq-v1", "lc0-halfk-v1"] {
+            load_config(&preprocessing_config::net_config_path(name)).unwrap_or_else(|error| panic!("{name}: {error}"));
             assert!(is_forge_config(name), "{name}");
         }
         for name in ["lc0", "pesto"] {
@@ -5392,9 +6179,10 @@ mod tests {
         assert_eq!(job_name(&words("--convert lc0")), Ok("Lc0's conversion".to_string()));
         assert_eq!(job_config(&words("--play pesto")), Some("pesto".to_string()));
         assert_eq!(job_config(&words("--convert lc0")), Some("lc0".to_string()));
-        assert_eq!(job_config(&words("--tune pesto-psq-g3-r2")), Some("pesto-psq".to_string()));
-        assert_eq!(job_config(&words("--tune pesto-psq-g1-r1")), Some("pesto-psq".to_string()));
+        assert_eq!(job_config(&words("--tune pesto-psq-g3-a2")), Some("pesto-psq".to_string()));
+        assert_eq!(job_config(&words("--tune pesto-psq-g1-a1")), Some("pesto-psq".to_string()));
         assert_eq!(job_config(&words("--tune pesto-psq-r1-0001")), None, "the old form");
+        assert_eq!(job_config(&words("--tune pesto-psq-g1-r1")), None, "from before attempts");
         for wrong in ["--play lc0", "--convert pesto", "--play"] {
             assert!(job_name(&words(wrong)).is_err(), "{wrong}");
         }
@@ -5406,7 +6194,26 @@ mod tests {
         assert_eq!(job_name(&words("--book elite")), Ok("the book of elite, points".to_string()));
         assert_eq!(job_name(&words("--book elite --weights counts")), Ok("the book of elite, counts".to_string()));
         assert_eq!(job_config(&words("--book elite")), Some(BOOKS_SCREEN.to_string()));
-        assert_eq!(SlotJob::of(&words("--book elite")), Some(SlotJob::Book { source: "elite".to_string(), weights: "points".to_string() }));
+        assert_eq!(SlotJob::of(&words("--book elite")), Some(SlotJob::Book { source: "elite".to_string(), rest: Vec::new() }));
+        assert_eq!(
+            job_name(&words("--book elite --weights softmax --temperature 20 --scores scores-n-tuned-d20.txt")),
+            Ok("the book of elite, softmax 20 scores-n-tuned-d20.txt".to_string())
+        );
+        assert_eq!(
+            job_name(&words("--score-book elite lc0-psq-threats-screlu-g1-a1@search-tuned 20")),
+            Ok("the scores of elite, lc0-psq-threats-screlu-g1-a1@search-tuned, depth 20".to_string())
+        );
+        assert_eq!(job_config(&words("--score-book elite n@search-tuned 20")), Some(BOOKS_SCREEN.to_string()));
+        assert_eq!(SlotJob::of(&words("--score-book elite n@search-tuned 20")), None, "the arena slot's");
+        for wrong in [
+            "--score-book elite n@search-tuned",
+            "--score-book elite n@search-tuned 0",
+            "--score-book elite n@search-tuned@slow 20",
+            "--score-book a/b n@search-tuned 20",
+            "--score-book elite n@tuned 20",
+        ] {
+            assert!(job_name(&words(wrong)).is_err(), "{wrong}");
+        }
         assert_eq!(SlotJob::of(&words("--convert lc0")), Some(SlotJob::Convert));
         assert_eq!(SlotJob::of(&words("--play pesto")), None, "the arena slot's");
         assert_eq!(
@@ -5423,7 +6230,7 @@ mod tests {
         let slot = Arc::new(SourceSlot::default());
         slot.running.store(true, Ordering::SeqCst);
         *slot.job.lock().unwrap() = Some(SlotJob::Convert);
-        let refused = start_in_slot(&slot, SlotJob::Book { source: "elite".to_string(), weights: "points".to_string() });
+        let refused = start_in_slot(&slot, SlotJob::Book { source: "elite".to_string(), rest: Vec::new() });
         let text = String::from_utf8_lossy(&refused.body).into_owned();
         assert_eq!(refused.code, 409);
         assert!(text.contains("Lc0's conversion"), "{text}");
@@ -5432,14 +6239,15 @@ mod tests {
     #[test]
     fn only_a_source_s_generation_1_trains_on_its_corpus() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let (config, _) = load_config(&preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
-        assert_eq!((config.on_source(1), config.on_source(2)), (Some(Source::Pesto), None));
+        let (config, _) = load_config(&scratch_config("lc0-on-source", LC0_FORGE)).unwrap();
+        assert_eq!((config.on_source(1), config.on_source(2)), (Some(Source::Lc0), None));
     }
 
     #[test]
     fn a_scaled_run_s_scale_shrinks_a_forge_by_kind_and_one_is_the_config_itself() {
         fattorini::pipeline::repository_root::enter_for_tests();
-        let load = || load_config(&preprocessing_config::net_config_path("pesto-psq-threats-screlu")).unwrap();
+        let path = scratch_config("lc0-scale-shrinks", LC0_FORGE);
+        let load = || load_config(&path).unwrap();
         let (config, net) = load();
         let sizes = |config: &GenConfig, net: &NetConfig| {
             let training = &net.training;
@@ -5450,20 +6258,26 @@ mod tests {
                 training.training_batch_size,
                 training.test_batch_size,
                 training.steps_per_round,
-                training.patience_rounds,
+                training.warmup_rounds,
             )
         };
         let (mut same, mut same_net) = load();
         scale_forge(&mut same, &mut same_net, 1);
         assert_eq!(sizes(&same, &same_net), sizes(&config, &net), "a scale of 1 is the config itself");
+        assert_eq!(same_net.training.rounds, None, "a scale of 1 trains its epochs");
         let (mut small, mut small_net) = load();
         scale_forge(&mut small, &mut small_net, scale::DEFAULT);
-        assert_eq!(sizes(&small, &small_net), (1_048_576, 4_096, 12, 256, 256, 4, net.training.patience_rounds), "the shape is kept");
+        assert_eq!(sizes(&small, &small_net), (1_048_576, 4_096, 12, 256, 256, 4, net.training.warmup_rounds), "the shape is kept");
+        assert_eq!(small_net.training.rounds, Some(scale::ROUNDS), "a scaled attempt trains 16 rounds");
+        let (mut ten_billion, mut ten_billion_net) = load();
+        ten_billion.training_positions = 10_000_000_000;
+        scale_forge(&mut ten_billion, &mut ten_billion_net, scale::DEFAULT);
+        assert_eq!(ten_billion.training_positions, scale::MAX_POSITIONS, "a 10B training set scales to the cap");
         let (mut tiny, mut tiny_net) = load();
         scale_forge(&mut tiny, &mut tiny_net, u64::MAX);
         assert_eq!(
             sizes(&tiny, &tiny_net),
-            (scale::MIN_POSITIONS, scale::MIN_BATCH, scale::MIN_PAIRS, 256, 256, 1, net.training.patience_rounds),
+            (scale::MIN_POSITIONS, scale::MIN_BATCH, scale::MIN_PAIRS, 256, 256, 1, net.training.warmup_rounds),
             "every floor holds"
         );
     }
@@ -5471,10 +6285,11 @@ mod tests {
     #[test]
     fn a_forge_config_is_one_file_of_forge_keys_and_network_sections() {
         let dir = scratch("one-file-config");
-        let network = "labels: lc0\narchitecture:\n  kind: psq\n  embedding_dim: 8\n  value_head:\n    hidden_dim: []\n\
-                       training:\n  learning_rate: 0.1\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
-                       warmup_rounds: 0\n  patience_rounds: 1\n";
-        let forge = "grid_center: 0.05\ntest_positions: 1\nround_robin_pairs: 1\ngate_elo_d: 35\n\
+        let network = "labels: lc0\narchitecture:\n  core: psq\n  threats: false\n  embedding_dim: 8\n  transform_output: screlu\n  \
+                       head:\n    hidden_dim: []\n    piece_counts: false\n\
+                       training:\n  learning_rate: [0.1, 0.01]\n  training_batch_size: 1\n  test_batch_size: 1\n  steps_per_round: 1\n  \
+                       warmup_rounds: 0\n  epochs: 1\n";
+        let forge = "test_positions: 1\nround_robin_pairs: 1\ngate_elo_d: 35\n\
                      tune:\n  length: 100\n  control: {depth: 2}\n";
         let load = |name: &str, text: String| {
             let path = format!("{dir}/{name}.yaml");
@@ -5495,14 +6310,18 @@ mod tests {
         let bad_tune = format!("{without_tune}tune:\n  length: 10\ntraining_positions: 7\n{network}");
         assert!(load("bad-tune", bad_tune).unwrap_err().contains("pairs"), "tune: is checked as the words it stands for");
 
-        // The grid is the default; a polyline run has no grid centre, a grid run needs one.
-        assert_eq!(config.lambda, LambdaMode::Grid);
-        let rest = forge.strip_prefix("grid_center: 0.05\n").unwrap();
-        let (polyline, _) = load("polyline", format!("lambda: polyline\n{rest}training_positions: 7\n{network}")).unwrap();
-        assert_eq!((polyline.lambda, polyline.grid_center), (LambdaMode::Polyline, None));
-        assert!(load("both", format!("lambda: polyline\n{forge}training_positions: 7\n{network}")).unwrap_err().contains("grid_center"));
-        assert!(load("no-center", format!("{rest}training_positions: 7\n{network}")).unwrap_err().contains("grid_center"));
-        assert!(load("unknown-mode", format!("lambda: curve\n{forge}training_positions: 7\n{network}")).is_err());
+        // The grid's keys, removed with it (2026-11-26), are refused by name; an attempt's frozen copy,
+        // as these files are (no config in `configs/`), keeps `lambda: polyline`, ignored. The same for
+        // `training.schedule:`, removed once the budget was the one schedule: `budget` ignored, any
+        // other value refused.
+        assert!(load("frozen-polyline", format!("lambda: polyline\n{forge}training_positions: 7\n{network}")).is_ok());
+        assert!(load("frozen-budget", format!("{forge}training_positions: 7\n{network}  schedule: budget\n")).is_ok());
+        let error = load("patience", format!("{forge}training_positions: 7\n{network}  schedule: patience\n")).unwrap_err();
+        assert!(error.contains("schedule"), "{error}");
+        for (key, line) in [("lambda", "lambda: grid"), ("grid_center", "grid_center: 0.05")] {
+            let error = load("grid", format!("{line}\n{forge}training_positions: 7\n{network}")).unwrap_err();
+            assert!(error.contains(key), "{line}: {error}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -5526,7 +6345,11 @@ mod tests {
         let session = hello(&shared, 1);
         let dealt = chore(&post(&shared, CHORE_PATH, session.as_bytes()));
         assert_eq!((dealt.kind, &dealt.limit, dealt.entries[0].count), (TaskKind::SelfPlay, &Limit::Depth(generation::SEARCH_DEPTH), TASKS_PER_WORKER));
-        assert_eq!(dealt.entries[0].players, vec![Player { network: PESTO.to_string(), parameters: Some(TEACHER_TUNE) }], "the teacher plays its tune");
+        assert_eq!(
+            dealt.entries[0].players,
+            vec![Player { network: PESTO.to_string(), parameters: Some(TEACHER_TUNE), time: None }],
+            "the teacher plays its tune"
+        );
 
         let first = task_body(&session, &self_play_game(&dealt.id, &session, 0));
         assert_eq!(word(&post(&shared, TASK_PATH, &first)), "OK", "4 dealt, 1 arrived, 1 in flight: 2 left, enough");
@@ -5679,7 +6502,7 @@ mod tests {
         {
             let mut shared = shared.lock().unwrap();
             let pairings = vec![("aa".to_string(), "bb".to_string()), ("aa".to_string(), "cc".to_string())];
-            shared.work = Some(Work::Pairs { pairings, wanted: 1, record: record.clone(), sides: [SearchParameters::DEFAULT, TEACHER_TUNE] });
+            shared.work = Some(Work::Pairs { pairings, wanted: 1, record: record.clone(), sides: vec![[SearchParameters::DEFAULT, TEACHER_TUNE]; 2] });
             shared.pairs = vec![vec![2], vec![]];
         }
         let session = hello(&shared, 1);
@@ -5723,7 +6546,7 @@ mod tests {
         {
             let mut shared = shared.lock().unwrap();
             let pairings = ["bb", "cc", "dd"].iter().map(|second| ("aa".to_string(), second.to_string())).collect();
-            shared.work = Some(Work::Pairs { pairings, wanted: 4, record: record.clone(), sides: [SearchParameters::DEFAULT; 2] });
+            shared.work = Some(Work::Pairs { pairings, wanted: 4, record: record.clone(), sides: vec![[SearchParameters::DEFAULT; 2]; 3] });
             shared.pairs = vec![vec![0, 0], vec![], vec![0]];
         }
         let session = hello(&shared, 1);
@@ -5756,19 +6579,23 @@ mod tests {
     }
 
     #[test]
-    fn a_test_s_chore_carries_its_limit_and_each_side_s_parameters() {
-        let dir = scratch("test-chore");
+    fn a_trial_s_chore_carries_its_limit_and_each_side_s_parameters() {
+        let dir = scratch("trial-chore");
         let tuned = SearchParameters { razoring_margin: -7, ..SearchParameters::DEFAULT };
         let shared = Mutex::new(Shared::default());
         {
             let mut shared = shared.lock().unwrap();
             shared.reference_nps = Some(1_000_000.0);
-            shared.test = Some(TestDealing { limit: Limit::Clock("10+0.1".to_string()), parameters: [tuned, SearchParameters::DEFAULT] });
+            shared.trial = Some(TrialDealing {
+                limit: Limit::Clock("10+0.1".to_string()),
+                parameters: [tuned, SearchParameters::DEFAULT],
+                time: [Some(TimeParameters { pv_min: 0.6, ..TimeParameters::DEFAULT }), None],
+            });
             shared.work = Some(Work::Pairs {
                 pairings: vec![("aa".to_string(), "bb".to_string())],
                 wanted: 3,
                 record: format!("{dir}/test-0001.tsv"),
-                sides: [SearchParameters::DEFAULT; 2],
+                sides: vec![[SearchParameters::DEFAULT; 2]],
             });
         }
         let session = hello(&shared, 1);
@@ -5776,7 +6603,9 @@ mod tests {
         assert_eq!((dealt.kind, &dealt.limit, dealt.reference_nps), (TaskKind::Pair, &Limit::Clock("10+0.1".to_string()), Some(1_000_000.0)));
         let parameters: Vec<Option<SearchParameters>> = dealt.entries[0].players.iter().map(|player| player.parameters).collect();
         assert_eq!(parameters, [Some(tuned), Some(SearchParameters::DEFAULT)], "both given in full, the defaults too");
-        assert_eq!(dealt.entries[0].count, 3, "never past what the test may play");
+        let time: Vec<Option<TimeParameters>> = dealt.entries[0].players.iter().map(|player| player.time).collect();
+        assert_eq!(time, [Some(TimeParameters { pv_min: 0.6, ..TimeParameters::DEFAULT }), None], "a time tune in full, else none");
+        assert_eq!(dealt.entries[0].count, 3, "never past what the trial may play");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -5788,7 +6617,7 @@ mod tests {
         {
             let mut shared = shared.lock().unwrap();
             let pairings = vec![("aa".to_string(), "bb".to_string()), ("aa".to_string(), "cc".to_string())];
-            shared.work = Some(Work::Pairs { pairings, wanted: 1, record: record.clone(), sides: [SearchParameters::DEFAULT; 2] });
+            shared.work = Some(Work::Pairs { pairings, wanted: 1, record: record.clone(), sides: vec![[SearchParameters::DEFAULT; 2]; 2] });
         }
         let lost = hello(&shared, 1);
         let first = chore(&post(&shared, CHORE_PATH, lost.as_bytes()));
@@ -5878,12 +6707,10 @@ mod tests {
 
     #[test]
     fn a_generation_s_teacher_is_the_previous_winner_or_its_source_s_player() {
-        assert_eq!(teacher_player("lc0-psq-r1", 2, Some(Source::Lc0)).as_deref(), Some("lc0-psq-g1-r1"));
-        assert_eq!(teacher_player("pesto-psq-r2", 3, Some(Source::Pesto)).as_deref(), Some("pesto-psq-g2-r2"));
-        assert_eq!(teacher_player("pesto-psq-r2", 1, Some(Source::Pesto)).as_deref(), Some(PESTO), "PeSTO taught a PeSTO run's first");
-        assert_eq!(teacher_player("lc0-psq-r1", 1, Some(Source::Lc0)), None, "Lc0 is no Fattorini player: the defaults");
-        // A network side of a gate or round robin plays the defaults, needing no tune.
-        assert_eq!(side_parameters("lc0-psq-g1-r1", "a test"), Ok(SearchParameters::DEFAULT));
+        assert_eq!(teacher_player("lc0-psq-a1", 2, Some(Source::Lc0)).as_deref(), Some("lc0-psq-g1-a1"));
+        assert_eq!(teacher_player("pesto-psq-a2", 3, Some(Source::Pesto)).as_deref(), Some("pesto-psq-g2-a2"));
+        assert_eq!(teacher_player("pesto-psq-a2", 1, Some(Source::Pesto)).as_deref(), Some(PESTO), "PeSTO taught a PeSTO attempt's first");
+        assert_eq!(teacher_player("lc0-psq-a1", 1, Some(Source::Lc0)), None, "Lc0 is no Fattorini player: the defaults");
     }
 
     #[test]
@@ -5928,6 +6755,81 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_arms_rounds_give_its_latest_row_and_every_rounds_losses_and_rate() {
+        // Three rounds, the rate falling: the curve has each, in order, and a file grown since is read
+        // again rather than served from the cache.
+        let dir = scratch("arm-rounds");
+        let path = format!("{dir}/history.tsv");
+        std::fs::write(format!("{dir}/{}", attempt_config::FILE), "schedule\tbudget\ntrain_rows\t1000\n").unwrap();
+        let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, rounds: None, training_batch_size: 10 };
+        let record = |step: u64, rate: f64, train: f64, test: f64| super::super::history::EvalRecord {
+            step, learning_rate: rate, train_loss: train, test_loss: test, train_duration_secs: 1.0, test_duration_secs: 0.5,
+            between_secs: 0.25,
+        };
+        let status = test_status(Arc::new(Mutex::new(Shared::default())));
+        let (last, curve) = status.arm_rounds(&path, &schedule);
+        assert!(last.is_none() && curve.is_empty(), "no file, nothing");
+        super::super::history::append(&path, &record(0, 1e-3, 0.0, 0.70));
+        super::super::history::append(&path, &record(10, 1e-3, 0.66, 0.65));
+        let (_, curve) = status.arm_rounds(&path, &schedule);
+        assert_eq!(curve, vec![[0.0, 0.0, 0.70, 1e-3], [1.0, 0.66, 0.65, 1e-3]]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        super::super::history::append(&path, &record(20, 1e-4, 0.64, 0.63));
+        let (last, curve) = status.arm_rounds(&path, &schedule);
+        assert_eq!(curve.len(), 3, "the grown file read again");
+        assert_eq!(curve[2], [2.0, 0.64, 0.63, 1e-4]);
+        assert_eq!(last.expect("a round").round, 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_budget_arm_s_row_has_its_length() {
+        let dir = scratch("budget-rounds");
+        let path = format!("{dir}/history.tsv");
+        // 100 steps an epoch, rounds of 10, 2 epochs: 20 rounds.
+        let schedule = Schedule { rates: vec![1e-3, 1e-5], steps_per_round: 10, warmup_rounds: 1, epochs: 2.0, rounds: None, training_batch_size: 10 };
+        let status = test_status(Arc::new(Mutex::new(Shared::default())));
+        super::super::history::append(
+            &path,
+            &super::super::history::EvalRecord {
+                step: 10, learning_rate: 1e-3, train_loss: 0.66, test_loss: 0.65, train_duration_secs: 1.0, test_duration_secs: 0.5,
+                between_secs: 0.0,
+            },
+        );
+        let (last, _) = status.arm_rounds(&path, &schedule);
+        assert!(last.is_none(), "no attempt_config.txt yet, so no budget to read the round by");
+        std::fs::write(format!("{dir}/{}", attempt_config::FILE), "schedule\tbudget\ntrain_rows\t1000\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        super::super::history::append(
+            &path,
+            &super::super::history::EvalRecord {
+                step: 20, learning_rate: 8e-4, train_loss: 0.64, test_loss: 0.63, train_duration_secs: 1.0, test_duration_secs: 0.5,
+                between_secs: 0.0,
+            },
+        );
+        let row = status.arm_rounds(&path, &schedule).0.expect("a round");
+        assert_eq!((row.round, row.finished), (2, false));
+        assert!(matches!(row.schedule, ScheduleRow::Budget { total_rounds: 20, .. }), "a budget's length");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_scaled_attempt_s_budget_is_sixteen_rounds_whatever_the_scale_and_the_data() {
+        fattorini::pipeline::repository_root::enter_for_tests();
+        let path = scratch_config("lc0-sixteen-rounds", LC0_FORGE);
+        for s in [16u64, scale::DEFAULT] {
+            for training_positions in [1_073_741_824u64, 10_000_000_000] {
+                let (mut config, mut net) = load_config(&path).unwrap();
+                config.training_positions = training_positions;
+                scale_forge(&mut config, &mut net, s);
+                let budget = crate::training::budget_of(&net, config.training_positions);
+                assert_eq!(budget.total_rounds(), scale::ROUNDS, "1/{s} of {training_positions}");
+                assert_eq!(budget.candidate_rounds(), (8..=16).collect::<Vec<u64>>(), "the last nine rounds play");
+            }
+        }
+    }
+
     fn test_claim() -> Claim {
         Claim { smithy: "beta".to_string(), host: LOOPBACK.to_string(), boot: "b00t".to_string(), commit: "c".to_string(), scaled: false, rank: None }
     }
@@ -5938,7 +6840,7 @@ mod tests {
         let record = format!("{dir}/round-robin.tsv");
         let shared = Mutex::new(Shared::default());
         shared.lock().unwrap().work =
-            Some(Work::Pairs { pairings: vec![("aa".to_string(), "bb".to_string())], wanted: 4, record: record.clone(), sides: [SearchParameters::DEFAULT; 2] });
+            Some(Work::Pairs { pairings: vec![("aa".to_string(), "bb".to_string())], wanted: 4, record: record.clone(), sides: vec![[SearchParameters::DEFAULT; 2]] });
         let session = hello(&shared, 1);
         let dealt = chore(&post(&shared, CHORE_PATH, session.as_bytes()));
         assert_eq!(shared.lock().unwrap().outstanding(0), 4);
@@ -6016,7 +6918,9 @@ mod tests {
         assert!(claims.held().is_empty(), "silent, lost");
         assert!(claims.views(now)[0].state.starts_with("gamma silent for 61 s: lost"), "{}", claims.views(now)[0].state);
         claims.round(&shared, now);
-        assert_eq!(claims.views(now)[0].state, "no arena answering; tried again in 10 s, waits doubling up to 5 min");
+        let state = &claims.views(now)[0].state;
+        assert!(state.starts_with("no arena answering: "), "the transport's reason kept: {state}");
+        assert!(state.ends_with("; tried again in 10 s, waits doubling up to 60 s"), "{state}");
     }
 
     #[test]
@@ -6047,6 +6951,14 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_claim_says_whether_the_arena_answered_and_why_not() {
+        let url = "http://gamma:47823/claim";
+        assert_eq!(claim_failure("HTTP 500: busy", url), "the arena answered HTTP 500: busy");
+        assert_eq!(claim_failure(&format!("{url}: Connection Failed: Connect error: refused"), url), "no arena answering: Connection Failed: Connect error: refused");
+        assert_eq!(claim_failure("timed out", url), "no arena answering: timed out", "a message without the URL kept whole");
+    }
+
+    #[test]
     fn a_machine_failing_its_claims_is_tried_again_after_waits_doubling_up_to_the_cap() {
         let claims = Claims::new(test_claim(), vec!["gamma".to_string()]);
         let now = Instant::now();
@@ -6058,10 +6970,10 @@ mod tests {
         for _ in 0..10 {
             claims.failed("gamma", "no arena answering".to_string(), now);
         }
-        assert_eq!(wait(&claims), 300, "up to the cap");
+        assert_eq!(wait(&claims), 60, "up to the cap");
         claims.failed("gamma", "held by the smithy on alpha".to_string(), now);
         assert_eq!(wait(&claims), 10, "another failure starts again");
-        assert!(claims.views(now)[0].state.ends_with("tried again in 10 s, waits doubling up to 5 min"));
+        assert!(claims.views(now)[0].state.ends_with("tried again in 10 s, waits doubling up to 60 s"));
 
         // Not tried before its time: a round then sends nothing, so nothing new is said.
         let shared = Mutex::new(Shared::default());
@@ -6265,7 +7177,7 @@ mod tests {
             let reply = http::get(&http::url(LOOPBACK, port, PROGRESS_PATH), None, timeout).unwrap();
             let bars: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
             let ours = bars.as_array().unwrap().iter().find(|shown| shown["label"] == "control test pass").expect("the bar listed");
-            assert_eq!(ours["counts"], "3/8 steps");
+            assert_eq!((&ours["kind"], &ours["unit"], &ours["position"], &ours["length"]), (&"bar".into(), &"steps".into(), &3.into(), &8.into()));
         }
         drop(bar);
         listeners_stop.store(true, Ordering::SeqCst);

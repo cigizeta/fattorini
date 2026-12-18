@@ -5,16 +5,17 @@
 //!   (`match_player.rs`), under one of the three decision rules -- a best of
 //!   `n` (`best_of.rs`, `MATCH_GAMES` by default, all n played with `--full`), the sequential
 //!   probability ratio test (`sprt.rs`), or which of the two is stronger (`duel.rs`) -- each with
-//!   exactly one of `--depth <1-9>` or `--time <base+inc>`.
+//!   exactly one of `--depth <1-9>` or `--time <clock>`.
+//! - `arena tournament <id> [--report]`: a gauntlet, round robin or knockout on this machine, from
+//!   `data/tournaments/<id>/config.yaml` (`tournament.rs`), its pairings interleaved
+//!   (`schedule.rs`, `knockout.rs`), resumed when started again, its results as Markdown
+//!   (`report.rs`).
 //! - `arena start|stop|status`: an arena, playing the smithy's self-play, round-robin, gate and tune
 //!   chores (`chores.rs`).
-//! - `arena snapshot <player>@<tuned|untuned>`: a build of the engine with that player embedded,
+//! - `arena snapshot <player>@<suffix>`: a build of the engine with that player embedded,
 //!   into Drive's `data/snapshots/` (`snapshot.rs`). Hidden: not in the usage.
-//! - `arena release <player>@<tuned|untuned> [--dry-run]`: a binary release at a tag, built here and
+//! - `arena release <player>@<suffix> [--dry-run]`: a binary release at a tag, built here and
 //!   drafted on GitHub with `gh` (`release.rs`). Hidden: not in the usage.
-//! - `arena <tournament-id>`: fitness-selection phase 1 scope only, a single pairing -- round
-//!   1's first real (bye-free) match, per proper bracket seeding -- rather than a full bracket. The
-//!   bracket scheduler is not built yet.
 //!
 //! Every rule plays through one runner (`runner.rs`). How many pairs are in flight is not an option:
 //! half the logical cores under a clock, each pair pinned to its own physical core so parallel games don't distort
@@ -35,39 +36,43 @@ mod duel;
 mod engines;
 mod game;
 mod in_process;
+mod knockout;
 mod machine;
 mod match_player;
 mod memory;
-mod pairing;
 mod pgn;
+mod pgn_stats;
 mod player;
+mod players;
 mod random_book;
 mod release;
+mod report;
 mod results_db;
 mod runner;
+mod schedule;
+mod score;
 mod self_play;
 mod snapshot;
 mod sprt;
 mod tablebase_label;
+mod tournament;
 mod uci_client;
 
 use std::collections::HashMap;
 use std::env;
-use std::path::PathBuf;
 use std::process;
 
 use rusqlite::Connection;
 
 use best_of::BestOf;
-use config::{ControlSpec, Rule, TournamentConfig};
+use config::{ControlSpec, Rule};
 use duel::Duel;
-use engines::{EngineRegistry, ENGINE_REGISTRY_PATH};
+use engines::EngineRegistry;
 use runner::{Labels, Placement, Resolution, Run};
 use sprt::Sprt;
 
 // Self-play's threads all allocate at once, and Windows' system allocator does not scale with them;
-// the measurement is beside `mimalloc` in Cargo.toml. The engine `fattorini` keeps the system
-// allocator: a GUI game searches with one thread unless told otherwise.
+// the measurement is beside `mimalloc` in Cargo.toml. The engine `fattorini` uses it too.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -77,15 +82,11 @@ fn main() {
     let Some(first) = args.next() else {
         print_usage_and_exit();
     };
-    // A tournament id never starts with a dash, so `--help`, `-h`, or any stray flag here gets the
-    // usage rather than a panic about a missing `data/tournaments/--help/config.yaml`.
-    if first.starts_with('-') {
-        print_usage_and_exit();
-    }
     match first.as_str() {
         "start" | "stop" | "status" => chores::run(&first, &args.collect::<Vec<String>>()),
         "snapshot" => snapshot::command(&args.collect::<Vec<String>>()),
         "release" => release::command(&args.collect::<Vec<String>>()),
+        "pgn-stats" => pgn_stats::command(&args.collect::<Vec<String>>()),
         "match" | "sprt" | "duel" => {
             let rest: Vec<String> = args.collect();
             let versus = parse_versus_args(&first, &rest).unwrap_or_else(|message| {
@@ -94,16 +95,28 @@ fn main() {
             });
             run_versus(&versus);
         }
-        _ => run_tournament(&first),
+        "tournament" => {
+            let rest: Vec<String> = args.collect();
+            match rest.as_slice() {
+                [id] => run_tournament(id, false),
+                [id, flag] if flag == "--report" => run_tournament(id, true),
+                _ => print_usage_and_exit(),
+            }
+        }
+        _ => print_usage_and_exit(),
     }
 }
 
 fn print_usage_and_exit() -> ! {
-    eprintln!("usage: arena match <champion> <challenger> [<n>]      (--depth <d> | --time <base+inc>) [--hash <MB>] [--full]");
-    eprintln!("       arena sprt  <champion> <challenger> <elo_d>    (--depth <d> | --time <base+inc>) [--hash <MB>]");
-    eprintln!("       arena duel  <champion> <challenger>            (--depth <d> | --time <base+inc>) [--hash <MB>]");
+    eprintln!("usage: arena match <champion> <challenger> [<n>]      (--depth <d> | --time <clock>) [--hash <MB>] [--full]");
+    eprintln!("       arena sprt  <champion> <challenger> <elo_d>    (--depth <d> | --time <clock>) [--hash <MB>]");
+    eprintln!("       arena duel  <champion> <challenger>            (--depth <d> | --time <clock>) [--hash <MB>]");
+    eprintln!("       arena tournament <id> [--report]");
     eprintln!("       arena start | stop | status");
-    eprintln!("       arena <tournament-id>");
+    eprintln!("       arena pgn-stats <pgn>                            (each player's time and depth a move)");
+    eprintln!("  tournament plays data/tournaments/<id>/config.yaml (examples/tournament.yaml): a gauntlet, round");
+    eprintln!("        robin or knockout on this machine, resumed when started again, its results as Markdown in");
+    eprintln!("        report.md beside it; --report prints them without playing (not for an unfinished knockout)");
     eprintln!("  match plays a best of n games, n even, {MATCH_GAMES} by default: the first side with more than n/2 points");
     eprintln!("        wins, n/2 each after all n is drawn; with --full all n are played even once the match is decided");
     eprintln!("  sprt  plays until the SPRT decides whether the challenger is at least elo_d stronger than the");
@@ -115,16 +128,18 @@ fn print_usage_and_exit() -> ! {
     eprintln!("        stopped: it idles on port 47823 until a smithy claims it, then serves that smithy alone, idle");
     eprintln!("        again once released; stop and status reach it from another terminal on this machine");
     eprintln!("  --depth <d>       a fixed depth from 1 to 9, one pair per logical core in parallel");
-    eprintln!("  --time <base+inc> a Fischer clock, seconds plus seconds a move (180+2, 10+0.1), half the logical cores");
+    eprintln!("  --time <clock>    a clock in seconds: Fischer, base+increment (180+2, 10+0.1), or repeating,");
+    eprintln!("                    moves/base or moves/base+increment (40/900, 40/60+0.5); half the logical cores");
     eprintln!("                    in pairs, each pinned to its own physical core");
     eprintln!("  --hash <MB>       each player's transposition table, 1 to 1024, 16 by default; all the tables");
     eprintln!("                    together must stay under half the machine's RAM");
     eprintln!("  games are played in colour-reversed pairs");
     eprintln!("  a player is stockfish-<level> (0 to 20), stockfish-elo-<rating> (1320 to 3190), an engine of");
-    eprintln!("  data/engines.yaml, or a Fattorini player: pesto, <config>-g<g>-r<n>, generation g's winner in run n,");
-    eprintln!("  or <config>-g<g>-l<lambda>-r<n>, that lambda's candidate in generation g");
-    eprintln!("  a Fattorini player is always followed by what it searches with: @tuned, its tune, or @untuned,");
-    eprintln!("  the defaults; against an external engine it plays over UCI, built first with both embedded");
+    eprintln!("  data/engines.yaml, or a Fattorini player: pesto, <config>-g<g>-a<n>, generation g's winner in attempt n,");
+    eprintln!("  or <config>-g<g>-l<lambda>-a<n>, that lambda's candidate in generation g");
+    eprintln!("  a Fattorini player is always followed by what it plays with: @untuned, the defaults; @search-tuned,");
+    eprintln!("  its search tune; or @search-time-tuned, its search and time tunes; against an external engine it");
+    eprintln!("  plays over UCI, built first with them embedded");
     process::exit(1);
 }
 
@@ -141,19 +156,19 @@ struct Versus {
 }
 
 /// The arguments after `match`, `sprt` or `duel`: two players, champion then challenger, the rule's own value (`n` for `match`,
-/// optional, `elo_d` for `sprt`, nothing for `duel`), exactly one of `--depth <d>` or `--time <base+inc>`, and
+/// optional, `elo_d` for `sprt`, nothing for `duel`), exactly one of `--depth <d>` or `--time <clock>`, and
 /// optionally `--hash <MB>` and, for `match` alone, `--full`, in any order after the positional arguments.
 fn parse_versus_args(command: &str, args: &[String]) -> Result<Versus, String> {
     let usage = match command {
         "match" => {
-            "match takes a champion and a challenger, optionally an even n, one of --depth <d> or --time <base+inc>, and \
+            "match takes a champion and a challenger, optionally an even n, one of --depth <d> or --time <clock>, and \
              optionally --hash <MB> and --full"
         }
         "sprt" => {
-            "sprt takes a champion and a challenger, elo_d, one of --depth <d> or --time <base+inc>, and optionally --hash \
+            "sprt takes a champion and a challenger, elo_d, one of --depth <d> or --time <clock>, and optionally --hash \
              <MB>"
         }
-        _ => "duel takes a champion and a challenger, one of --depth <d> or --time <base+inc>, and optionally --hash <MB>",
+        _ => "duel takes a champion and a challenger, one of --depth <d> or --time <clock>, and optionally --hash <MB>",
     };
     // The positional arguments are those before the first flag: a player's name never starts with `--`.
     let first_flag = args.iter().position(|arg| arg.starts_with("--")).unwrap_or(args.len());
@@ -361,7 +376,6 @@ fn play_versus_in(
         record_half_pairs: placement.threads == 1,
         labels: versus_labels(rule, champion, challenger),
         pgn_path: &pgn_path,
-        report: None,
     };
     let resolution = play_rule(rule, &run, &registry, &mut db_connection, stop_requested)?;
     let verdict = run.labels.line(resolution.outcome);
@@ -370,53 +384,137 @@ fn play_versus_in(
     Some(resolution)
 }
 
-fn run_tournament(tournament_id: &str) {
-    let config_path = config::config_path(tournament_id);
-    let config = TournamentConfig::load(&config_path);
-    assert_eq!(
-        config.format, "single-elimination",
-        "unsupported tournament format {:?} in {config_path} -- only \"single-elimination\" is implemented so far",
-        config.format
-    );
+/// `arena tournament <id>`: plays tournament `id` on this machine to its end, or as far as a Ctrl+C
+/// lets it, resuming what its folder already holds; then its report, printed and written to
+/// `report.md` beside the config. With `report_only`, nothing is played or built: the report of what
+/// is recorded, a knockout's only once it has ended.
+///
+/// The config is copied to `started.yaml` at the first start; a later start with another config is
+/// refused, since its games would not be the ones recorded.
+fn run_tournament(id: &str, report_only: bool) {
+    fn fail(message: String) -> ! {
+        eprintln!("{message}");
+        process::exit(1);
+    }
+    let tournament = tournament::Tournament::load(id).unwrap_or_else(|message| fail(message));
+    let dir = tournament::tournament_dir(id);
+    let config_text = std::fs::read_to_string(tournament::config_path(id)).unwrap_or_else(|error| fail(error.to_string()));
+    let started_path = format!("{dir}/started.yaml");
+    match std::fs::read_to_string(&started_path) {
+        Ok(started) if started != config_text => fail(format!(
+            "{dir}/config.yaml changed since the tournament started ({started_path}): its games would not be the ones \
+             recorded. Restore it, or start a new tournament under another id"
+        )),
+        Ok(_) => {}
+        Err(_) if !report_only => {
+            std::fs::write(&started_path, &config_text).unwrap_or_else(|error| fail(format!("failed to write {started_path}: {error}")))
+        }
+        Err(_) => {}
+    }
 
-    // Phase 1 scope: the bracket scheduler isn't built yet (see the tournament design's
-    // "Implementation phasing" section) -- this plays only round 1's first real pairing, per
-    // proper bracket seeding (see `bracket.rs`), proving out the match runner itself ahead of
-    // the scheduler that will eventually drive it across a whole bracket. Byes are skipped
-    // rather than picked, so this is never the tournament's top two seeds -- those can only meet
-    // in the final.
-    let pairings = bracket::round_one_pairings(&config.participants);
-    let first_pairing = pairings.first().expect("a tournament with at least 2 participants has at least one round-1 pairing");
-    let engine_one_name = &first_pairing.engine_one;
-    let engine_two_name = &first_pairing.engine_two;
-
-    let registry = EngineRegistry::load(ENGINE_REGISTRY_PATH);
-
-    let tournament_dir = PathBuf::from(config::tournament_dir(tournament_id));
-    let pgn_path = tournament_dir.join("games.pgn");
-    let db_path = tournament_dir.join("results.db");
-    let mut db_connection = results_db::open(db_path.to_str().expect("tournament directory path is not valid UTF-8"));
-
+    let placement = Run::placement(tournament.control.control);
+    let registry = if report_only {
+        EngineRegistry::from_entries(HashMap::new(), &dir)
+    } else {
+        check_memory(tournament.hash_mb, placement.threads);
+        tournament.registry(&dir).unwrap_or_else(|message| fail(message))
+    };
+    let mut connection = results_db::open(&format!("{dir}/results.db"));
+    let pgn_path = format!("{dir}/games.pgn");
     let stop_requested = ctrlc_handler::install_ctrlc_handler();
+    // A report plays nothing: every worker sees the stop at once, and a set already complete plays
+    // nothing anyway.
+    if report_only {
+        stop_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    let setting = schedule::Setting {
+        event_name: id,
+        control: tournament.control.control,
+        placement: &placement,
+        pgn_path: &pgn_path,
+        registry: &registry,
+    };
+    if !report_only {
+        println!(
+            "{id}: {} at {}, {} MB of hash per player, recorded in {dir}",
+            match tournament.format {
+                tournament::Format::Gauntlet => "a gauntlet",
+                tournament::Format::RoundRobin => "a round robin",
+                tournament::Format::Knockout { .. } => "a knockout",
+            },
+            tournament.control.text,
+            tournament.hash_mb
+        );
+    }
 
-    println!("{}: round 1, {engine_one_name} vs {engine_two_name}", config.name);
+    let names = |entrants: &[tournament::Entrant]| -> Vec<String> { entrants.iter().map(|entrant| entrant.name.clone()).collect() };
+    let players = names(&tournament.players);
+    let pairs = tournament.games / 2;
+    let (played, text) = match &tournament.format {
+        tournament::Format::Gauntlet => {
+            let pairings = schedule::gauntlet_pairings(&players, &names(&tournament.anchors), pairs);
+            let played = if report_only {
+                schedule::Played::Interrupted
+            } else {
+                schedule::play(&pairings, &setting, &mut connection, &stop_requested)
+            };
+            let rows: Vec<report::GauntletRow> = pairings
+                .iter()
+                .map(|pairing| {
+                    let anchor = tournament.anchors.iter().find(|anchor| anchor.name == pairing.champion).expect("an anchor");
+                    report::GauntletRow {
+                        anchor: &anchor.name,
+                        rating: anchor.rating.as_ref().expect("every anchor is rated"),
+                        player: &pairing.challenger,
+                        record: report::Record::of(
+                            &results_db::pairing_game_rows(&connection, pairing.round, &pairing.challenger, &pairing.champion),
+                            &pairing.challenger,
+                        ),
+                    }
+                })
+                .collect();
+            (played, report::gauntlet(&rows, &players))
+        }
+        tournament::Format::RoundRobin => {
+            let pairings = schedule::round_robin_pairings(&players, pairs);
+            let played = if report_only {
+                schedule::Played::Interrupted
+            } else {
+                schedule::play(&pairings, &setting, &mut connection, &stop_requested)
+            };
+            let rows: Vec<report::RoundRobinRow> = pairings
+                .iter()
+                .map(|pairing| report::RoundRobinRow {
+                    champion: &pairing.champion,
+                    challenger: &pairing.challenger,
+                    record: report::Record::of(
+                        &results_db::pairing_game_rows(&connection, pairing.round, &pairing.challenger, &pairing.champion),
+                        &pairing.challenger,
+                    ),
+                })
+                .collect();
+            let ratings: Vec<Option<tournament::Rating>> = tournament.players.iter().map(|player| player.rating.clone()).collect();
+            (played, report::round_robin(&players, &rows, &ratings))
+        }
+        tournament::Format::Knockout { tiebreak } => {
+            match knockout::play(&players, tournament.games, tournament.control.control, tiebreak.control, &setting, &mut connection, &stop_requested) {
+                Some(knockout) => (schedule::Played::Complete, report::knockout(&knockout)),
+                None if report_only => fail(format!("{id}: the knockout has not ended, so it has no report yet")),
+                None => {
+                    println!("interrupted -- re-run the same command to resume");
+                    return;
+                }
+            }
+        }
+    };
 
-    let winner = pairing::play_pairing(
-        &config.name,
-        1,
-        engine_one_name,
-        engine_two_name,
-        &registry,
-        &config.match_spec,
-        pgn_path.to_str().expect("tournament directory path is not valid UTF-8"),
-        &mut db_connection,
-        &stop_requested,
-    );
-
-    match winner {
-        Some(pairing::MatchOutcome::Won(winner)) => println!("round 1 decided: {winner}"),
-        Some(pairing::MatchOutcome::Drawn) => unreachable!("a tournament always has a tie-break, so a pairing is never drawn"),
-        None => println!("interrupted -- re-run the same command to resume"),
+    println!("\n{text}");
+    let report_path = format!("{dir}/report.md");
+    std::fs::write(&report_path, &text).unwrap_or_else(|error| fail(format!("failed to write {report_path}: {error}")));
+    match played {
+        schedule::Played::Complete => println!("{id}: complete, the report in {report_path}"),
+        schedule::Played::Interrupted if report_only => println!("{id}: the report of what is recorded, in {report_path}"),
+        schedule::Played::Interrupted => println!("{id}: interrupted -- re-run the same command to resume; the report so far in {report_path}"),
     }
 }
 
@@ -439,8 +537,8 @@ mod tests {
 
     #[test]
     fn each_command_takes_the_champion_then_the_challenger_its_value_and_one_control() {
-        let versus = parsed("sprt", &["stockfish-elo-1500", "amanda-g1-r1@tuned", "35", "--time", "3+2"]);
-        assert_eq!((versus.champion.as_str(), versus.challenger.as_str()), ("stockfish-elo-1500", "amanda-g1-r1@tuned"));
+        let versus = parsed("sprt", &["stockfish-elo-1500", "amanda-g1-a1@search-tuned", "35", "--time", "3+2"]);
+        assert_eq!((versus.champion.as_str(), versus.challenger.as_str()), ("stockfish-elo-1500", "amanda-g1-a1@search-tuned"));
         assert_eq!(versus.rule, Rule::Sprt(config::SprtSpec { elo_d: 35.0 }));
         assert_eq!(versus.control.text, "3+2");
         assert_eq!(versus.hash_mb, 16, "the default");
@@ -493,7 +591,7 @@ mod tests {
             ("match", &["a", "b", "12", "--threads", "4"][..]),
             ("sprt", &["a", "b", "0", "--depth", "9"][..]),
             ("sprt", &["a", "b", "x", "--time", "3+2"][..]),
-            ("sprt", &["a", "b", "35", "--depth", "10"][..]),
+            ("sprt", &["a", "b", "35", "--depth", "13"][..]),
             ("sprt", &["a", "b", "35", "--depth", "9", "--threads", "4"][..]),
             ("duel", &["a", "b"][..]),
             ("duel", &["a", "b", "35", "--depth", "9"][..]),

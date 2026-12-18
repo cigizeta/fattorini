@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Packs `mv` into 15 bits: 6 for `from`, 6 for `to`, 3 for a combined kind-or-promotion
 /// code. Lives here, not on `Move` itself, since fitting a `Move` inside a shared atomic
-/// word is `tt.rs`'s own storage need, not a general `Move` capability -- see
-/// `threading.md`'s reasoning for why this stays a private free function in this file.
+/// word is `tt.rs`'s own storage need, not a general `Move` capability: `Move`'s public API
+/// already gives a packer everything it needs, so nothing is added to `Move` for one caller.
 ///
 /// The 3-bit code exploits a fact every `Move` constructor already guarantees: `promotion`
 /// is only ever `Some` alongside `MoveKind::Quiet` (a double pawn push, en passant capture,
@@ -94,6 +94,9 @@ pub struct Entry {
     score: i32,
     /// Which side of the true score `score` actually represents -- see `Bound`.
     bound: Bound,
+    /// The position's raw static evaluation (before the correction history), when the search
+    /// had one: a hit that does not end the node reads it instead of evaluating again.
+    eval: Option<i32>,
 }
 
 impl Entry {
@@ -115,6 +118,36 @@ impl Entry {
     /// Which side of the true score `score` represents.
     pub fn bound(&self) -> Bound {
         self.bound
+    }
+
+    /// The position's raw static evaluation, if one was stored with the entry.
+    pub fn eval(&self) -> Option<i32> {
+        self.eval
+    }
+}
+
+/// The largest evaluation, either sign, the data word's 15 free bits hold: the field is
+/// `eval + EVAL_OFFSET`, `1..=32767`, so that 0, a cleared slot's, means none. The network's
+/// evaluations are clamped well inside it (`CEILING_PAWNS`, 12,800 cp).
+const MAX_STORED_EVAL: i32 = 16_383;
+const EVAL_OFFSET: i32 = MAX_STORED_EVAL + 1;
+const EVAL_SHIFT: u32 = 49;
+
+/// The evaluation's 15 bits, already shifted into place. Out of range is stored as none, never
+/// clamped: a clamped value would differ from the evaluation, and the search must read back exactly
+/// what it would have computed.
+fn pack_eval(eval: Option<i32>) -> u64 {
+    match eval {
+        Some(eval) if (-MAX_STORED_EVAL..=MAX_STORED_EVAL).contains(&eval) => ((eval + EVAL_OFFSET) as u64) << EVAL_SHIFT,
+        _ => 0,
+    }
+}
+
+/// The inverse of `pack_eval`, from the whole data word.
+fn unpack_eval(bits: u64) -> Option<i32> {
+    match ((bits >> EVAL_SHIFT) & 0x7FFF) as i32 {
+        0 => None,
+        field => Some(field - EVAL_OFFSET),
     }
 }
 
@@ -144,30 +177,29 @@ fn unpack_bound(bits: u64) -> Bound {
 }
 
 /// Packs everything an `Entry` holds besides `key` into one `u64`, laid out (high bits to
-/// low) as `generation(8) | bound(2) | depth(8) | score(16) | best_move(15)`. This is the
-/// word `threading.md` settled on sharing one `AtomicU64` for: two threads racing to store
-/// the *same* transposing position can still tear this word, but never any worse than "the
-/// fully-old write or the fully-new write" -- the same indivisibility guarantee a single
-/// atomic load already gives for free (see `threading.md`'s TT-concurrency reasoning for
-/// why that's the property that actually matters here).
+/// low) as `generation(8) | bound(2) | depth(8) | score(16) | best_move(15)`, all in one
+/// `AtomicU64`: two threads racing to store the *same* transposing position, Lazy SMP's
+/// normal case, can never mix their fields, since a reader of this word always gets the
+/// fully-old write or the fully-new one -- the indivisibility a single atomic load gives for
+/// free.
 ///
 /// `score` is a signed `i32` on `Entry` (matching every other score in this engine's
 /// search) but stored here as its low 16 bits reinterpreted as unsigned -- lossless because
-/// `score` is bounded by `MATE_SCORE = 32_000`, well within `i16`'s range, the same
-/// reasoning `threading.md` gives for this field's 16-bit width.
+/// `score` is bounded by `MATE_SCORE = 32_000`, well within `i16`'s range, which is why this
+/// field is 16 bits wide.
 ///
 /// `depth` is 8 bits (`0..=255`), matching Stockfish's own `depth8` field width rather than
 /// whatever `search.rs`'s own iterative-deepening ceiling happened to be at the time --
 /// tying the field's width to that would have made `depth` the bottleneck the moment it grew
 /// past a narrower field's range, exactly the outcome search.rs's own iterative-deepening
 /// ceiling being removed entirely (in favor of pure time management) later confirmed was the
-/// right call to guard against (see `threading.md`).
+/// right call to guard against.
 ///
 /// `generation` wraps at 256 (an 8-bit field) rather than growing to avoid it -- a wraparound
 /// only risks a suboptimal replacement decision (a very old entry briefly looking "current"),
 /// never a wrong answer returned to the search, since `probe`'s own key check still guards
-/// every real hit regardless. See `threading.md`'s bit-width table for the reasoning this
-/// field's width was settled with.
+/// every real hit regardless. 8 bits, not 16: a wider field would only push back a wraparound
+/// that is already harmless.
 fn pack_entry_data(best_move: Move, depth: u32, score: i32, bound: Bound, generation: u8) -> u64 {
     let move_bits = pack_move(best_move) as u64;
     let score_bits = (score as i16 as u16) as u64;
@@ -200,15 +232,22 @@ const NEVER_WRITTEN_GENERATION: u8 = 0;
 /// entries that read back as genuinely written rather than as the empty sentinel.
 const STARTING_GENERATION: u8 = 1;
 
-/// One raw storage cell backing a `TranspositionTable` slot: two independent atomics, per
-/// `threading.md`'s TT-concurrency design -- `key` alone, and one packed `data` word holding
+/// One raw storage cell backing a `TranspositionTable` slot: two independent atomics, shared
+/// by every search thread without a lock -- `key` alone, and one packed `data` word holding
 /// everything else (`best_move`/`depth`/`score`/`bound`/`generation`) together. Packing those
-/// five fields into one atomic is what eliminates the worst tear case -- two threads racing to
+/// five fields into one atomic is what eliminates the commonest tear -- two threads racing to
 /// store the *same* transposing position -- outright: a reader of `data` always gets either
 /// the fully-old or the fully-new write of the entire word, never a mix of the two, the same
-/// indivisibility guarantee a single atomic load already gives for free. The narrower residual
-/// risk -- two different, index-colliding positions torn against each other -- rides on the
-/// ordinary `key == hash` check `probe` needs regardless (see `threading.md`).
+/// indivisibility guarantee a single atomic load already gives for free.
+///
+/// The residual tear is *not* caught by `probe`'s `key == hash` check. When two different,
+/// index-colliding positions race for one slot, a reader may load the old position's `key`
+/// beside the new position's `data`; probing for the old position, it finds its own key and
+/// accepts the other position's data. Nothing here detects that (no `key ^ data` checksum, as
+/// Stockfish has none either). It is accepted because it needs two index-colliding stores
+/// within one write's window, and because its worst case is bounded: the move picker plays a
+/// TT move only after `is_pseudo_legal` accepts it, and a wrong score or bound misleads one
+/// node.
 ///
 /// Not `pub`: nothing outside this module ever needs a raw `Slot`, only the decoded `Entry`
 /// `probe` hands back.
@@ -220,9 +259,9 @@ struct Slot {
 impl Slot {
     /// A slot that has never been written: both atomics zeroed, which decodes to `generation
     /// == NEVER_WRITTEN_GENERATION` -- the sentinel `probe` and `store` both check for, rather
-    /// than trusting `key == 0` (see `threading.md` for why the sentinel lives in `generation`,
-    /// not `key`: a real position's hash could in principle be exactly `0`, but `generation` is
-    /// a table-internal counter with no such conflict).
+    /// than trusting `key == 0`. The sentinel lives in `generation`, not `key`: a real
+    /// position's hash could in principle be exactly `0`, but `generation` is a table-internal
+    /// counter with no such conflict.
     fn empty() -> Slot {
         Slot { key: AtomicU64::new(0), data: AtomicU64::new(0) }
     }
@@ -248,7 +287,7 @@ pub struct TranspositionTable {
     mask: u64,
     /// Which search is "current" -- every entry `store` writes gets stamped with this value,
     /// and `store`'s replacement policy treats a differently-tagged existing entry as stale
-    /// regardless of its own depth (see `threading.md`'s replacement-policy decision). Bumped
+    /// regardless of its own depth. Bumped
     /// once per `go` via `new_search`, shared across every worker thread searching that `go`
     /// -- never per-thread, never per-depth (see `new_search`'s own doc comment for why).
     generation: u8,
@@ -302,14 +341,14 @@ impl TranspositionTable {
     /// per-thread, never per-depth. Threads share one table specifically so each can profit
     /// from the others' fresh writes; bumping per-thread would make every other thread's
     /// entries from the very same search look stale to each other, throwing away the entire
-    /// benefit of sharing a table in the first place (see `threading.md`'s generation-bump-
-    /// timing decision).
+    /// benefit of sharing a table in the first place.
     ///
     /// Wraps back to `STARTING_GENERATION` after `u8::MAX` rather than reaching
     /// `NEVER_WRITTEN_GENERATION` (`0`) again -- see that constant's own doc comment for why
     /// `0` must stay unreachable here. A wrapped-around generation coinciding with some
-    /// genuinely ancient entry's own tag is a real, deliberately accepted risk (see
-    /// `threading.md`'s wraparound-frequency correction): at worst a stale entry survives
+    /// genuinely ancient entry's own tag is a real, deliberately accepted risk, and not a rare
+    /// one: one bump per `go` wraps every 255 of the engine's own moves, which one long game can
+    /// reach. At worst a stale entry survives
     /// replacement for one extra cycle, never a wrong answer reaching the search, since
     /// `probe`'s own `key == hash` check guards every real hit regardless of `generation`.
     pub fn new_search(&mut self) {
@@ -324,11 +363,12 @@ impl TranspositionTable {
     pub fn probe(&self, hash: u64) -> Option<Entry> {
         let slot = &self.entries[(hash & self.mask) as usize];
         let key = slot.key.load(Ordering::Relaxed);
-        let (best_move, depth, score, bound, generation) = unpack_entry_data(slot.data.load(Ordering::Relaxed));
+        let data = slot.data.load(Ordering::Relaxed);
+        let (best_move, depth, score, bound, generation) = unpack_entry_data(data);
         if generation == NEVER_WRITTEN_GENERATION || key != hash {
             return None;
         }
-        Some(Entry { best_move, depth, score, bound })
+        Some(Entry { best_move, depth, score, bound, eval: unpack_eval(data) })
     }
 
     /// Asks the CPU to start loading the slot `probe(hash)` will read, without waiting for it: a
@@ -362,12 +402,15 @@ impl TranspositionTable {
     /// concurrently with no `Arc`/`Mutex` at all -- only `new_search`/`clear` genuinely mutate
     /// (`self.generation`, a plain field), and both only ever need to run before any thread
     /// shares this table, never concurrently with one that does.
-    pub fn store(&self, hash: u64, best_move: Move, depth: u32, score: i32, bound: Bound) {
+    ///
+    /// `eval` is the position's raw static evaluation when the search has one, packed into the
+    /// data word's free bits (`pack_eval`): the entry stays 16 bytes, the table a power of two.
+    pub fn store(&self, hash: u64, best_move: Move, depth: u32, score: i32, bound: Bound, eval: Option<i32>) {
         let slot = &self.entries[(hash & self.mask) as usize];
         let existing_key = slot.key.load(Ordering::Relaxed);
         let (_, existing_depth, _, _, existing_generation) = unpack_entry_data(slot.data.load(Ordering::Relaxed));
 
-        // Two-tier, not one flat `||` expression -- per threading.md's own reasoning, a key
+        // Two-tier, not one flat `||` expression: a key
         // mismatch is a different *kind* of justification (there's no comparison to make at
         // all; nothing here had a claim to the slot to begin with) than the other three, which
         // genuinely compare new vs. old for the *same* position.
@@ -381,7 +424,7 @@ impl TranspositionTable {
         }
 
         slot.key.store(hash, Ordering::Relaxed);
-        slot.data.store(pack_entry_data(best_move, depth, score, bound, self.generation), Ordering::Relaxed);
+        slot.data.store(pack_entry_data(best_move, depth, score, bound, self.generation) | pack_eval(eval), Ordering::Relaxed);
     }
 
     /// UCI's own `info hashfull` value: how full the table is with entries from the *current*
@@ -418,7 +461,7 @@ impl TranspositionTable {
     /// `generation` alongside the entries (rather than leaving it to keep climbing across
     /// games) gives every new game its own full generation budget before its first
     /// wraparound, instead of inheriting wear accumulated across however many games were
-    /// already played in this process (see `threading.md`'s generation-reset decision).
+    /// already played in this process.
     pub fn clear(&mut self) {
         for slot in &self.entries {
             slot.key.store(0, Ordering::Relaxed);
@@ -435,6 +478,41 @@ mod tests {
 
     fn some_move() -> Move {
         Move::new(Square::E2, Square::E4, None)
+    }
+
+    #[test]
+    fn the_eval_round_trips_at_both_ends_of_its_range_and_as_none() {
+        for eval in [Some(-MAX_STORED_EVAL), Some(-1), Some(0), Some(1), Some(12_800), Some(MAX_STORED_EVAL), None] {
+            assert_eq!(unpack_eval(pack_eval(eval)), eval);
+        }
+    }
+
+    #[test]
+    fn an_eval_out_of_range_is_stored_as_none_never_clamped() {
+        assert_eq!(unpack_eval(pack_eval(Some(MAX_STORED_EVAL + 1))), None);
+        assert_eq!(unpack_eval(pack_eval(Some(-MAX_STORED_EVAL - 1))), None);
+    }
+
+    #[test]
+    fn the_eval_leaves_every_other_field_as_it_was() {
+        let data = pack_entry_data(some_move(), 255, -crate::search::MATE_SCORE, Bound::Upper, 255);
+        for eval in [Some(-MAX_STORED_EVAL), Some(MAX_STORED_EVAL), None] {
+            let packed = data | pack_eval(eval);
+            assert_eq!(unpack_entry_data(packed), unpack_entry_data(data));
+            assert_eq!(unpack_eval(packed), eval);
+        }
+    }
+
+    #[test]
+    fn store_then_probe_returns_the_eval_and_a_cleared_slot_reads_none() {
+        let mut table = TranspositionTable::new(1);
+        table.store(42, some_move(), 3, 100, Bound::Exact, Some(-321));
+        assert_eq!(table.probe(42).expect("stored").eval(), Some(-321));
+        table.store(43, some_move(), 3, 100, Bound::Exact, None);
+        assert_eq!(table.probe(43).expect("stored").eval(), None);
+        table.clear();
+        table.store(42, some_move(), 3, 100, Bound::Exact, None);
+        assert_eq!(table.probe(42).expect("stored").eval(), None);
     }
 
     fn other_move() -> Move {
@@ -477,7 +555,7 @@ mod tests {
     fn pack_move_fits_in_15_bits() {
         // `from`/`to` can each reach 63 (Square::H8), the highest values pack_move handles --
         // confirms the layout never spills into the 16th bit that best_move's field width
-        // (15, per threading.md) doesn't budget for.
+        // (15 bits: 6 for `from`, 6 for `to`, 3 for the kind) doesn't budget for.
         let mv = Move::castle(Square::H8, Square::A1);
         assert!(pack_move(mv) < (1 << 15));
     }
@@ -518,18 +596,17 @@ mod tests {
 
     #[test]
     fn pack_entry_data_round_trips_the_deepest_representable_depth() {
-        // 8 bits: 0..=255 is the whole representable range -- threading.md's own justification
-        // for the width (matching Stockfish's depth8, not search.rs's own iterative-deepening
-        // ceiling of the day) depends on 255 actually being reachable, not silently truncated
-        // away.
+        // 8 bits: 0..=255 is the whole representable range -- the width (matching Stockfish's
+        // depth8, not search.rs's own iterative-deepening ceiling of the day) depends on 255
+        // actually being reachable, not silently truncated away.
         let (_, depth, _, _, _) = unpack_entry_data(pack_entry_data(some_move(), 255, 0, Bound::Exact, 0));
         assert_eq!(depth, 255);
     }
 
     #[test]
     fn pack_entry_data_round_trips_the_highest_representable_generation() {
-        // 8 bits: 0..=255 is the whole representable range -- threading.md's own wraparound
-        // reasoning depends on 255 actually being reachable, not silently truncated away.
+        // 8 bits: 0..=255 is the whole representable range -- `new_search`'s wraparound
+        // depends on 255 actually being reachable, not silently truncated away.
         let (_, _, _, _, generation) = unpack_entry_data(pack_entry_data(some_move(), 0, 0, Bound::Exact, 255));
         assert_eq!(generation, 255);
     }
@@ -585,7 +662,7 @@ mod tests {
     #[test]
     fn store_then_probe_returns_what_was_stored() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Exact);
+        table.store(42, some_move(), 3, 100, Bound::Exact, None);
 
         let entry = table.probe(42).expect("just stored this hash");
         assert_eq!(entry.best_move(), some_move());
@@ -599,7 +676,7 @@ mod tests {
         // A 2-slot table masks every hash down to its lowest bit, so 0 and 2 land in the same
         // slot despite being different positions.
         let table = TranspositionTable::with_slots(2);
-        table.store(0, some_move(), 1, 10, Bound::Exact);
+        table.store(0, some_move(), 1, 10, Bound::Exact, None);
         assert!(table.probe(2).is_none());
     }
 
@@ -624,12 +701,12 @@ mod tests {
     #[test]
     fn store_replaces_an_index_collision_regardless_of_depth_or_bound() {
         let table = TranspositionTable::with_slots(2);
-        table.store(0, some_move(), 5, 10, Bound::Exact);
+        table.store(0, some_move(), 5, 10, Bound::Exact, None);
         // Same slot as hash 0 (see the collision test above), but a shallower search and a
         // different move -- a key mismatch always wins regardless, per the replacement
         // policy's first tier: there's no comparison to make when the slot never belonged to
         // this position to begin with.
-        table.store(2, other_move(), 1, -10, Bound::Upper);
+        table.store(2, other_move(), 1, -10, Bound::Upper, None);
 
         assert!(table.probe(0).is_none());
         let entry = table.probe(2).expect("just stored this hash");
@@ -640,10 +717,10 @@ mod tests {
     #[test]
     fn store_refuses_to_replace_a_same_position_entry_that_improves_on_nothing() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 5, 100, Bound::Lower);
+        table.store(42, some_move(), 5, 100, Bound::Lower, None);
         // Same position, shallower depth, not Exact, same generation -- none of the
         // replacement conditions hold, so the stronger existing entry must survive.
-        table.store(42, other_move(), 2, -50, Bound::Upper);
+        table.store(42, other_move(), 2, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), some_move());
@@ -655,10 +732,10 @@ mod tests {
     #[test]
     fn store_replaces_a_same_position_entry_when_the_new_bound_is_exact() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 5, 100, Bound::Lower);
+        table.store(42, some_move(), 5, 100, Bound::Lower, None);
         // Shallower depth, but Exact always wins -- the strongest bound is always worth
         // keeping regardless of depth.
-        table.store(42, other_move(), 1, -50, Bound::Exact);
+        table.store(42, other_move(), 1, -50, Bound::Exact, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), other_move());
@@ -668,8 +745,8 @@ mod tests {
     #[test]
     fn store_replaces_a_same_position_entry_when_the_new_depth_is_strictly_greater() {
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Lower);
-        table.store(42, other_move(), 4, -50, Bound::Upper);
+        table.store(42, some_move(), 3, 100, Bound::Lower, None);
+        table.store(42, other_move(), 4, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), other_move());
@@ -680,8 +757,8 @@ mod tests {
     fn store_does_not_replace_a_same_position_entry_on_an_equal_depth_tie() {
         // Strict inequality: a tie keeps the existing entry rather than replacing it.
         let table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Lower);
-        table.store(42, other_move(), 3, -50, Bound::Upper);
+        table.store(42, some_move(), 3, 100, Bound::Lower, None);
+        table.store(42, other_move(), 3, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), some_move());
@@ -690,9 +767,9 @@ mod tests {
     #[test]
     fn store_replaces_a_stale_generation_entry_even_at_a_shallower_depth() {
         let mut table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 5, 100, Bound::Lower);
+        table.store(42, some_move(), 5, 100, Bound::Lower, None);
         table.new_search(); // a new go begins: the entry above now belongs to a previous search
-        table.store(42, other_move(), 1, -50, Bound::Upper);
+        table.store(42, other_move(), 1, -50, Bound::Upper, None);
 
         let entry = table.probe(42).expect("still occupied");
         assert_eq!(entry.best_move(), other_move());
@@ -739,7 +816,7 @@ mod tests {
         // exactly half, so hashfull should read 500 (permille), not some other rounding.
         let table = TranspositionTable::with_slots(8);
         for hash in [0u64, 1, 2, 3] {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         assert_eq!(table.hashfull(), 500);
     }
@@ -748,7 +825,7 @@ mod tests {
     fn hashfull_is_1000_when_every_sampled_slot_is_written_this_generation() {
         let table = TranspositionTable::with_slots(8);
         for hash in 0u64..8 {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         assert_eq!(table.hashfull(), 1000);
     }
@@ -760,7 +837,7 @@ mod tests {
         // report the table as empty *for this search*, not still full from the last one.
         let mut table = TranspositionTable::with_slots(8);
         for hash in 0u64..8 {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         table.new_search();
         assert_eq!(table.hashfull(), 0);
@@ -773,7 +850,7 @@ mod tests {
         // instead (100/1000 permille), matching Stockfish's own real, fixed sampling window.
         let table = TranspositionTable::with_slots(2048);
         for hash in 0u64..100 {
-            table.store(hash, some_move(), 1, 0, Bound::Exact);
+            table.store(hash, some_move(), 1, 0, Bound::Exact, None);
         }
         assert_eq!(table.hashfull(), 100);
     }
@@ -781,7 +858,7 @@ mod tests {
     #[test]
     fn clear_forgets_every_entry_without_changing_the_size() {
         let mut table = TranspositionTable::with_slots(8);
-        table.store(42, some_move(), 3, 100, Bound::Exact);
+        table.store(42, some_move(), 3, 100, Bound::Exact, None);
         table.clear();
 
         assert!(table.probe(42).is_none());

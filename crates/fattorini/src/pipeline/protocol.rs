@@ -42,7 +42,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::lan::{field, fields};
-use crate::search::SearchParameters;
+use crate::search::{SearchParameters, TimeParameters};
 
 /// The port the smithy listens on, for the arenas and its control.
 pub const SMITHY_PORT: u16 = 47_821;
@@ -102,6 +102,8 @@ pub const SEQ_TAG: &str = "Seq";
 #[serde(deny_unknown_fields)]
 pub struct Machines {
     pub machines: Vec<String>,
+    /// The home router's MAC address (`home.rs`): away from it, every machine talks to itself alone.
+    pub router: String,
 }
 
 impl Machines {
@@ -115,12 +117,13 @@ impl Machines {
 /// how to write it.
 pub fn machines(path: &str) -> Result<Machines, String> {
     let how = "write it as `machines: [<name>, ...]`, every machine by its data/machine.yaml name, highest rank first, \
-               as examples/machines.yaml does";
+               and `router: <the home router's MAC address>`, as examples/machines.yaml does";
     let text = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}; {how}"))?;
     let config: Machines = serde_yaml::from_str(&text).map_err(|error| format!("{path}: {error}; {how}"))?;
     if config.machines.is_empty() {
         return Err(format!("{path}: no machine; {how}"));
     }
+    super::home::parse_mac(&config.router).map_err(|error| format!("{path}: {error}; {how}"))?;
     for (index, name) in config.machines.iter().enumerate() {
         validate_machine_name(name).map_err(|error| format!("{path}: {error}; {how}"))?;
         if config.machines[..index].contains(name) {
@@ -323,6 +326,11 @@ pub enum TaskKind {
     /// Pairs, as `Pair`'s, of one network at two parameter sets, each entry one `k` told apart by its
     /// tag: a tune's.
     Spsa,
+    /// One book move searched, no game played: each entry one move of an opening book, its
+    /// position after the move in its `SCORE_FEN_TAG`, searched to the chore's depth by its one
+    /// player on one thread, with a fresh table and no tablebases, so every arena returns the same
+    /// score; sent back as a `ScoreRecord`, not a PGN. A book's scoring.
+    Score,
 }
 
 impl TaskKind {
@@ -332,28 +340,143 @@ impl TaskKind {
             TaskKind::Pair => "pair",
             TaskKind::Tournament => "tournament",
             TaskKind::Spsa => "spsa",
+            TaskKind::Score => "score",
         }
     }
 
-    /// Its games' number, and its entries' players'.
+    /// Its games' number, and its entries' players': a score's one player plays no game, but its
+    /// entries hold one player as a game's do.
     pub fn games(self) -> usize {
         match self {
-            TaskKind::SelfPlay => 1,
+            TaskKind::SelfPlay | TaskKind::Score => 1,
             TaskKind::Pair | TaskKind::Tournament | TaskKind::Spsa => 2,
         }
     }
 
-    /// The unit its tasks are counted in, for a status: `game` or `pair`.
+    /// The unit its tasks are counted in, for a status: `game`, `pair` or `move`.
     pub fn task(self) -> &'static str {
         match self {
             TaskKind::SelfPlay => "game",
             TaskKind::Pair | TaskKind::Tournament | TaskKind::Spsa => "pair",
+            TaskKind::Score => "move",
         }
     }
 }
 
-/// How each move is searched: to a fixed depth, or under a clock, `base+inc` in seconds as arena's
-/// controls spell it.
+/// A score entry's tags: the book position's Polyglot key in hex, the book move's Polyglot code, and
+/// the position after the move, as FEN, the one the arena searches.
+pub const SCORE_PARENT_TAG: &str = "Parent";
+pub const SCORE_MOVE_TAG: &str = "BookMove";
+pub const SCORE_FEN_TAG: &str = "Position";
+
+/// Each score search's table, fresh, in MB: one figure for the arenas that search and the scores
+/// file's header that names it. Large enough that a depth-20 search of an opening position (about a
+/// million nodes) rarely replaces an entry it will want again.
+pub const SCORE_HASH_MB: usize = 64;
+
+/// Each score search's node cap, beside its depth: a position whose tree explodes stops at the
+/// deepest depth it completed within it, the same on every machine, rather than holding its worker
+/// for minutes (one bench position took 34 s to depth 18, the rest under 2 s). About 45 s of one
+/// thread; named in the scores file's header.
+pub const SCORE_MAX_NODES: u64 = 50_000_000;
+
+/// What starts a score task's body after its session line, telling it from a PGN.
+pub const SCORE_RECORD_LINE: &str = "score_record\t1";
+
+/// A search's score, from the side that played the book move: centipawns, or a mate in that many
+/// moves, negative when that side is mated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookScore {
+    Cp(i32),
+    Mate(i32),
+}
+
+impl BookScore {
+    pub fn text(self) -> String {
+        match self {
+            BookScore::Cp(cp) => format!("cp {cp}"),
+            BookScore::Mate(moves) => format!("mate {moves}"),
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<BookScore, String> {
+        let bad = || format!("score: {text:?} is neither `cp <n>` nor `mate <n>`");
+        match text.split_once(' ') {
+            Some(("cp", cp)) => cp.parse().map(BookScore::Cp).map_err(|_| bad()),
+            Some(("mate", moves)) => match moves.parse() {
+                Ok(0) | Err(_) => Err(bad()),
+                Ok(moves) => Ok(BookScore::Mate(moves)),
+            },
+            _ => Err(bad()),
+        }
+    }
+}
+
+/// One score task's result: its identity (chore, session, seq, as a game's tags carry them), its
+/// entry's three tags back, the score from the side that played the move, the depth searched, the
+/// nodes, and what the smithy checks before taking it: the commit of the arena that searched it, and
+/// that arena's `bench` node count with the same player (`fattorini::bench::bench_with`, one thread,
+/// a fresh table each), identical on every machine whose search is the smithy's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreRecord {
+    pub chore: String,
+    pub session: String,
+    pub seq: u64,
+    pub parent: String,
+    pub book_move: u16,
+    pub fen: String,
+    pub score: BookScore,
+    pub depth: u32,
+    pub nodes: u64,
+    pub commit: String,
+    pub bench_nodes: u64,
+}
+
+impl ScoreRecord {
+    pub fn text(&self) -> String {
+        format!(
+            "{SCORE_RECORD_LINE}\n{CHORE_TAG}\t{}\n{SESSION_TAG}\t{}\n{SEQ_TAG}\t{}\n{SCORE_PARENT_TAG}\t{}\n{SCORE_MOVE_TAG}\t{}\n\
+             {SCORE_FEN_TAG}\t{}\nscore\t{}\ndepth\t{}\nnodes\t{}\ncommit\t{}\nbench_nodes\t{}\n",
+            self.chore,
+            self.session,
+            self.seq,
+            self.parent,
+            self.book_move,
+            self.fen,
+            self.score.text(),
+            self.depth,
+            self.nodes,
+            self.commit,
+            self.bench_nodes
+        )
+    }
+
+    /// The inverse of `text`; `None` when `text` is no score record at all (a PGN), an error when it
+    /// is one, malformed.
+    pub fn parse(text: &str) -> Option<Result<ScoreRecord, String>> {
+        let rest = text.strip_prefix(SCORE_RECORD_LINE)?;
+        let map = fields(rest);
+        let what = "score record";
+        Some((|| {
+            Ok(ScoreRecord {
+                chore: field(&map, CHORE_TAG, what)?,
+                session: field(&map, SESSION_TAG, what)?,
+                seq: field(&map, SEQ_TAG, what)?,
+                parent: field(&map, SCORE_PARENT_TAG, what)?,
+                book_move: field(&map, SCORE_MOVE_TAG, what)?,
+                fen: field(&map, SCORE_FEN_TAG, what)?,
+                score: BookScore::parse(map.get("score").ok_or(format!("{what}: no score line"))?)?,
+                depth: field(&map, "depth", what)?,
+                nodes: field(&map, "nodes", what)?,
+                commit: field(&map, "commit", what)?,
+                bench_nodes: field(&map, "bench_nodes", what)?,
+            })
+        })())
+    }
+}
+
+/// How each move is searched: to a fixed depth, or under a clock in seconds as arena's controls spell
+/// it, `base+inc`, `moves/base` or `moves/base+inc`; the clock's text is checked by the arena alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Limit {
     Depth(u32),
@@ -372,43 +495,66 @@ impl Limit {
         match text.split_once(' ') {
             Some(("depth", depth)) => depth.parse().map(Limit::Depth).map_err(|_| format!("limit: {depth:?} is not a depth")),
             Some(("clock", clock)) if !clock.is_empty() && !clock.contains(char::is_whitespace) => Ok(Limit::Clock(clock.to_string())),
-            _ => Err(format!("limit: {text:?} is neither `depth <d>` nor `clock <base+inc>`")),
+            _ => Err(format!("limit: {text:?} is neither `depth <d>` nor `clock <clock>`")),
         }
     }
 }
 
+/// The time managements a chore could name during the duels of 2026-11: read and dropped.
+const RETIRED_TIME_MANAGEMENTS: [&str; 3] = ["Classic", "Split", "Reckless"];
+
 /// A player of a chore: a network by its file's path below the store (the `HelloReply`'s), `data/...`
-/// as the mirrored tree names it, one exact file, or `PESTO`; and the search parameters it plays with, `None` for its own (a network's tuning, or the defaults). The smithy
-/// writes a tuned player's values in full, so an arena reads no file for them.
+/// as the mirrored tree names it, one exact file, or `PESTO`; the search parameters it plays with,
+/// `None` for its own (a network's tuning, or the defaults); and its time parameters, `None` for the
+/// defaults. The smithy writes a tuned player's values in full, so an arena reads no file for them:
+/// the search's as `name=value`, the time's after them on the same list as `tm.name=value`, all 22
+/// or none. An arena a build behind refuses a `tm.` key as an unknown parameter, so a forgotten
+/// update fails the chore rather than playing the default clock unnoticed. A third field, the time
+/// management of the duels of 2026-11 (`RETIRED_TIME_MANAGEMENTS`), is no longer written; read back
+/// it is ignored, so a chore of a smithy one build behind still parses, and any other third field is
+/// refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Player {
     pub network: String,
     pub parameters: Option<SearchParameters>,
+    pub time: Option<TimeParameters>,
 }
+
+/// The prefix of a time parameter's key in a player's text.
+const TIME_KEY_PREFIX: &str = "tm.";
 
 impl Player {
     pub fn text(&self) -> String {
-        let parameters = match &self.parameters {
-            None => "own".to_string(),
-            Some(parameters) => {
-                SearchParameters::NAMES.iter().zip(parameters.values()).map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join(",")
-            }
+        let mut pairs: Vec<String> = match &self.parameters {
+            None => vec!["own".to_string()],
+            Some(parameters) => SearchParameters::NAMES.iter().zip(parameters.values()).map(|(name, value)| format!("{name}={value}")).collect(),
         };
-        format!("{}\t{parameters}", self.network)
+        if let Some(time) = &self.time {
+            pairs.extend(TimeParameters::NAMES.iter().zip(time.values()).map(|(name, value)| format!("{TIME_KEY_PREFIX}{name}={value}")));
+        }
+        format!("{}\t{}", self.network, pairs.join(","))
     }
 
     pub fn parse(text: &str) -> Result<Player, String> {
-        let (network, parameters) = text.split_once('\t').ok_or(format!("player: {text:?} has no parameters"))?;
+        let (network, rest) = text.split_once('\t').ok_or(format!("player: {text:?} has no parameters"))?;
         if network.is_empty() {
             return Err("player: no network".to_string());
         }
-        let parameters = if parameters == "own" {
-            None
-        } else {
-            let lines: Vec<String> = parameters.split(',').map(|pair| pair.replacen('=', "\t", 1)).collect();
-            Some(SearchParameters::parse_file_text("player", &lines.join("\n"))?)
+        let parameters = match rest.split_once('\t') {
+            None => rest,
+            Some((parameters, management)) if RETIRED_TIME_MANAGEMENTS.iter().any(|retired| retired.eq_ignore_ascii_case(management)) => parameters,
+            Some((_, management)) => return Err(format!("player: {management:?} is no time management of the duels")),
         };
-        Ok(Player { network: network.to_string(), parameters })
+        let (time_pairs, search_pairs): (Vec<&str>, Vec<&str>) = parameters.split(',').partition(|pair| pair.starts_with(TIME_KEY_PREFIX));        let lines = |pairs: &[&str]| -> String {
+            pairs.iter().map(|pair| pair.trim_start_matches(TIME_KEY_PREFIX).replacen('=', "\t", 1)).collect::<Vec<_>>().join("\n")
+        };
+        let time = if time_pairs.is_empty() { None } else { Some(TimeParameters::parse_file_text("player", &format!("{}\n{}", crate::search::UNITS_LINE, lines(&time_pairs)))?) };
+        let parameters = match search_pairs.as_slice() {
+            ["own"] => None,
+            // The values the search uses, in the network's unit, as both ends of one build send them.
+            _ => Some(SearchParameters::parse_file_text("player", &format!("{}\n{}", crate::search::UNITS_LINE, lines(&search_pairs)))?),
+        };
+        Ok(Player { network: network.to_string(), parameters, time })
     }
 }
 
@@ -461,7 +607,8 @@ impl Chore {
             "pair" => TaskKind::Pair,
             "tournament" => TaskKind::Tournament,
             "spsa" => TaskKind::Spsa,
-            other => return Err(format!("chore: kind {other:?} is none of self, pair, tournament and spsa")),
+            "score" => TaskKind::Score,
+            other => return Err(format!("chore: kind {other:?} is none of self, pair, tournament, spsa and score")),
         };
         let reference_nps = match map.get("reference") {
             None => None,
@@ -562,24 +709,30 @@ mod tests {
         let how = "`machines: [<name>, ...]`";
         let missing = fixture("missing", None);
         assert!(machines(&missing).unwrap_err().contains(how));
-        let listed = fixture("listed", Some("machines: [beta, alpha, gamma]\n"));
-        let expected = Machines { machines: vec!["beta".to_string(), "alpha".to_string(), "gamma".to_string()] };
+        let listed = fixture("listed", Some("machines: [beta, alpha, gamma]\nrouter: 0a-bc-00-12-ef-ff\n"));
+        let expected = Machines {
+            machines: vec!["beta".to_string(), "alpha".to_string(), "gamma".to_string()],
+            router: "0a-bc-00-12-ef-ff".to_string(),
+        };
         assert_eq!(machines(&listed).as_ref(), Ok(&expected));
         assert_eq!((expected.rank("beta"), expected.rank("gamma"), expected.rank("delta")), (Some(0), Some(2), None));
         std::fs::remove_file(&listed).ok();
         for (name, contents) in [
-            ("bad-name", "machines: [Beta-1]\n"),
+            ("bad-name", "machines: [Beta-1]\nrouter: 0a-bc-00-12-ef-ff\n"),
             ("old-shape", "smithy: beta\narenas: [beta]\n"),
             ("old-arenas", "arenas: [beta]\n"),
-            ("unknown-key", "machines: [beta]\nport: 1\n"),
-            ("none", "machines: []\n"),
+            ("unknown-key", "machines: [beta]\nrouter: 0a-bc-00-12-ef-ff\nport: 1\n"),
+            ("none", "machines: []\nrouter: 0a-bc-00-12-ef-ff\n"),
+            ("no-router", "machines: [beta]\n"),
+            ("placeholder-router", "machines: [beta]\nrouter: 00-00-00-00-00-00\n"),
+            ("bad-router", "machines: [beta]\nrouter: home\n"),
             ("empty", ""),
         ] {
             let path = fixture(name, Some(contents));
             assert!(machines(&path).unwrap_err().contains(how), "{contents:?}");
             std::fs::remove_file(&path).ok();
         }
-        let twice = fixture("twice", Some("machines: [gamma, gamma]\n"));
+        let twice = fixture("twice", Some("machines: [gamma, gamma]\nrouter: 0a-bc-00-12-ef-ff\n"));
         assert!(machines(&twice).unwrap_err().contains("gamma twice"));
         std::fs::remove_file(&twice).ok();
     }
@@ -637,8 +790,9 @@ mod tests {
 
     #[test]
     fn every_chore_reads_back() {
-        let own = |network: &str| Player { network: network.to_string(), parameters: None };
+        let own = |network: &str| Player { network: network.to_string(), parameters: None, time: None };
         let tuned = SearchParameters { razoring_margin: -7, ..SearchParameters::DEFAULT };
+        let clock = TimeParameters { soft_max: 0.0612345, changes_b: 0.3, ..TimeParameters::DEFAULT };
         let chores = [
             Chore {
                 id: "c000001".to_string(),
@@ -656,7 +810,10 @@ mod tests {
                 reference_nps: Some(1_234_567.5),
                 entries: vec![
                     Entry {
-                        players: vec![Player { network: "aa".to_string(), parameters: Some(tuned) }, own("bb")],
+                        players: vec![
+                            Player { network: "aa".to_string(), parameters: Some(tuned), time: None },
+                            own("bb"),
+                        ],
                         count: 1,
                         tags: vec![("K".to_string(), "17".to_string())],
                     },
@@ -681,7 +838,10 @@ mod tests {
                 adjudicate: true,
                 reference_nps: None,
                 entries: vec![Entry {
-                    players: vec![Player { network: "aa".to_string(), parameters: Some(tuned) }, own("aa")],
+                    players: vec![
+                        Player { network: "aa".to_string(), parameters: Some(tuned), time: Some(clock) },
+                        Player { network: "aa".to_string(), parameters: None, time: Some(TimeParameters::DEFAULT) },
+                    ],
                     count: 1,
                     tags: vec![("K".to_string(), "3".to_string())],
                 }],
@@ -694,6 +854,57 @@ mod tests {
     }
 
     #[test]
+    fn a_score_chore_and_its_record_read_back() {
+        let chore = Chore {
+            id: "c000005".to_string(),
+            kind: TaskKind::Score,
+            limit: Limit::Depth(20),
+            adjudicate: false,
+            reference_nps: None,
+            entries: vec![Entry {
+                players: vec![Player { network: "aa".to_string(), parameters: None, time: None }],
+                count: 1,
+                tags: vec![
+                    (SCORE_PARENT_TAG.to_string(), "463b96181691fc9c".to_string()),
+                    (SCORE_MOVE_TAG.to_string(), "796".to_string()),
+                    (SCORE_FEN_TAG.to_string(), "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1".to_string()),
+                ],
+            }],
+        };
+        assert_eq!(Chore::parse(&chore.text()), Ok(chore));
+        let mut record = ScoreRecord {
+            chore: "c000005".to_string(),
+            session: "alpha-1".to_string(),
+            seq: 7,
+            parent: "463b96181691fc9c".to_string(),
+            book_move: 796,
+            fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1".to_string(),
+            score: BookScore::Cp(-23),
+            depth: 20,
+            nodes: 1_234_567,
+            commit: "abc".to_string(),
+            bench_nodes: 2_345_678,
+        };
+        assert_eq!(ScoreRecord::parse(&record.text()), Some(Ok(record.clone())));
+        record.score = BookScore::Mate(-3);
+        assert_eq!(ScoreRecord::parse(&record.text()), Some(Ok(record.clone())));
+        assert_eq!(ScoreRecord::parse("[Event \"e\"]\n"), None, "a PGN is no score record");
+        assert!(ScoreRecord::parse(&format!("{SCORE_RECORD_LINE}\nChore\tc1\n")).unwrap().is_err());
+        for bad in ["cp", "cp x", "mate 0", "pawns 3", ""] {
+            assert!(BookScore::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_retired_time_management_field_is_read_and_ignored() {
+        let player = Player { network: "aa".to_string(), parameters: None, time: None };
+        assert_eq!(player.text(), "aa\town");
+        assert_eq!(Player::parse("aa\town"), Ok(player.clone()));
+        assert_eq!(Player::parse("aa\town\tReckless"), Ok(player.clone()), "a chore of the duels' builds");
+        assert_eq!(Player::parse("aa\town\tSplit"), Ok(player));
+    }
+
+    #[test]
     fn a_malformed_chore_is_refused() {
         let head = "chore\tc1\nkind\tpair\nlimit\tdepth 9\n";
         assert!(Chore::parse(&format!("{head}entry\t1\nplayer\taa\town\n")).is_err(), "a pair of one player");
@@ -701,6 +912,9 @@ mod tests {
         assert!(Chore::parse("chore\tc1\nkind\tself\nlimit\tnodes 9\n").is_err());
         assert!(parse_entries("player\taa\town\n").is_err(), "a player before any entry");
         assert!(parse_entries("entry\t1\nplayer\taa\trazoring_margin=1\n").is_err(), "parameters are all given, or none");
+        assert!(parse_entries("entry\t1\nplayer\taa\town\tSlow\n").is_err(), "no time management of the duels");
+        assert!(parse_entries("entry\t1\nplayer\taa\town,tm.soft_max=0.05\n").is_err(), "time parameters are all given, or none");
+        assert!(parse_entries("entry\t1\nplayer\taa\town,tm.inc_fraction=0.75\n").is_err(), "a hand-picked constant is no time parameter");
         assert!(parse_entries("entry\t1\ntag\tK\ta\"b\n").is_err(), "a value no PGN tag can hold");
     }
 }

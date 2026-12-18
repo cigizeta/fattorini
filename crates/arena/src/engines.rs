@@ -1,14 +1,14 @@
 //! `data/engines.yaml`: the engine registry, each external engine named once with the path to its
 //! executable and the UCI options to set on it, as cutechess keeps its `engines.json`. The players
-//! of `match`, `sprt`, `duel` take every external engine from it (`match_player::Engines`), and a
-//! tournament `config.yaml`'s `participants` resolve against it. Lives under `data/`, not
+//! of `match`, `sprt`, `duel` take every external engine from it (`match_player::Engines`). Lives
+//! under `data/`, not
 //! `configs/`: a binary path is the machine's own business, so each developer writes the file by
 //! hand from the committed `examples/engines.yaml`.
 
 use std::collections::HashMap;
 
-use fattorini::nnue::Tuning;
-use fattorini::search::SearchParameters;
+use fattorini::network::tuning::Tuning;
+use fattorini::search::{SearchParameters, TimeParameters};
 use serde::Deserialize;
 
 /// The registry's one place, per machine and gitignored.
@@ -44,12 +44,17 @@ pub struct EngineEntry {
     pub net: Option<String>,
     #[serde(default)]
     pub options: HashMap<String, serde_yaml::Value>,
-    /// A Fattorini player's search parameters from its name's suffix, `@untuned` or `@tuned`: an
-    /// in-process player searches with them, a UCI one has them embedded in its build
-    /// (`match_player::build_uci_player`). `None` plays the player's own tuning (`tuning`), as a
-    /// player built from paths does (the gate's); always `None` for an external engine.
+    /// A Fattorini player's search parameters from its name's suffix (`@untuned`, `@search-tuned`,
+    /// `@search-time-tuned`): an in-process player searches with them, a UCI one has them embedded in
+    /// its build (`match_player::build_uci_player`). `None` plays the player's own tuning
+    /// (`tuning`), as a player built from paths does (the gate's); always `None` for an external
+    /// engine.
     #[serde(skip)]
     pub parameters: Option<SearchParameters>,
+    /// A Fattorini player's time parameters from its suffix, `@search-time-tuned`'s alone; `None`
+    /// plays the defaults. Played or embedded as `parameters` are.
+    #[serde(skip)]
+    pub time: Option<TimeParameters>,
 }
 
 pub use fattorini::pipeline::players::pesto_parameters;
@@ -80,18 +85,18 @@ impl EngineEntry {
     }
 
     /// The tuning this in-process player plays when its name has no suffix: a network's files beside
-    /// it (`nnue::read_tuning_beside`), pesto's `players::PESTO_TUNING_DIR`. `Untuned` for a UCI
+    /// it (`tuning::read_tuning_beside`), pesto's `players::PESTO_TUNING_DIR`. `Untuned` for a UCI
     /// player, whose search is its own business.
     pub fn own_tuning(&self) -> Result<Tuning, String> {
         match (self.kind, &self.net) {
-            (EngineKind::Network, Some(net)) => fattorini::nnue::read_tuning_beside(net),
+            (EngineKind::Network, Some(net)) => fattorini::network::tuning::read_tuning_beside(net),
             (EngineKind::Builtin, _) => Ok(pesto_parameters()?.map_or(Tuning::Untuned, Tuning::Parameters)),
             _ => Ok(Tuning::Untuned),
         }
     }
 
     /// `name` with what this player searches with, for the run's header line: a suffixed name as it
-    /// is, else `@untuned` for an untuned player, ` (parameters.txt)` for a tuned one; a UCI player's
+    /// is, else `@untuned` for an untuned player, ` (search-parameters.txt)` for a tuned one; a UCI player's
     /// name as it is. A malformed file shows as untuned here, and the player's own start reports it.
     pub fn label(&self, name: &str) -> String {
         if name.contains('@') || self.kind == EngineKind::Uci {
@@ -99,7 +104,7 @@ impl EngineEntry {
         }
         match self.own_tuning().unwrap_or(Tuning::Untuned) {
             Tuning::Untuned => format!("{name}@untuned"),
-            Tuning::Parameters(_) => format!("{name} (parameters.txt)"),
+            Tuning::Parameters(_) => format!("{name} (search-parameters.txt)"),
         }
     }
 }
@@ -119,19 +124,8 @@ pub struct EngineRegistry {
 }
 
 impl EngineRegistry {
-    pub fn load(path: &str) -> EngineRegistry {
-        let contents = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("failed to read {path}: {error}"));
-        let file: EngineRegistryFile =
-            serde_yaml::from_str(&contents).unwrap_or_else(|error| panic!("failed to parse {path}: {error}"));
-        for (name, entry) in &file.engines {
-            validate(name, entry, path);
-        }
-        EngineRegistry { entries: file.engines }
-    }
-
-    /// A registry built in memory rather than read from `data/engines.yaml`, validated the same way.
-    /// For the gate, whose two players are derived from a network's generation directory rather than
-    /// registered by hand.
+    /// A run's registry, built in memory from its resolved players (`match_player`), each validated
+    /// as `data/engines.yaml`'s entries are.
     pub fn from_entries(entries: HashMap<String, EngineEntry>, origin: &str) -> EngineRegistry {
         for (name, entry) in &entries {
             validate(name, entry, origin);
@@ -139,10 +133,9 @@ impl EngineRegistry {
         EngineRegistry { entries }
     }
 
-    /// Resolves a bare engine name (as it appears in a tournament `config.yaml`'s
-    /// `participants` list) to its registry entry. Panics on an unregistered name -- a
-    /// tournament referencing an engine `data/engines.yaml` doesn't know about is a config
-    /// error, not something to run around (CLAUDE.md rule 4: assertions, not eyeballing).
+    /// Resolves a player's name to its registry entry. Panics on an unregistered name: every
+    /// player is resolved before the run starts, so a missing one is a bug, not something to run
+    /// around.
     pub fn resolve(&self, name: &str) -> &EngineEntry {
         self
             .entries
@@ -168,7 +161,7 @@ pub fn read_registry(path: &str) -> Result<Option<HashMap<String, EngineEntry>>,
 }
 
 /// Checks one entry's own fields against its `kind`, at load time rather than at the moment the
-/// missing field is first needed -- a tournament that would fail on its first move because an entry
+/// missing field is first needed -- a run that would fail on its first move because an entry
 /// names no binary should fail before any engine is started, and a run that has already played games
 /// should never be able to discover a config error.
 fn validate(name: &str, entry: &EngineEntry, registry_path: &str) {

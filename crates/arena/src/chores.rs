@@ -9,6 +9,8 @@
 //!   first plies, every move scored).
 //! - **Pair:** the chore's two players on one opening with both colours, the challenger White first,
 //!   no adjudication, as the gates play.
+//! - **Score:** no game and no opening drawn: one book move's position searched (`score.rs`), its
+//!   record sent in place of a PGN.
 //!
 //! Every worker plays the chore's tasks back to back and sends each as soon as it ends, as PGN, its
 //! identity in its tags; the smithy's answer to it tops the chore up, stops it or replaces it. When
@@ -30,13 +32,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fattorini::nnue::Network;
+use fattorini::bench::loaded_bench;
+use fattorini::network::engine::Network;
 use lan_http::{self as http, Listener, Reply, Request};
+use fattorini::pipeline::{home, remote};
 use fattorini::pipeline::protocol::{
-    self, parse_entries, task_body, Alive, Chore, Claim, Entry, Hello, HelloReply, Limit, Player, TaskKind, ALIVE_PATH,
-    ARENA_CONTROL_PORT, ARENA_PORT, CHORE_PATH, CHORE_TAG, CLAIM_PATH, HELLO_PATH, LOOPBACK, PESTO, RELEASE_AFTER,
-    RELEASE_PATH, SEQ_TAG, SESSION_TAG, SMITHY_PORT, STATUS_PATH, STOP_PATH, TASK_PATH,
+    self, parse_entries, task_body, Alive, Chore, Claim, Entry, Hello, HelloReply, Limit, Player, ScoreRecord, TaskKind,
+    ALIVE_PATH, ARENA_CONTROL_PORT, ARENA_PORT, CHORE_PATH, CHORE_TAG, CLAIM_PATH, HELLO_PATH, LOOPBACK, MACHINES_PATH, PESTO, RELEASE_AFTER,
+    RELEASE_PATH, SCORE_FEN_TAG, SCORE_MOVE_TAG, SCORE_PARENT_TAG, SEQ_TAG, SESSION_TAG, SMITHY_PORT, STATUS_PATH, STOP_PATH,
+    TASK_PATH,
 };
+use fattorini::search::TimeParameters;
 use fattorini::tablebase::SyzygyTablebase;
 use fattorini::tt::TranspositionTable;
 
@@ -48,7 +54,7 @@ use super::runner::{self, Recording};
 use super::self_play::{play_game_pgn, TT_SIZE_MB};
 use fattorini::pipeline::spsa;
 
-use super::{ctrlc_handler, data_root as arena_data_root, machine, pairing};
+use super::{ctrlc_handler, data_root as arena_data_root, machine, players, score};
 
 const PREFIX: &str = "arena";
 
@@ -97,15 +103,23 @@ pub(crate) fn run(verb: &str, rest: &[String]) {
 fn start() {
     progress::log_events();
     let machine = machine::load(machine::MACHINE_CONFIG_PATH).unwrap_or_else(|message| fail(message));
+    // The home router, from the machines' one copy on Drive: away from it, this arena serves this
+    // machine's smithy alone.
+    let machines = remote::check_mounted()
+        .map_err(|error| error.to_string())
+        .and_then(|_| protocol::machines(&remote::remote_path(MACHINES_PATH)))
+        .unwrap_or_else(|message| fail(message));
+    home::set_router(&machines.router).unwrap_or_else(|message| fail(message));
     // Taken, the port means an arena already runs here: two would share the machine's cores.
     let control = Listener::bind(LOOPBACK, ARENA_CONTROL_PORT).unwrap_or_else(|message| {
         fail(format!("{message}: is an arena already running on this machine? arena status says"))
     });
     // Claimed over the LAN by a smithy on any machine, `127.0.0.1` kept for this machine's own.
     // Without the LAN's, only this machine's smithy can claim it.
-    let mut claim_listeners = vec![Listener::bind(LOOPBACK, ARENA_PORT).unwrap_or_else(|message| fail(message))];
+    // Each with whether it is the LAN's, refused away from the home network.
+    let mut claim_listeners = vec![(Listener::bind(LOOPBACK, ARENA_PORT).unwrap_or_else(|message| fail(message)), false)];
     match Listener::bind(&machine, ARENA_PORT) {
-        Ok(listener) => claim_listeners.push(listener),
+        Ok(listener) => claim_listeners.push((listener, true)),
         Err(message) => log::warn!("{message}: claimed over {LOOPBACK} alone, by a smithy on this machine"),
     }
     let workers = std::thread::available_parallelism().map_or(1, |cores| cores.get());
@@ -117,21 +131,30 @@ fn start() {
         claim: Mutex::new(ClaimState::default()),
         hello,
         book: RandomBook::open(&arena_data_root::book_path()),
-        tablebase: pairing::load_tablebase(),
+        tablebase: players::load_tablebase(),
         networks: Mutex::new(HashMap::new()),
         waiting_for: Mutex::new(HashSet::new()),
         speeds: Mutex::new(HashMap::new()),
+        bench_nodes: Mutex::new(HashMap::new()),
         dealing: Mutex::new(Dealing::default()),
         stop,
+        stop_asked: AtomicBool::new(false),
     });
     let control_done = Arc::new(AtomicBool::new(false));
     let mut threads = vec![{
         let (arena, control_done) = (Arc::clone(&arena), Arc::clone(&control_done));
         std::thread::spawn(move || control.serve(&|request: &Request| answer_control(&arena, request), &control_done))
     }];
-    for listener in claim_listeners {
+    for (listener, lan) in claim_listeners {
         let (arena, control_done) = (Arc::clone(&arena), Arc::clone(&control_done));
-        threads.push(std::thread::spawn(move || listener.serve(&|request: &Request| answer_claim(&arena, request), &control_done)));
+        let answer = move |request: &Request| {
+            // Away from the home network, a smithy there named as one of ours is a stranger.
+            if lan && !home::at_home() {
+                return Reply::error(403, "this arena is away from the home network: its own machine's smithy alone");
+            }
+            answer_claim(&arena, request)
+        };
+        threads.push(std::thread::spawn(move || listener.serve(&answer, &control_done)));
     }
     let result = arena.run();
     control_done.store(true, Ordering::SeqCst);
@@ -149,6 +172,7 @@ fn answer_control(arena: &Arena, request: &Request) -> Reply {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", STATUS_PATH) => Reply::status("OK", arena.status_text().as_bytes()),
         ("POST", STOP_PATH) => {
+            arena.stop_asked.store(true, Ordering::SeqCst);
             arena.stop.store(true, Ordering::SeqCst);
             Reply::status("OK", b"")
         }
@@ -325,8 +349,14 @@ struct Arena {
     waiting_for: Mutex<HashSet<String>>,
     /// This machine's loaded speed with each network a tune has named, by name (`loaded_bench`).
     speeds: Mutex<HashMap<String, f64>>,
+    /// This machine's `bench` node count with each score player, by its text (`score::bench_nodes`),
+    /// sent with every score record so the smithy can tell a different search apart.
+    bench_nodes: Mutex<HashMap<String, u64>>,
     dealing: Mutex<Dealing>,
     stop: Arc<AtomicBool>,
+    /// Set by `arena stop` before `stop`: the stop's last line names its source, `arena stop` or
+    /// a console event, the only other one, so an unexpected stop is never a guess.
+    stop_asked: AtomicBool,
 }
 
 impl Arena {
@@ -447,6 +477,11 @@ impl Arena {
     }
 
     fn post(&self, host: &str, path: &str, token: Option<&str>, body: &[u8]) -> Result<(String, Vec<u8>), String> {
+        // A claim taken at home names its smithy by machine name; away, that name may be a
+        // stranger's, so nothing is sent but to this machine. The claim lapses unpolled meanwhile.
+        if host != LOOPBACK && !home::at_home() {
+            return Err(format!("{host}: not reached, away from the home network"));
+        }
         self.exchange(http::post(&http::url(host, SMITHY_PORT, path), token, body, REQUEST_TIMEOUT))
     }
 
@@ -472,7 +507,13 @@ impl Arena {
         });
         match failure.into_inner().expect("no thread should have poisoned the lock") {
             Some(message) => Err(message),
-            None => Ok("stopped: the tasks in play are never counted; start it again to join again".to_string()),
+            None => {
+                let by = if self.stop_asked.load(Ordering::SeqCst) { "arena stop" } else {
+                    // `ctrlc`'s Windows handler takes every console event alike, not Ctrl+C alone.
+                    "a console event (Ctrl+C, Ctrl+Break, its console closed, a logoff or a shutdown)"
+                };
+                Ok(format!("stopped by {by}: the tasks in play are never counted; start it again to join again"))
+            }
         }
     }
 
@@ -595,10 +636,17 @@ impl Arena {
                     std::thread::sleep(POLL);
                     continue;
                 }
-            let fen = self.book.random_fen(&mut reader, &mut rng);
             let played = match task.kind {
-                TaskKind::SelfPlay => self.game(&task, &fen, &tt, &mut rng),
-                TaskKind::Pair | TaskKind::Tournament | TaskKind::Spsa => self.pair(&task, worker, &fen),
+                // A score searches the position its entry names, never a UHO opening.
+                TaskKind::Score => self.score(&task),
+                TaskKind::SelfPlay => {
+                    let fen = self.book.random_fen(&mut reader, &mut rng);
+                    self.game(&task, &fen, &tt, &mut rng)
+                }
+                TaskKind::Pair | TaskKind::Tournament | TaskKind::Spsa => {
+                    let fen = self.book.random_fen(&mut reader, &mut rng);
+                    self.pair(&task, worker, &fen)
+                }
             };
             tt.clear();
             let pgn = match played {
@@ -666,6 +714,52 @@ impl Arena {
         Ok(Played::Pgn(with_tags(&pgn, &identity(task))))
     }
 
+    /// One book move scored (`score.rs`): its record, sent in place of a PGN.
+    fn score(&self, task: &Task) -> Result<Played, String> {
+        let Limit::Depth(depth) = task.limit else {
+            return Err(format!("chore {}: a score is searched to a depth", task.chore));
+        };
+        let player = &task.players[0];
+        let network = match self.network(&task.store, &player.network)? {
+            Fetched::Ready(network) => network,
+            Fetched::Stopped => return Ok(Played::Stopped),
+            Fetched::Missing => return Ok(Played::Unavailable(player.network.clone())),
+        };
+        let tag = |name: &str| {
+            task.tags.iter().find(|(held, _)| held == name).map(|(_, value)| value.clone()).ok_or(format!("chore {}: a score without its {name} tag", task.chore))
+        };
+        let (parent, book_move, fen) = (tag(SCORE_PARENT_TAG)?, tag(SCORE_MOVE_TAG)?, tag(SCORE_FEN_TAG)?);
+        let book_move: u16 = book_move.parse().map_err(|_| format!("chore {}: book move {book_move:?} is no Polyglot move", task.chore))?;
+        let parameters = score::parameters_of(network.as_deref(), player.parameters);
+        let bench_nodes = {
+            // Held while benching, so the other workers wait and the bench runs on a quiet machine.
+            let mut counts = self.bench_nodes.lock().expect("the lock should not be poisoned");
+            *counts.entry(player.text()).or_insert_with(|| {
+                log::info!("benching {} at depth {}, one thread, for the score's check", player.network, fattorini::bench::BENCH_DEPTH);
+                let nodes = score::bench_nodes(network.as_deref(), parameters);
+                log::info!("bench: {nodes} nodes");
+                nodes
+            })
+        };
+        let Some(scored) = score::score_position(&fen, depth, network.as_deref(), parameters, &self.stop)? else {
+            return Ok(Played::Stopped);
+        };
+        let record = ScoreRecord {
+            chore: task.chore.clone(),
+            session: task.session.clone(),
+            seq: task.seq,
+            parent,
+            book_move,
+            fen,
+            score: scored.score,
+            depth: scored.depth,
+            nodes: scored.nodes,
+            commit: self.hello.commit.clone(),
+            bench_nodes,
+        };
+        Ok(Played::Pgn(record.text()))
+    }
+
     /// One pair, both games' PGN with the task's tags.
     fn pair(&self, task: &Task, worker: usize, fen: &str) -> Result<Played, String> {
         let mut spec = match &task.limit {
@@ -693,8 +787,24 @@ impl Arena {
             tags.push(("TimeControl".to_string(), spec.text.clone()));
         }
         let control: Control = spec.control;
-        let mut challenger_player = InProcessPlayer::new(challenger_network, Arc::clone(&self.tablebase), PAIR_HASH_MB, challenger.parameters);
-        let mut teacher_player = InProcessPlayer::new(teacher_network, Arc::clone(&self.tablebase), PAIR_HASH_MB, teacher.parameters);
+        // A player's time parameters are the chore's, else the defaults in its network's unit: the
+        // smithy writes a tuned set in full, so no file is read here.
+        let challenger_time = challenger.time.unwrap_or_else(|| TimeParameters::untuned_for(challenger_network.as_deref()));
+        let teacher_time = teacher.time.unwrap_or_else(|| TimeParameters::untuned_for(teacher_network.as_deref()));
+        let mut challenger_player = InProcessPlayer::new(
+            challenger_network,
+            Arc::clone(&self.tablebase),
+            PAIR_HASH_MB,
+            challenger.parameters,
+            challenger_time,
+        );
+        let mut teacher_player = InProcessPlayer::new(
+            teacher_network,
+            Arc::clone(&self.tablebase),
+            PAIR_HASH_MB,
+            teacher.parameters,
+            teacher_time,
+        );
         let recording =
             Recording { event_name: "fattorini arena", round: 1, champion_name: &teacher.network, challenger_name: &challenger.network, pgn_path: "" };
         // A tune's games end early by the tablebase, win and draw rules; a round robin's and a gate's never.
@@ -809,15 +919,18 @@ impl Arena {
                 Waited::TimedOut => return Ok(Fetched::Missing),
             }
         }
-        // Held while loading, so two workers never read one network twice.
+        // Loaded without the lock: on Drive a file can be listed before its contents have synced,
+        // and a read blocked on it must not hold up the workers playing networks already loaded.
+        // Two workers may now and then load one network twice; the later copy is dropped.
+        let network = Arc::new(Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?);
+        // The networks of earlier chores go: a run's candidates are many, and each is a few MB.
+        // Read before taking `networks`, so the two locks are never held together.
+        let named: Vec<String> =
+            self.dealing().chore.iter().flat_map(|chore| chore.entries.iter().flat_map(|entry| entry.players.iter().map(|player| player.network.clone()))).collect();
         let mut networks = self.networks.lock().expect("the lock should not be poisoned");
         if let Some(network) = networks.get(name) {
             return Ok(Fetched::Ready(Some(Arc::clone(network))));
         }
-        let network = Arc::new(Network::load(&path).map_err(|error| format!("failed to load network {path}: {error}"))?);
-        // The networks of earlier chores go: a run's candidates are many, and each is a few MB.
-        let named: Vec<String> =
-            self.dealing().chore.iter().flat_map(|chore| chore.entries.iter().flat_map(|entry| entry.players.iter().map(|player| player.network.clone()))).collect();
         networks.retain(|held, _| named.contains(held));
         networks.insert(name.to_string(), Arc::clone(&network));
         Ok(Fetched::Ready(Some(network)))
@@ -826,7 +939,7 @@ impl Arena {
 
 /// What a worker's task came to.
 enum Played {
-    /// Its PGN, to send.
+    /// Its PGN, or a score's record, to send.
     Pgn(String),
     /// Stopped first: nothing to send.
     Stopped,
@@ -878,22 +991,14 @@ pub(crate) fn wait_for(path: &str, timeout: Duration, poll: Duration, stop: &Ato
     }
 }
 
-/// The nodes per second of one search thread on this machine with `network`, loaded: `fattorini bench` on
-/// `threads` threads at once, as the smithy benches its own (its `loaded_bench`), the mean of
-/// the threads.
-fn loaded_bench(network: Option<&Network>, threads: usize) -> f64 {
-    let runs: Vec<(u64, f64)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads).map(|_| scope.spawn(move || fattorini::bench::bench(network))).collect();
-        handles.into_iter().map(|handle| handle.join().expect("a bench thread panicked")).collect()
-    });
-    runs.iter().map(|&(nodes, seconds)| nodes as f64 / seconds.max(1e-9)).sum::<f64>() / runs.len().max(1) as f64
-}
-
 /// Whether this build can play `chore`: a self-play game is played to a depth, with the parameters
 /// its player gives (the smithy's forge gives the defaults), else the network's own.
 fn check(chore: &Chore) -> Result<(), String> {
     if chore.kind == TaskKind::SelfPlay && !matches!(chore.limit, Limit::Depth(_)) {
         return Err(format!("chore {}: self-play under a clock", chore.id));
+    }
+    if chore.kind == TaskKind::Score && !matches!(chore.limit, Limit::Depth(_)) {
+        return Err(format!("chore {}: a score under a clock", chore.id));
     }
     Ok(())
 }
@@ -1036,7 +1141,11 @@ mod tests {
             limit,
             adjudicate: false,
             reference_nps: None,
-            entries: vec![protocol::Entry { players: vec![Player { network: PESTO.to_string(), parameters }], count: 1, tags: Vec::new() }],
+            entries: vec![protocol::Entry {
+                players: vec![Player { network: PESTO.to_string(), parameters, time: None }],
+                count: 1,
+                tags: Vec::new(),
+            }],
         };
         assert!(check(&chore(Limit::Depth(9), None)).is_ok());
         assert!(check(&chore(Limit::Clock("10+0.1".to_string()), None)).is_err());
@@ -1044,7 +1153,7 @@ mod tests {
     }
 
     fn matchup(first: &str, second: &str, count: u32) -> Entry {
-        let own = |network: &str| Player { network: network.to_string(), parameters: None };
+        let own = |network: &str| Player { network: network.to_string(), parameters: None, time: None };
         Entry { players: vec![own(first), own(second)], count, tags: Vec::new() }
     }
 

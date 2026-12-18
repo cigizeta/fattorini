@@ -15,12 +15,12 @@
 //! is trained. Where a run stands is derived from its step count, so a resume lands on the exact
 //! record it stopped before, and nothing beyond the step count is persisted.
 //!
-//! **Records carry no lambda.** A record holds its position and its labels at lambda 0 and lambda 1;
-//! the direct blend is linear between them (`labels::compute_labels_direct`: a decisive score gives
+//! **Records carry no lambda.** A record holds its position and the two ends of its blend, the
+//! teacher's label alone and the result's alone; the direct blend is linear between them (`labels::compute_labels_direct`: a decisive score gives
 //! the same label at both ends, the final position the result at both), so any lambda's label is
-//! computed as a batch loads, and a new grid never invalidates the buckets. Each record also holds
-//! its progress in its game (`cache::Progress`), so a polyline arm's lambda is computed per position
-//! as the batch loads (`polyline::Polyline::at`).
+//! computed as a batch loads, and a new polyline never invalidates the buckets. Each record also
+//! holds its progress in its game (`cache::Progress`), so the polyline's lambda is computed per
+//! position as the batch loads (`polyline::Polyline::at`).
 //!
 //! **The state** is `buckets.tsv` beside the files: the training files scattered, with their positions,
 //! and each bucket's committed bytes and records, written after each batch of `BATCH_POSITIONS`. A
@@ -43,12 +43,10 @@ use fattorini::pipeline::data_root;
 use fattorini::labels::Curve;
 use fattorini::tablebase::SyzygyTablebase;
 
-use fattorini::pipeline::preprocessing_config::ArmLambda;
-
 use super::cache::{self, CacheRecord, Progress};
 use super::polyline::Polyline;
 use super::game_labels::{KEPT, TABLEBASE_LABELS};
-use super::pgn_stream::{splitmix64, PgnStream, StreamFile, StreamOptions};
+use super::pgn_stream::{splitmix64, EndsRecord, PgnStream, StreamFile, StreamOptions};
 use super::train_stream::TrainStream;
 
 /// The bucket files: about 1M records each for a self-play generation of 1B positions or Lc0's
@@ -153,50 +151,41 @@ impl State {
     }
 }
 
-/// One record's bytes: the position (`cache::write_position`), its label at lambda 0 as an `f32`, its
-/// label at lambda 1 as an `i8` (the result, or a decisive score's sign, from the side to move), and
-/// its progress, i then n, as two `u16`.
-fn write_record(out: &mut Vec<u8>, canonical: &CanonicalPosition, at_zero: f32, at_one: f32, progress: Progress) {
+/// One record's bytes: the position (`cache::write_position`), the teacher's label as an `f32`, the
+/// result's as an `i8` (the result, or a decisive score's sign, from the side to move), and its
+/// progress, i then n, as two `u16`.
+fn write_record(out: &mut Vec<u8>, canonical: &CanonicalPosition, teacher: f32, result: f32, progress: Progress) {
     cache::write_position(out, canonical);
-    out.extend_from_slice(&at_zero.to_le_bytes());
-    out.push(at_one.round() as i8 as u8);
+    out.extend_from_slice(&teacher.to_le_bytes());
+    out.push(result.round() as i8 as u8);
     out.extend_from_slice(&progress.i.to_le_bytes());
     out.extend_from_slice(&progress.n.to_le_bytes());
 }
 
-/// The labels of `arms`, in that order: a constant arm's at its lambda, a polyline arm's at
-/// `polyline`'s lambda for the record's progress.
+/// How the buckets' records are labelled: each at the polyline's lambda for its progress through its
+/// game, the blend of its two ends.
 #[derive(Clone)]
 pub(crate) struct Labelling {
-    arms: Vec<ArmLambda>,
-    polyline: Option<Polyline>,
+    polyline: Polyline,
 }
 
 impl Labelling {
-    /// Refused when an arm is the polyline and no polyline is given.
-    pub(crate) fn new(arms: &[ArmLambda], polyline: Option<Polyline>) -> Result<Labelling, String> {
-        if polyline.is_none() && arms.contains(&ArmLambda::Polyline) {
-            return Err("a polyline arm without its polyline".to_string());
-        }
-        Ok(Labelling { arms: arms.to_vec(), polyline })
+    pub(crate) fn new(polyline: Polyline) -> Labelling {
+        Labelling { polyline }
     }
 
-    pub(crate) fn arms(&self) -> &[ArmLambda] {
-        &self.arms
+    pub(crate) fn polyline(&self) -> &Polyline {
+        &self.polyline
     }
 
-    pub(crate) fn polyline(&self) -> Option<&Polyline> {
-        self.polyline.as_ref()
+    /// The lambda of a position at `progress`.
+    pub(crate) fn lambda(&self, progress: Progress) -> f64 {
+        self.polyline.at(usize::from(progress.i), usize::from(progress.n))
     }
 
-    pub(crate) fn lambda(&self, arm: ArmLambda, progress: Progress) -> f64 {
-        match arm {
-            ArmLambda::Constant(lambda) => lambda,
-            ArmLambda::Polyline => {
-                let polyline = self.polyline.as_ref().expect("Labelling::new requires the polyline");
-                polyline.at(usize::from(progress.i), usize::from(progress.n))
-            }
-        }
+    /// The label of a position at `progress`, from its two ends.
+    pub(crate) fn label(&self, teacher: f32, result: f32, progress: Progress) -> f32 {
+        blend(teacher, result, self.lambda(progress))
     }
 }
 
@@ -205,20 +194,19 @@ fn read_records(mut bytes: &[u8], labelling: &Labelling) -> Vec<CacheRecord> {
     let mut records = Vec::new();
     while !bytes.is_empty() {
         let canonical = cache::read_position(&mut bytes);
-        let (at_zero, at_one, progress) = read_tail(&mut bytes);
-        let labels = labelling.arms.iter().map(|&arm| blend(at_zero, at_one, labelling.lambda(arm, progress))).collect();
-        records.push(CacheRecord { canonical, labels, progress });
+        let (teacher, result, progress) = read_tail(&mut bytes);
+        records.push(CacheRecord { canonical, label: labelling.label(teacher, result, progress), progress });
     }
     records
 }
 
-/// What follows a record's position: its label at lambda 0, at lambda 1, and its progress.
+/// What follows a record's position: the teacher's label, the result's, and its progress.
 fn read_tail(bytes: &mut &[u8]) -> (f32, f32, Progress) {
     let (tail, rest) = bytes.split_at(9);
     *bytes = rest;
-    let at_zero = f32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
-    let at_one = f32::from(tail[4] as i8);
-    (at_zero, at_one, Progress { i: u16::from_le_bytes([tail[5], tail[6]]), n: u16::from_le_bytes([tail[7], tail[8]]) })
+    let teacher = f32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
+    let result = f32::from(tail[4] as i8);
+    (teacher, result, Progress { i: u16::from_le_bytes([tail[5], tail[6]]), n: u16::from_le_bytes([tail[7], tail[8]]) })
 }
 
 /// The records `prepare` committed to `dir`.
@@ -226,21 +214,151 @@ pub(crate) fn committed_records(dir: &str) -> Result<u64, String> {
     Ok(State::read(dir)?.ok_or_else(|| format!("{dir} holds no buckets"))?.records())
 }
 
-/// Every record of bucket `bucket` of `dir`, as its labels at lambda 0 and 1, its progress and its
-/// pieces besides the kings: what `polyline` measures.
+/// Every record of bucket `bucket` of `dir`, as the teacher's label, the result's, its progress and
+/// its pieces besides the kings: what `polyline` measures.
 pub(crate) fn for_each_pair(dir: &str, bucket: usize, mut visit: impl FnMut(f32, f32, Progress, usize)) {
     let decompressed = decompressed(dir, bucket);
     let mut bytes = decompressed.as_slice();
     while !bytes.is_empty() {
         let pieces = cache::read_position(&mut bytes).pieces.len();
-        let (at_zero, at_one, progress) = read_tail(&mut bytes);
-        visit(at_zero, at_one, progress, pieces);
+        let (teacher, result, progress) = read_tail(&mut bytes);
+        visit(teacher, result, progress, pieces);
     }
 }
 
-/// The direct blend at `lambda`, from its two ends.
-pub(crate) fn blend(at_zero: f32, at_one: f32, lambda: f64) -> f32 {
-    ((1.0 - lambda) * f64::from(at_zero) + lambda * f64::from(at_one)) as f32
+/// Counts of pieces beside the kings a position can hold: 0 (K vs K) to 30.
+pub(crate) const PIECE_COUNTS: usize = 31;
+
+const PIECE_COUNTS_FILE: &str = "piece-counts.txt";
+
+fn piece_counts_path(dir: &str) -> String {
+    format!("{dir}/{PIECE_COUNTS_FILE}")
+}
+
+/// How many records of a bucket directory hold each count of pieces beside the kings. A transformer
+/// cannot pad, so it trains on batches of one piece count, and these counts give its batches an
+/// epoch. Measured once by a pass over the buckets and kept beside them; a scatter that changes the
+/// buckets deletes the file.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PieceCounts {
+    counts: [u64; PIECE_COUNTS],
+}
+
+impl PieceCounts {
+    /// The records with `pieces` pieces beside the kings.
+    #[cfg(test)]
+    pub(crate) fn of(&self, pieces: usize) -> u64 {
+        self.counts[pieces]
+    }
+
+    /// Every record counted, K vs K included: the buckets' records when the counts are theirs.
+    pub(crate) fn records(&self) -> u64 {
+        self.counts.iter().sum()
+    }
+
+    /// The full batches of `batch_size` an epoch gives when each piece count forms its own batches
+    /// and a count's last, partial batch is dropped. K vs K never trains.
+    pub(crate) fn batches_per_epoch(&self, batch_size: u64) -> u64 {
+        self.counts[1..].iter().map(|&count| count / batch_size).sum()
+    }
+
+    /// One `pieces<TAB>records` line per count, 0 to 30.
+    fn text(&self) -> String {
+        self.counts.iter().enumerate().map(|(pieces, count)| format!("{pieces}\t{count}\n")).collect()
+    }
+
+    fn parse(text: &str) -> Option<PieceCounts> {
+        let mut counts = [0; PIECE_COUNTS];
+        let mut lines = text.lines();
+        for (pieces, count) in counts.iter_mut().enumerate() {
+            let (key, number) = lines.next()?.split_once('\t')?;
+            if key != pieces.to_string() {
+                return None;
+            }
+            *count = number.parse().ok()?;
+        }
+        lines.next().is_none().then_some(PieceCounts { counts })
+    }
+}
+
+/// The piece counts of the buckets `dir`, read by `threads` a bucket at a time, `bar` counting every
+/// record read; `None` when stopped, checked between buckets.
+fn measure_piece_counts(dir: &str, threads: usize, stop: &AtomicBool, bar: &progress::Bar) -> Option<PieceCounts> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let total = std::sync::Mutex::new([0u64; PIECE_COUNTS]);
+    std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, BUCKETS) {
+            scope.spawn(|| {
+                let mut counts = [0u64; PIECE_COUNTS];
+                while !stop.load(Ordering::SeqCst) {
+                    let index = next.fetch_add(1, Ordering::SeqCst);
+                    if index >= BUCKETS {
+                        break;
+                    }
+                    let mut read = 0;
+                    for_each_pair(dir, index, |_, _, _, pieces| {
+                        assert!(pieces < PIECE_COUNTS, "a position with {pieces} pieces beside the kings");
+                        counts[pieces] += 1;
+                        read += 1;
+                    });
+                    bar.inc(read);
+                }
+                let mut total = total.lock().expect("the counts' lock");
+                for (mine, theirs) in total.iter_mut().zip(&counts) {
+                    *mine += theirs;
+                }
+            });
+        }
+    });
+    if stop.load(Ordering::SeqCst) {
+        return None;
+    }
+    Some(PieceCounts { counts: total.into_inner().expect("the counts' lock") })
+}
+
+/// The piece counts kept beside the buckets `dir`, or measured on them and kept there first: once
+/// per scatter. A kept file whose records are not the buckets' is measured again. `None` when
+/// stopped.
+pub(crate) fn ensure_piece_counts(dir: &str, threads: usize, stop: &AtomicBool, say: &dyn Fn(String)) -> Result<Option<PieceCounts>, String> {
+    let path = piece_counts_path(dir);
+    let records = committed_records(dir)?;
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        match PieceCounts::parse(&text) {
+            Some(counts) if counts.records() == records => return Ok(Some(counts)),
+            Some(counts) => {
+                say(format!("{path}: counts {} records, not the buckets' {records}, so it is measured again", counts.records()))
+            }
+            None => say(format!("{path}: unreadable, so it is measured again")),
+        }
+    }
+    say(format!("counting the pieces of the {} positions of {dir}", progress::grouped(records)));
+    let bar = progress::resumed(0, records, progress::Unit::Count("positions"), "counting pieces");
+    let measured = measure_piece_counts(dir, threads, stop, &bar);
+    bar.finish();
+    let Some(counts) = measured else {
+        return Ok(None);
+    };
+    let partial = format!("{path}.partial");
+    std::fs::write(&partial, counts.text()).map_err(|error| format!("{partial}: {error}"))?;
+    std::fs::rename(&partial, &path).map_err(|error| format!("{path}: {error}"))?;
+    Ok(Some(counts))
+}
+
+/// The direct blend at `lambda`, from its two ends, the teacher's label and the result's: lambda is
+/// the teacher's weight, as Stockfish's (`labels::compute_labels_direct`).
+pub(crate) fn blend(teacher: f32, result: f32, lambda: f64) -> f32 {
+    (lambda * f64::from(teacher) + (1.0 - lambda) * f64::from(result)) as f32
+}
+
+/// `files` scattered into `dir` without the tables, which a test machine may lack, through Lc0's
+/// frozen curve as the tests' fixtures are written: for other modules' tests. The records scattered.
+#[cfg(test)]
+pub(crate) fn prepare_for_tests(dir: &str, files: &[StreamFile], threads: usize) -> u64 {
+    let curve = Curve::Atan(fattorini::labels::LC0_FILES);
+    match prepare_in_batches(dir, files, threads, &AtomicBool::new(false), None, &|_| {}, BATCH_POSITIONS, None, curve) {
+        Ok(Prepared::Done(records)) => records,
+        other => panic!("{dir}: the fixture's scatter ended {other:?}"),
+    }
 }
 
 /// How a prepare ended.
@@ -339,6 +457,12 @@ fn prepare_in_batches(
     if new.is_empty() {
         return Ok(Prepared::Done(state.records()));
     }
+    // The buckets are about to change, so the piece counts measured on them no longer hold.
+    let counts_path = piece_counts_path(dir);
+    match std::fs::remove_file(&counts_path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(format!("{counts_path}: {error}")),
+        _ => {}
+    }
     let positions: u64 = new.iter().map(|file| file.positions).sum();
     let batches = batches(&new, batch_positions);
     say(format!(
@@ -366,7 +490,6 @@ fn prepare_in_batches(
             return Ok(Prepared::Stopped);
         }
         let options = StreamOptions {
-            lambdas: vec![0.0, 1.0],
             threads,
             open_files: OPEN_FILES.max(threads),
             keep_probability: 1.0,
@@ -426,8 +549,8 @@ struct BucketWriter {
 }
 
 impl BucketWriter {
-    fn push(&mut self, record: &CacheRecord) -> Result<(), String> {
-        write_record(&mut self.pending, &record.canonical, record.labels[0], record.labels[1], record.progress);
+    fn push(&mut self, record: &EndsRecord) -> Result<(), String> {
+        write_record(&mut self.pending, &record.canonical, record.teacher, record.result, record.progress);
         self.committed.records += 1;
         if self.pending.len() >= FLUSH_BYTES {
             self.flush()?;
@@ -532,22 +655,23 @@ impl BucketStream {
         });
         Ok(BucketStream { receiver: Some(receiver), loader: Some(loader), current: Vec::new().into_iter() })
     }
+
+    /// The next record, running on into the next bucket and the next epoch.
+    pub fn next_record(&mut self) -> CacheRecord {
+        loop {
+            if let Some(record) = self.current.next() {
+                return record;
+            }
+            let next = self.receiver.as_ref().expect("a live stream holds its receiver").recv();
+            self.current = next.expect("the bucket loader stopped: its panic is above").into_iter();
+        }
+    }
 }
 
 impl TrainStream for BucketStream {
     /// Never short: the epochs never end, and a batch runs on into the next bucket.
     fn next_batch(&mut self, batch_size: usize) -> Vec<CacheRecord> {
-        let mut batch = Vec::with_capacity(batch_size);
-        while batch.len() < batch_size {
-            match self.current.next() {
-                Some(record) => batch.push(record),
-                None => {
-                    let next = self.receiver.as_ref().expect("a live stream holds its receiver").recv();
-                    self.current = next.expect("the bucket loader stopped: its panic is above").into_iter();
-                }
-            }
-        }
-        batch
+        (0..batch_size).map(|_| self.next_record()).collect()
     }
 
     /// Deliberately empty: the position is derived from the step count.
@@ -569,6 +693,7 @@ impl Drop for BucketStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game_labels::{self_play_game_kept, self_play_game_labels, SelfPlaySegmentReader};
     use fattorini::labels::{LC0_FILES, LOGISTIC};
 
     /// Lc0's corpus as the tests' fixtures are written: through the frozen curve.
@@ -608,36 +733,50 @@ mod tests {
         prepare_in_batches(dir, files, threads, stop, None, say, BATCH_POSITIONS, None, LC0_CURVE)
     }
 
-    /// `dir`'s buckets labelled at constant `lambdas`, as the grid opens them.
-    fn open(dir: &str, lambdas: &[f64], emitted: u64) -> BucketStream {
-        let arms: Vec<ArmLambda> = lambdas.iter().map(|&lambda| ArmLambda::Constant(lambda)).collect();
-        BucketStream::open(dir, Labelling::new(&arms, None).unwrap(), emitted).unwrap()
+    /// `dir`'s buckets labelled at one `lambda` for every position: a flat polyline.
+    fn open(dir: &str, lambda: f64, emitted: u64) -> BucketStream {
+        BucketStream::open(dir, Labelling::new(Polyline::new([lambda; crate::polyline::BUCKETS])), emitted).unwrap()
     }
 
-    /// A record as a comparable key: its position's bytes and its labels' bits.
-    fn key(record: &CacheRecord) -> (Vec<u8>, Vec<u32>) {
+    /// A record as a comparable key: its position's bytes and its label's bits.
+    fn key(record: &CacheRecord) -> (Vec<u8>, u32) {
         let mut bytes = Vec::new();
         cache::write_position(&mut bytes, &record.canonical);
-        (bytes, record.labels.iter().map(|label| label.to_bits()).collect())
+        (bytes, record.label.to_bits())
     }
 
-    fn sorted(records: &[CacheRecord]) -> Vec<(Vec<u8>, Vec<u32>)> {
+    fn sorted(records: &[CacheRecord]) -> Vec<(Vec<u8>, u32)> {
         let mut keys: Vec<_> = records.iter().map(key).collect();
         keys.sort();
         keys
     }
 
-    /// Every searched record of `files` at `lambdas`, as the stream that read them for training
-    /// labelled them.
-    fn direct(files: &[StreamFile], lambdas: &[f64]) -> Vec<CacheRecord> {
-        let options =
-            StreamOptions { lambdas: lambdas.to_vec(), threads: 1, open_files: 1, keep_probability: 1.0, seed: 1, tablebase: None, curve: LC0_CURVE, stop: None };
-        let mut stream = PgnStream::start(files.to_vec(), options);
+    /// Every searched record of `files` labelled directly at `lambda` (`self_play_game_labels`), not
+    /// by a blend of the two ends: what a bucket's blend must equal.
+    fn direct(files: &[StreamFile], lambda: f64) -> Vec<CacheRecord> {
         let mut records = Vec::new();
-        while let Some(record) = stream.next() {
-            records.push(record);
+        for file in files {
+            let mut reader = SelfPlaySegmentReader::open(&file.path);
+            while let Some((game_index, collected)) = reader.next_game(&file.path) {
+                let (positions, keeps) = self_play_game_kept(&collected, game_index);
+                let labels = self_play_game_labels(&collected, lambda, game_index, &LC0_CURVE);
+                let n = collected.scores_pawns().len() as u16;
+                for (ply, canonical) in positions.into_iter().enumerate() {
+                    if keeps[ply] {
+                        records.push(CacheRecord { canonical, label: labels[ply], progress: Progress { i: ply as u16, n } });
+                    }
+                }
+            }
         }
         records
+    }
+
+    /// Records as comparable keys, their labels rounded to five decimals: a blend of the two ends
+    /// equals the direct label within an f32.
+    fn rounded(records: &[CacheRecord]) -> Vec<(Vec<u8>, i64)> {
+        let mut keys: Vec<_> = records.iter().map(|record| (key(record).0, (f64::from(record.label) * 1e5).round() as i64)).collect();
+        keys.sort();
+        keys
     }
 
     #[test]
@@ -646,20 +785,12 @@ mod tests {
         let files = training_set(&dir,&[3, 5]);
         let buckets = format!("{dir}/buckets");
         assert_eq!(prepare(&buckets, &files, 2, &AtomicBool::new(false), &quiet), Ok(Prepared::Done(40)));
-        let lambdas = [0.0, 0.3, 0.7, 1.0];
-        let mut stream = open(&buckets, &lambdas, 0);
+        // The blend at load, from its two ends, is the direct blend, within an f32, at every lambda.
+        for lambda in [0.0, 0.3, 0.7, 1.0] {
+            assert_eq!(rounded(&open(&buckets, lambda, 0).next_batch(40)), rounded(&direct(&files, lambda)), "lambda {lambda}");
+        }
+        let mut stream = open(&buckets, 0.3, 0);
         let epoch = stream.next_batch(40);
-        // The blend at load, from its two ends, is the blend the PGN stream computes, within an f32.
-        let expected = direct(&files, &lambdas);
-        let round = |records: &[CacheRecord]| -> Vec<(Vec<u8>, Vec<i64>)> {
-            let mut keys: Vec<_> = records
-                .iter()
-                .map(|record| (key(record).0, record.labels.iter().map(|&label| (f64::from(label) * 1e5).round() as i64).collect()))
-                .collect();
-            keys.sort();
-            keys
-        };
-        assert_eq!(round(&epoch), round(&expected));
         let second = stream.next_batch(40);
         assert_eq!(sorted(&second), sorted(&epoch), "the next epoch holds the same records");
         assert_ne!(second.iter().map(key).collect::<Vec<_>>(), epoch.iter().map(key).collect::<Vec<_>>(), "in another order");
@@ -672,11 +803,26 @@ mod tests {
         let files = training_set(&dir,&[4, 4]);
         let buckets = format!("{dir}/buckets");
         prepare(&buckets, &files, 2, &AtomicBool::new(false), &quiet).unwrap();
-        let mut whole = open(&buckets, &[0.5], 0);
+        let mut whole = open(&buckets, 0.5, 0);
         let run: Vec<_> = whole.next_batch(150).iter().map(key).collect();
         // 40 an epoch: 50 is 10 into the second.
-        let mut resumed = open(&buckets, &[0.5], 50);
+        let mut resumed = open(&buckets, 0.5, 50);
         assert_eq!(resumed.next_batch(100).iter().map(key).collect::<Vec<_>>(), run[50..]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn records_read_one_at_a_time_are_the_batches_records_in_order() {
+        let dir = scratch("one-at-a-time");
+        let files = training_set(&dir, &[3, 5]);
+        let buckets = format!("{dir}/buckets");
+        prepare(&buckets, &files, 2, &AtomicBool::new(false), &quiet).unwrap();
+        let mut batched = open(&buckets, 0.5, 7);
+        let mut single = open(&buckets, 0.5, 7);
+        // 100 records from 7 in: past the end of the first epoch and into the third.
+        let batches: Vec<_> = (0..10).flat_map(|_| batched.next_batch(10)).map(|record| key(&record)).collect();
+        let records: Vec<_> = (0..100).map(|_| key(&single.next_record())).collect();
+        assert_eq!(records, batches);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -689,8 +835,8 @@ mod tests {
         assert_eq!(prepare(&buckets, &files[..2], 1, &never, &quiet), Ok(Prepared::Done(25)));
         assert_eq!(prepare(&buckets, &files[..2], 1, &never, &quiet), Ok(Prepared::Done(25)), "nothing new");
         assert_eq!(prepare(&buckets, &files, 1, &never, &quiet), Ok(Prepared::Done(30)), "the third file appended");
-        let epoch = open(&buckets, &[1.0], 0).next_batch(30);
-        assert_eq!(sorted(&epoch), sorted(&direct(&files, &[1.0])));
+        let epoch = open(&buckets, 1.0, 0).next_batch(30);
+        assert_eq!(rounded(&epoch), rounded(&direct(&files, 1.0)));
         assert_eq!(prepare(&buckets, &files[1..], 1, &never, &quiet), Ok(Prepared::Done(20)), "a file gone: again");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -733,8 +879,8 @@ mod tests {
         // Bytes past the committed length, as a scatter cut short leaves them, are cut away.
         std::fs::OpenOptions::new().append(true).open(bucket_path(&buckets, 0)).unwrap().write_all(b"torn frame").unwrap();
         assert_eq!(prepare(&buckets, &files, 1, &AtomicBool::new(false), &quiet), Ok(Prepared::Done(20)));
-        let epoch = open(&buckets, &[1.0], 0).next_batch(20);
-        assert_eq!(sorted(&epoch), sorted(&direct(&files, &[1.0])));
+        let epoch = open(&buckets, 1.0, 0).next_batch(20);
+        assert_eq!(rounded(&epoch), rounded(&direct(&files, 1.0)));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -768,8 +914,8 @@ mod tests {
         let record = |message: String| said.borrow_mut().push(message);
         assert_eq!(prepare_in_batches(&buckets, &files, 1, &AtomicBool::new(false), None, &record, 1, None, LC0_CURVE), Ok(Prepared::Done(30)));
         assert!(said.borrow()[0].contains("in 2 batches"), "{:?}", said.borrow());
-        let epoch = open(&buckets, &[1.0], 0).next_batch(30);
-        assert_eq!(sorted(&epoch), sorted(&direct(&files, &[1.0])));
+        let epoch = open(&buckets, 1.0, 0).next_batch(30);
+        assert_eq!(rounded(&epoch), rounded(&direct(&files, 1.0)));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -781,7 +927,7 @@ mod tests {
         let (one, many) = (format!("{dir}/one"), format!("{dir}/many"));
         assert_eq!(prepare(&one, &files, 2, &never, &quiet), Ok(Prepared::Done(30)));
         assert_eq!(prepare_in_batches(&many, &files, 2, &never, None, &quiet, 1, None, LC0_CURVE), Ok(Prepared::Done(30)));
-        let epoch = |dir: &str| sorted(&open(dir, &[0.5], 0).next_batch(30));
+        let epoch = |dir: &str| sorted(&open(dir, 0.5, 0).next_batch(30));
         assert_eq!(epoch(&many), epoch(&one));
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -809,31 +955,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A polyline arm is labelled per position at the polyline's lambda for its own progress, the
-    /// constant arm beside it as the grid labels it, and every record keeps its progress.
+    /// Each position is labelled at the polyline's lambda for its own progress, and every record keeps
+    /// its progress.
     #[test]
-    fn a_polyline_arm_blends_each_position_at_its_own_lambda() {
+    fn the_polyline_blends_each_position_at_its_own_lambda() {
         let dir = scratch("polyline");
         let files = training_set(&dir, &[2, 3]);
         let buckets = format!("{dir}/buckets");
         assert_eq!(prepare(&buckets, &files, 2, &AtomicBool::new(false), &quiet), Ok(Prepared::Done(25)));
         let polyline = Polyline::new([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]);
-        let labelling = Labelling::new(&[ArmLambda::Polyline, ArmLambda::Constant(0.3)], Some(polyline)).unwrap();
-        let epoch = BucketStream::open(&buckets, labelling, 0).unwrap().next_batch(25);
-        let as_key = |record: &CacheRecord, labels: Vec<f32>| {
-            let rounded: Vec<i64> = labels.iter().map(|&label| (f64::from(label) * 1e5).round() as i64).collect();
-            (key(record).0, record.progress.i, record.progress.n, rounded)
-        };
-        let mut expected: Vec<_> = direct(&files, &[0.0, 1.0])
+        let epoch = BucketStream::open(&buckets, Labelling::new(polyline), 0).unwrap().next_batch(25);
+        let as_key = |record: &CacheRecord, label: f32| (key(record).0, record.progress.i, record.progress.n, (f64::from(label) * 1e5).round() as i64);
+        // The two ends, read in the same order, so position by position.
+        let mut expected: Vec<_> = direct(&files, 1.0)
             .iter()
-            .map(|record| {
-                let (i, n) = (usize::from(record.progress.i), usize::from(record.progress.n));
+            .zip(direct(&files, 0.0))
+            .map(|(teacher, result)| {
+                let (i, n) = (usize::from(teacher.progress.i), usize::from(teacher.progress.n));
                 assert!(i < n, "a searched position's progress, {i} of {n}");
-                let at = |lambda: f64| blend(record.labels[0], record.labels[1], lambda);
-                as_key(record, vec![at(polyline.at(i, n)), at(0.3)])
+                as_key(teacher, blend(teacher.label, result.label, polyline.at(i, n)))
             })
             .collect();
-        let mut got: Vec<_> = epoch.iter().map(|record| as_key(record, record.labels.clone())).collect();
+        let mut got: Vec<_> = epoch.iter().map(|record| as_key(record, record.label)).collect();
         expected.sort();
         got.sort();
         assert_eq!(got, expected);
@@ -862,12 +1005,6 @@ mod tests {
         assert_eq!(bar.position(), 25, "the bar counts every record read");
         assert!(crate::polyline::measure(&buckets, 2, &AtomicBool::new(true), &bar).is_none());
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn a_polyline_arm_without_its_polyline_is_refused() {
-        assert!(Labelling::new(&[ArmLambda::Constant(0.5), ArmLambda::Polyline], None).is_err());
-        assert!(Labelling::new(&[ArmLambda::Constant(0.5)], None).is_ok());
     }
 
     /// A line written before the curve was recorded, naming the tables alone, is scattered again
@@ -901,6 +1038,88 @@ mod tests {
         let record = |message: String| said.borrow_mut().push(message);
         assert_eq!(prepare(&buckets, &files, 1, &never, &record), Ok(Prepared::Done(20)));
         assert!(said.borrow()[0].contains("labelled otherwise"), "{:?}", said.borrow());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Three games with a rook alone beside the kings (2 searched positions), a rook and a knight (3)
+    /// and the kings alone (2): 10 positions a copy, 7 of them searched.
+    const PIECED: &str = concat!(
+        "[Result \"1-0\"]\n[FEN \"4k3/8/8/8/8/8/8/R3K3 w - - 0 1\"]\n[SetUp \"1\"]\n\n1. Kd2 {1.50} Kd7 {-1.20}\n1-0\n\n",
+        "[Result \"0-1\"]\n[FEN \"4k3/8/8/8/8/8/8/RN2K3 w - - 0 1\"]\n[SetUp \"1\"]\n\n1. Ke2 {-0.40} Ke7 {0.30} 2. Kf2 {-0.90}\n0-1\n\n",
+        "[Result \"1/2-1/2\"]\n[FEN \"4k3/8/8/8/8/8/8/4K3 w - - 0 1\"]\n[SetUp \"1\"]\n\n1. Kd2 {0.00} Kd7 {0.00}\n1/2-1/2\n\n",
+    );
+
+    /// `copies[i]` copies of `PIECED` in file `i`, named apart from `training_set`'s by `stem`.
+    fn pieced_set(dir: &str, stem: &str, copies: &[u64]) -> Vec<StreamFile> {
+        copies
+            .iter()
+            .enumerate()
+            .map(|(index, &count)| {
+                let path = format!("{dir}/{stem}-{index}.pgn.zst");
+                std::fs::write(&path, zstd::encode_all(PIECED.repeat(count as usize).as_bytes(), 3).unwrap()).unwrap();
+                StreamFile { path, positions: count * 10 }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_piece_counts_are_measured_and_give_the_batches_of_an_epoch() {
+        let dir = scratch("piece-counts");
+        let files = pieced_set(&dir, "train", &[2, 3]);
+        let buckets = format!("{dir}/buckets");
+        let never = AtomicBool::new(false);
+        assert_eq!(prepare(&buckets, &files, 2, &never, &quiet), Ok(Prepared::Done(35)));
+        let counts = ensure_piece_counts(&buckets, 2, &never, &quiet).unwrap().unwrap();
+        assert_eq!((counts.of(0), counts.of(1), counts.of(2), counts.of(3)), (10, 10, 15, 0));
+        // 10 of one piece give 2 batches of 4, 15 of two give 3; K vs K none.
+        assert_eq!(counts.batches_per_epoch(4), 5);
+        assert_eq!(counts.batches_per_epoch(11), 1);
+        assert_eq!(PieceCounts::parse(&counts.text()), Some(counts));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_piece_counts_are_kept_until_the_buckets_change() {
+        let dir = scratch("piece-counts-kept");
+        let files = pieced_set(&dir, "train", &[1]);
+        let buckets = format!("{dir}/buckets");
+        let never = AtomicBool::new(false);
+        prepare(&buckets, &files, 1, &never, &quiet).unwrap();
+        let measured = ensure_piece_counts(&buckets, 1, &never, &quiet).unwrap().unwrap();
+        let path = piece_counts_path(&buckets);
+
+        // A kept file holding the buckets' records is read, not measured again.
+        let mut planted = [0; PIECE_COUNTS];
+        planted[5] = 7;
+        std::fs::write(&path, PieceCounts { counts: planted }.text()).unwrap();
+        assert_eq!(ensure_piece_counts(&buckets, 1, &never, &quiet).unwrap().unwrap().of(5), 7);
+
+        // One that does not is measured again.
+        planted[5] = 6;
+        std::fs::write(&path, PieceCounts { counts: planted }.text()).unwrap();
+        let said = std::cell::RefCell::new(Vec::new());
+        let record = |message: String| said.borrow_mut().push(message);
+        assert_eq!(ensure_piece_counts(&buckets, 1, &never, &record).unwrap().unwrap(), measured);
+        assert!(said.borrow()[0].contains("measured again"), "{:?}", said.borrow());
+
+        // A scatter appending a file deletes it, and the next measure counts the new positions.
+        let mut more = files.clone();
+        more.extend(pieced_set(&dir, "more", &[2]));
+        assert_eq!(prepare(&buckets, &more, 1, &never, &quiet), Ok(Prepared::Done(21)));
+        assert!(!std::path::Path::new(&path).exists());
+        let counts = ensure_piece_counts(&buckets, 1, &never, &quiet).unwrap().unwrap();
+        assert_eq!((counts.of(0), counts.of(1), counts.of(2)), (6, 6, 9));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_stopped_count_keeps_nothing() {
+        let dir = scratch("piece-counts-stopped");
+        let files = pieced_set(&dir, "train", &[1]);
+        let buckets = format!("{dir}/buckets");
+        prepare(&buckets, &files, 1, &AtomicBool::new(false), &quiet).unwrap();
+        assert_eq!(ensure_piece_counts(&buckets, 1, &AtomicBool::new(true), &quiet), Ok(None));
+        assert!(!std::path::Path::new(&piece_counts_path(&buckets)).exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

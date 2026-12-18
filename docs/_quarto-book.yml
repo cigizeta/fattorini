@@ -1,0 +1,101 @@
+# The EPUB and the PDF: a Quarto book over the same pages as the site, the PDF by Typst, never
+# LaTeX. Rendered with `--profile book` (`bin/site`).
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "Behind Fattorini"
+  subtitle: "Techniques of modern chess programming"
+  # The files stay fattorini.pdf and fattorini.epub, whatever the title.
+  output-file: fattorini
+  # Required: Typst's book template prints it on the title page and fails without it.
+  author: "Calogero Zarba"
+  # The EPUB's cover, title and author on it as on the PDF's: a PNG bin/site renders from
+  # logo/cover.svg, since e-readers crop an SVG cover.
+  cover-image: logo/cover.png
+  chapters:
+    - index.md
+    # Outside any part: the ground the chapters stand on (the developer, 2026-12-07).
+    - introduction.md
+    - part: "Playing chess"
+      chapters:
+        - playing-chess/board-representation.md
+        - playing-chess/attacks.md
+        - playing-chess/sliding-attacks.md
+        - playing-chess/move-generation.md
+        - playing-chess/zobrist-hashing.md
+        - playing-chess/making-moves.md
+        - playing-chess/perft.md
+        - playing-chess/uci.md
+    - part: "Evaluation"
+      chapters:
+        - evaluation/evaluation-functions.md
+        - evaluation/hand-crafted-evaluation.md
+        - evaluation/nnue.qmd
+        - evaluation/accumulator.md
+        - evaluation/piece-square-inputs.md
+        - evaluation/king-relative-inputs.md
+        - evaluation/threat-inputs.md
+        - evaluation/factorization.md
+        - evaluation/activation.md
+        - evaluation/hidden-layers.md
+        - evaluation/quantization.md
+        - evaluation/expected-score.md
+    - part: "Training"
+      chapters:
+        - training/bootstrapping-from-pesto.md
+        - training/learning-from-lc0.md
+        - training/labels.md
+        - training/loss-and-optimizer.md
+    - part: "Search"
+      chapters:
+        - search/terminal-positions.md
+        - search/endgame-tablebases.md
+        - search/alpha-beta.md
+        - search/iterative-deepening.md
+        - search/transposition-table.md
+        - search/static-exchange-evaluation.md
+        - search/move-ordering.md
+        - search/move-histories.md
+        - search/quiescence-search.md
+        - search/null-windows.md
+        - search/null-move.md
+        - search/pruning.md
+        - search/reductions-and-extensions.md
+        - search/correction-history.md
+        - search/lazy-smp.md
+        - search/time-management.md
+    - part: "Tuning"
+      chapters:
+        - tuning/hand-crafted-evaluations.md
+        - tuning/spsa.md
+    - part: "Trials"
+      chapters:
+        - trials/games-between-engines.md
+        - trials/matches.md
+        - trials/duels.md
+        - trials/sprt.md
+
+# Chapters are not numbered, as on the site (the developer, 2026-12-09): the text names chapters,
+# never numbers them, and a chapter added later renumbers nothing. Parts too: unnumbered.typ
+# overrides orange-book's numbering, its parts' included.
+format:
+  epub:
+    # The cover fitted to the screen in two-page readers (epub.css).
+    css: epub.css
+    # No generated title page: bin/site passes --epub-title-page=false, which Quarto's YAML drops.
+    toc: true
+    number-sections: false
+  typst:
+    toc: true
+    number-sections: false
+    # The template numbers chapters and parts regardless: overridden in the body (unnumbered.typ).
+    include-before-body: unnumbered.typ
+    # The contents come before the body: their part numerals removed from the header.
+    # The contents list parts and chapters only, not sections (the developer, 2026-12-09).
+    toc-depth: 1
+    include-in-header: unnumbered-contents.typ
+    # Chapter titles in a closed box: orange-book's heading-style 1, which only this partial passes.
+    template-partials:
+      - typst-show.typ

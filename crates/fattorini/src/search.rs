@@ -14,10 +14,11 @@ use crate::movegen::pawn::pawn_attacks;
 use crate::movegen::{noisy_moves, pseudo_legal_moves};
 use crate::movegen::rook::rook_attacks;
 use crate::movegen::see::{attackers_to, see_ge};
-use crate::nnue::Network;
+use crate::network::changes::PieceChanges;
+use crate::network::engine::{Evaluator, Network};
 use crate::tablebase::{SyzygyTablebase, TbResult};
 use crate::tt::{Bound, TranspositionTable};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 mod move_picker;
@@ -59,7 +60,7 @@ pub(crate) const INFINITY: i32 = i32::MAX;
 /// The *only* depth-related ceiling in the engine now -- there is no separate cap on iterative
 /// deepening's own *intent* (`uci.rs`'s `go_search` hands `choose_best_move` whatever depth an
 /// explicit `go depth N` asks for, or an effectively unbounded one otherwise, trusting time
-/// management -- the headroom-margin/deadline checks in `choose_best_move` -- to be what
+/// management -- the soft-bound/deadline checks in `choose_best_move` -- to be what
 /// actually stops an ordinary search, not an arbitrary depth number). But it does directly bound
 /// the outer iterative-deepening loop's own requested depth (`choose_best_move_with_progress`'s
 /// `for depth in 1..=max_depth.min(MAX_PLY)`), not just recursion distance inside any one search
@@ -263,11 +264,13 @@ const FIFTY_MOVE_HALFMOVES: u8 = 100;
 /// `check_time` throttles it (a countdown counter there; a plain node-count modulo here, since
 /// nothing here needs Stockfish's extra nodes-as-time-control mode) -- reading a wall clock on
 /// every single node would be needless overhead when only the periodic reads spaced this far
-/// apart are actually needed to keep the deadline honest. `1024`: at the roughly 99,000
-/// nodes/second measured in the iterative-deepening timing investigation, that's about a 10ms
-/// window between checks -- small next to the half of the clock `MAX_CLOCK_FRACTION` always leaves
-/// unspent, and a negligible number of actual clock reads per second either way. A
-/// placeholder like every other constant here, not a tuned value.
+/// apart are actually needed to keep the deadline honest. `1024`: the search overshoots a deadline
+/// by at most the time of 1024 nodes, which must stay small next to `EXTRA_MARGIN_MS` (15 ms), the
+/// margin meant to absorb it (`DEFAULT_MOVE_OVERHEAD_MS` is for lag outside the engine). About
+/// 0.4 ms at the 2.46M nodes/second of a psq-threats network on one thread (2026-11-13), 1 ms at
+/// 1M, 10 ms only below about 100k: costlier networks, as halfk ones, and slower machines stay far
+/// above that. A clock read costs tens of nanoseconds, so a smaller interval would cost nothing
+/// measurable either, but it buys nothing needed. Not a tuned value.
 const CHECK_INTERVAL: u64 = 1024;
 
 /// Two pawns, per ply of remaining depth: the default of three of the six margins in
@@ -281,7 +284,7 @@ pub const MARGIN_PER_PLY: i32 = 2 * piece_value(PieceType::Pawn);
 
 /// The values a search prunes, orders and windows by, as run-time parameters rather than constants,
 /// so that one process can play two sets against each other. `DEFAULT` is the untuned search; a
-/// tune moves every value (`parameters.txt`). The margins are in `piece_value`'s pawn.
+/// tune moves every value (`search-parameters.txt`). The margins are in `piece_value`'s pawn.
 ///
 /// Each default is argued from what its mechanism means in chess, not from one evaluator, since the
 /// margins are scaled to each evaluator's own pawn; what suits one evaluator better is its own tune's
@@ -343,7 +346,20 @@ pub struct SearchParameters {
     /// and at 10s+0.1, both leaning to `-128` by about 20 Elo; `-140` since 2026-11-08, where the lc0
     /// network's tune settled, a little stricter still.
     pub good_quiet_threshold: i32,
+    /// Delta pruning's value of a captured piece, in percent of `piece_value`'s: the material a
+    /// capture wins, in the evaluator's unit. 100 for PeSTO, whose unit is `piece_value`'s; a
+    /// network's starts at its pawn scale (`translated`) and is tuned from there.
+    pub victim_percent: i32,
+    /// Correction history's bound on a correction, the bound on the error that updates it twice
+    /// this: one pawn, enough to fix a pawn structure or a placement the evaluation misjudges, never
+    /// to outweigh a piece.
+    pub correction_cap: i32,
 }
+
+/// The first line of a parameters file written since the search's constants moved into the
+/// evaluator's own unit (2026-11-20): before, a file held classical values the search scaled by the
+/// pawn scale at load. A file without it is such an old tune, never read as a tune.
+pub const UNITS_LINE: &str = "units\tnetwork";
 
 impl SearchParameters {
     /// Every value its reasoned default, each argued in its field's doc comment.
@@ -358,11 +374,33 @@ impl SearchParameters {
         aspiration_delta: 10,
         history_pruning_multiplier: -35,
         good_quiet_threshold: -140,
+        victim_percent: 100,
+        correction_cap: piece_value(PieceType::Pawn),
     };
+
+    /// These parameters, reasoned in `piece_value`'s pawn, in an evaluator's own unit whose pawn is
+    /// `pawn_percent` of `piece_value`'s: every value compared with an evaluation scaled by
+    /// `pawn_percent / 100`, those compared with SEE's material (`see_prune_margin`, `see_margin`)
+    /// and the unitless ones kept. Where a network's untuned search, and a tune of it, start: the
+    /// pawn scale's only use (`pawn_scale::measure_label_percent`). The aspiration window, tuned in the
+    /// evaluator's unit before this existed, is kept too. PeSTO's, at 100, is these parameters.
+    pub fn translated(&self, pawn_percent: i32) -> SearchParameters {
+        let scaled = |value: i32| -> i32 { value * pawn_percent / 100 };
+        SearchParameters {
+            razoring_margin: scaled(self.razoring_margin),
+            reverse_futility_margin: scaled(self.reverse_futility_margin),
+            futility_margin: scaled(self.futility_margin),
+            null_move_margin: scaled(self.null_move_margin),
+            delta_margin: scaled(self.delta_margin),
+            victim_percent: scaled(self.victim_percent),
+            correction_cap: scaled(self.correction_cap),
+            ..*self
+        }
+    }
 
     /// The fields' names, in declaration order: the keys of a parameters file, and the order of
     /// `values` and `from_values`.
-    pub const NAMES: [&'static str; 10] = [
+    pub const NAMES: [&'static str; 12] = [
         "razoring_margin",
         "reverse_futility_margin",
         "futility_margin",
@@ -373,10 +411,28 @@ impl SearchParameters {
         "aspiration_delta",
         "history_pruning_multiplier",
         "good_quiet_threshold",
+        "victim_percent",
+        "correction_cap",
+    ];
+
+    /// What each field does, in plain words, in `NAMES`' order: shown beside a tune's values.
+    pub const DESCRIPTIONS: [&'static str; 12] = [
+        "how far below beta a shallow node must be to drop into quiescence",
+        "how far above beta a shallow node must be to return at once",
+        "how far below alpha a quiet move must be to be skipped, per ply",
+        "how far above beta a node must be to try a null move",
+        "how far below alpha a capture must be to be skipped in quiescence",
+        "how much material a quiet move may lose and still be searched, per ply",
+        "how much material a capture may lose and still be searched in quiescence",
+        "the starting half-width of the aspiration window",
+        "how bad a quiet move's history must be to be skipped, per ply squared",
+        "the history below which a quiet move counts as bad",
+        "a captured piece's value in quiescence, in percent of its material value",
+        "how far the correction history may move a static evaluation",
     ];
 
     /// The fields as an array, in `NAMES`' order.
-    pub fn values(&self) -> [i32; 10] {
+    pub fn values(&self) -> [i32; 12] {
         [
             self.razoring_margin,
             self.reverse_futility_margin,
@@ -388,12 +444,14 @@ impl SearchParameters {
             self.aspiration_delta,
             self.history_pruning_multiplier,
             self.good_quiet_threshold,
+            self.victim_percent,
+            self.correction_cap,
         ]
     }
 
     /// The inverse of `values`.
-    pub fn from_values(values: [i32; 10]) -> SearchParameters {
-        let [razoring_margin, reverse_futility_margin, futility_margin, null_move_margin, delta_margin, see_prune_margin, see_margin, aspiration_delta, history_pruning_multiplier, good_quiet_threshold] =
+    pub fn from_values(values: [i32; 12]) -> SearchParameters {
+        let [razoring_margin, reverse_futility_margin, futility_margin, null_move_margin, delta_margin, see_prune_margin, see_margin, aspiration_delta, history_pruning_multiplier, good_quiet_threshold, victim_percent, correction_cap] =
             values;
         SearchParameters {
             razoring_margin,
@@ -406,24 +464,32 @@ impl SearchParameters {
             aspiration_delta,
             history_pruning_multiplier,
             good_quiet_threshold,
+            victim_percent,
+            correction_cap,
         }
     }
 
-    /// The text of a parameters file: one `name<TAB>value` line per field, in `NAMES`' order.
+    /// The text of a parameters file: `UNITS_LINE`, then one `name<TAB>value` line per field, in
+    /// `NAMES`' order.
     pub fn to_file_text(&self) -> String {
-        let mut text = String::new();
+        let mut text = format!("{UNITS_LINE}\n");
         for (name, value) in SearchParameters::NAMES.iter().zip(self.values()) {
             text.push_str(&format!("{name}\t{value}\n"));
         }
         text
     }
 
-    /// The parameters in a parameters file's `text`, read from `path` (named in errors). Every field
-    /// exactly once, in any order, and nothing else: a tuned player silently searching with a
-    /// default for a misspelled field would be found only by its play.
+    /// The parameters in a parameters file's `text`, read from `path` (named in errors). `UNITS_LINE`
+    /// first, then every field exactly once, in any order, and nothing else: a tuned player silently
+    /// searching with a default for a misspelled field would be found only by its play, and one read
+    /// from an old, classical file with values about three times too large.
     pub fn parse_file_text(path: &str, text: &str) -> Result<SearchParameters, String> {
-        let mut values: [Option<i32>; 10] = [None; 10];
-        for line in text.lines() {
+        let mut lines = text.lines();
+        if lines.next() != Some(UNITS_LINE) {
+            return Err(format!("{path}: a tune from before the search's constants moved into the network's unit: retune it, or play it @untuned"));
+        }
+        let mut values: [Option<i32>; 12] = [None; 12];
+        for line in lines {
             let Some((name, value)) = line.split_once('\t') else {
                 return Err(format!("{path}: expected \"name<TAB>value\", got {line:?}"));
             };
@@ -437,7 +503,7 @@ impl SearchParameters {
                 return Err(format!("{path}: {name} appears twice"));
             }
         }
-        let mut complete = [0; 10];
+        let mut complete = [0; 12];
         for (index, value) in values.iter().enumerate() {
             let Some(value) = value else {
                 return Err(format!("{path}: {} is missing", SearchParameters::NAMES[index]));
@@ -447,14 +513,28 @@ impl SearchParameters {
         Ok(SearchParameters::from_values(complete))
     }
 
-    /// The parameters file at `path`: `None` when there is none, an `Err` when it cannot be read or
-    /// parsed.
+    /// An old, classical parameters file's `text` (no `UNITS_LINE`, the ten fields before
+    /// `victim_percent`), in the unit of a network whose pawn is `pawn_percent` of `piece_value`'s:
+    /// the missing fields at their defaults, then `translated`, which scales the margins exactly as
+    /// the old search did at load, so the tune plays as it did (`fattorini translate-tune`).
+    pub fn from_classical_text(path: &str, text: &str, pawn_percent: i32) -> Result<SearchParameters, String> {
+        let full = with_missing_fields(text, &SearchParameters::NAMES, &SearchParameters::DEFAULT.values().map(|value| value.to_string()), 10);
+        SearchParameters::parse_file_text(path, &full).map(|parameters| parameters.translated(pawn_percent))
+    }
+
+    /// The parameters file at `path`: `None` when there is none, or when it is an old, classical tune
+    /// (no `UNITS_LINE`), which is not a tune any more: its network plays untuned until tuned again,
+    /// and a player asking it `@search-tuned` is refused as having no tune. An `Err` when it cannot be
+    /// read or parsed.
     pub fn read_file(path: &str) -> Result<Option<SearchParameters>, String> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{path}: {error}")),
         };
+        if text.lines().next() != Some(UNITS_LINE) {
+            return Ok(None);
+        }
         SearchParameters::parse_file_text(path, &text).map(Some)
     }
 
@@ -468,17 +548,35 @@ impl SearchParameters {
     }
 }
 
-/// The four margins of `SearchParameters` compared with a static evaluation at every node, in the
-/// evaluator's own pawn (`Search::in_evaluator_pawns`): kept rather than recomputed at every node.
-/// Delta pruning's margin is converted together with its victim's value, where it is used.
+/// An old, classical file's `text` as a current one: `UNITS_LINE` first, then its lines, then each of
+/// `names` from `first_new` on (the fields added since such files were written) it lacks, at its
+/// `defaults` (same order). An older field missing stays missing, for the parser to refuse. Its
+/// values are kept as they are, still classical.
+fn with_missing_fields(text: &str, names: &[&str], defaults: &[String], first_new: usize) -> String {
+    let mut full = format!("{UNITS_LINE}\n");
+    for line in text.lines() {
+        full.push_str(line);
+        full.push('\n');
+    }
+    for (name, default) in names.iter().zip(defaults).skip(first_new) {
+        if !text.lines().any(|line| line.split_once('\t').is_some_and(|(present, _)| present == *name)) {
+            full.push_str(&format!("{name}\t{default}\n"));
+        }
+    }
+    full
+}
+
+/// The four margins of `SearchParameters` compared with a static evaluation at every node, and the
+/// correction history's bound, in the evaluator's own unit as the parameters are: kept apart from
+/// them only for the nodes' reads.
 #[derive(Clone, Copy, Debug)]
 struct EvalMargins {
     razoring: i32,
     reverse_futility: i32,
     futility: i32,
     null_move: i32,
-    /// One pawn: the correction history's bound on a correction, and half its bound on an error.
-    pawn: i32,
+    /// The correction history's bound on a correction, and half its bound on an error.
+    correction_cap: i32,
 }
 
 /// The deepest remaining depth at which classical and reverse futility prune: three plies. Both
@@ -1305,6 +1403,11 @@ struct Search<'a> {
     /// ever clear it, since a `Search` is fresh per iterative-deepening iteration and never
     /// reused.
     stopped: bool,
+    /// This iteration's node budget, `None` for none: once `nodes` reaches it, checked at the same
+    /// `CHECK_INTERVAL` points as `deadline`, the iteration stops as a tripped deadline stops it.
+    /// On one thread with a fresh table it trips at the same node on every machine, which a clock
+    /// never does: a book's scoring caps its searches by it (`choose_best_move_capped`).
+    node_limit: Option<u64>,
     /// Whether the immediately preceding recursive call, one ply up, made a null move to get
     /// here -- read by null-move pruning's own gate to refuse a second null move stacked
     /// directly on the first, which would mean neither side actually moved and would tell this
@@ -1327,6 +1430,10 @@ struct Search<'a> {
     /// today, this is still always present (never `None`) but never actually observed as `true`
     /// from anywhere but the same thread that set it.
     stop_signal: &'a AtomicBool,
+    /// The nodes every helper thread of this `go` has searched, a helper's (thread above 0) only:
+    /// it adds `CHECK_INTERVAL` at each checkpoint, so thread 0's `info` lines can report every
+    /// thread's nodes (`choose_best_move_threaded`). `None` for thread 0 and every single search.
+    helper_nodes: Option<&'a AtomicU64>,
     /// A ponder search's state, thread 0 only: while pondering, `deadline` is not enforced. `None`
     /// for every other search.
     ponder: Option<&'a PonderState>,
@@ -1368,20 +1475,17 @@ struct Search<'a> {
     /// `tt` and `tablebase` are -- every Lazy SMP worker thread evaluates against the same loaded
     /// weights, and evaluating only ever needs `&self`, so there is nothing to synchronize.
     evaluator: Option<&'a Network>,
-    /// psq's quantized accumulators, one pair per ply (indexed by color, see
-    /// `QuantizedPsqNetwork::update`):
-    /// `accumulators[ply]` always describes the board being searched at `ply`. Entry 0 is computed
-    /// from scratch at the root, and every child's is updated from its parent's right after its
-    /// move is found legal, so evaluating a node costs only the head. Empty unless the evaluator
-    /// is a psq network. One set per `Search`, so each Lazy SMP thread has its own.
-    accumulators: Vec<[Vec<i16>; 2]>,
-    /// The evaluator's pawn against `piece_value`'s, in percent: 100 for PeSTO, a network's
-    /// as measured when it loaded (`nnue::measure_label_percent`). Set with the evaluator.
-    pawn_percent: i32,
-    /// What this search prunes, orders and windows by: `SearchParameters::DEFAULT` unless the
-    /// caller gave others (`set_parameters`).
+    /// The network's per-ply accumulators and the rest of a thread's evaluation state
+    /// (`network::engine::Evaluator`): ply `p`'s always describes the board searched at `p`. Ply 0
+    /// is refreshed at the root, and every child's is updated from its parent's right after its move
+    /// is found legal, so evaluating a node costs only the head. `None` without a network, or to
+    /// make `evaluate` fall back to a from-scratch evaluation (a test's). One per `Search`, so each
+    /// Lazy SMP thread has its own.
+    network: Option<Evaluator>,
+    /// What this search prunes, orders and windows by, in the evaluator's unit:
+    /// `SearchParameters::DEFAULT` unless the caller gave others (`set_parameters`).
     parameters: SearchParameters,
-    /// `parameters`' margins compared with a static evaluation, in the evaluator's pawn.
+    /// `parameters`' margins compared with a static evaluation.
     eval_margins: EvalMargins,
     /// MultiPV's own root move exclusion: a repeated root search, at the same
     /// depth, treats every move in here as if it didn't exist at all -- letting the *next*-best
@@ -1393,6 +1497,8 @@ struct Search<'a> {
     /// move at any deeper ply is a different move in a different position, and coincidentally
     /// sharing a from/to pair with an excluded root move means nothing there.
     excluded_root_moves: Vec<Move>,
+    /// What the root counts for the time manager (`RootStats`): written at `ply == 0` only.
+    root_stats: RootStats,
     /// The picker's move scores, index for index with `moves`: a node's entries sit at the same
     /// indices as its moves, and a child only writes past them. Grown as needed, never shrunk.
     scores: Vec<i32>,
@@ -1402,7 +1508,8 @@ struct Search<'a> {
     /// reused, where a `Vec` per node allocated at every node that searched a quiet move.
     quiets: Vec<Move>,
     /// The correction history (`corr`): per key and side to move, a running average of the
-    /// search's error against the static evaluation, in the evaluator's units. Indexed by
+    /// search's error against the static evaluation, in `CORRECTION_GRAIN` steps per unit of the
+    /// evaluator's. Indexed by
     /// `correction_index`; carried from one iteration to the next as the histories are.
     correction_history: Vec<i32>,
 }
@@ -1422,6 +1529,13 @@ const CORRECTION_HISTORY_LEN: usize = 3 * 2 * CORRECTION_ENTRIES;
 /// witness; 8 is a round cap, and a depth 9 search's nodes rarely sit deeper than that below them.
 const CORRECTION_DEPTH_CAP: u32 = 8;
 const CORRECTION_WEIGHT_DIVISOR: i32 = 16;
+
+/// The correction history's fixed point: its entries hold `CORRECTION_GRAIN` steps per unit of
+/// evaluation, so an update's truncated step is lost below 1/256 of a unit, not below one. Measured
+/// 2026-11-28: held in whole units, the share lost depended on the size of the evaluator's numbers,
+/// and the same evaluation in `elo` numbers (2.47 times larger) searched a tree half as large at
+/// depth 13 as in `lc0` numbers (118.0M nodes against 54.9M), with the caps translated alike.
+const CORRECTION_GRAIN: i32 = 256;
 
 /// Moves per row of `PvTable`, and its number of rows. The row at `MAX_PLY` is only ever cleared,
 /// never written, and a row holds at most one move more than the row after it, so the row at
@@ -1520,6 +1634,7 @@ fn new_search<'a>(
         pv: PvTable::new(),
         deadline,
         stopped: false,
+        node_limit: None,
         null_move_in_progress: false,
         // Set by `search_root_pondering`, as `tablebase` below is.
         ponder: None,
@@ -1535,12 +1650,13 @@ fn new_search<'a>(
         // `None` is the inert value -- the PeSTO evaluation, exactly today's behavior.
         // `search_root` sets it directly on the `Search` this returns.
         evaluator: None,
-        accumulators: Vec::new(),
-        pawn_percent: 100,
+        network: None,
         parameters: SearchParameters::DEFAULT,
-        eval_margins: eval_margins(&SearchParameters::DEFAULT, 100),
+        eval_margins: eval_margins(&SearchParameters::DEFAULT),
         stop_signal,
-        excluded_root_moves: Vec::new(),
+        // Set by `search_root_limited` for a helper thread, as `tablebase` above is.
+        helper_nodes: None,
+        excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
         scores: Vec::new(),
         quiets: Vec::new(),
         // Fresh, as `new_search`'s other defaults; `search_root_pondering` hands in the one the
@@ -1549,16 +1665,15 @@ fn new_search<'a>(
     }
 }
 
-/// `parameters`' margins compared with a static evaluation, in an evaluator's pawn of
-/// `pawn_percent` of `piece_value`'s.
-fn eval_margins(parameters: &SearchParameters, pawn_percent: i32) -> EvalMargins {
-    let scaled = |centipawns: i32| -> i32 { centipawns * pawn_percent / 100 };
+/// `parameters`' margins compared with a static evaluation, as they are: the parameters are in the
+/// evaluator's unit already.
+fn eval_margins(parameters: &SearchParameters) -> EvalMargins {
     EvalMargins {
-        razoring: scaled(parameters.razoring_margin),
-        reverse_futility: scaled(parameters.reverse_futility_margin),
-        futility: scaled(parameters.futility_margin),
-        null_move: scaled(parameters.null_move_margin),
-        pawn: scaled(piece_value(PieceType::Pawn)),
+        razoring: parameters.razoring_margin,
+        reverse_futility: parameters.reverse_futility_margin,
+        futility: parameters.futility_margin,
+        null_move: parameters.null_move_margin,
+        correction_cap: parameters.correction_cap,
     }
 }
 
@@ -1602,21 +1717,16 @@ impl<'a> Search<'a> {
     /// relative, because every feature it reads is oriented for the mover and every piece identity
     /// is own/opponent rather than White/Black.
     ///
-    /// `ply` is where `board` sits in this search: a psq network reads `accumulators[ply]` instead
-    /// of recomputing them, so the caller must pass the ply `board` was reached at.
-    fn evaluate(&self, board: &Board, ply: u32) -> i32 {
+    /// `ply` is where `board` sits in this search: the network reads ply `ply`'s accumulators
+    /// instead of recomputing them, so the caller must pass the ply `board` was reached at.
+    fn evaluate(&mut self, board: &Board, ply: u32) -> i32 {
+        let incremental = self.network.as_ref().is_some_and(|network| (ply as usize) < network.plies());
         #[cfg(feature = "node-stats")]
-        crate::node_stats::evaluated(
-            ply as usize,
-            self.tt.probe(board.hash()).is_some(),
-            matches!(self.evaluator, Some(Network::Psq(..))) && (ply as usize) < self.accumulators.len(),
-        );
-        match self.evaluator {
-            Some(Network::Psq(_, network)) if (ply as usize) < self.accumulators.len() => {
-                network.evaluate_by_color_cp(&self.accumulators[ply as usize], board)
-            }
-            Some(network) => network.evaluate(board),
-            None => evaluate(board),
+        crate::node_stats::evaluated(ply as usize, self.tt.probe(board.hash()).is_some(), incremental);
+        match (self.evaluator, &mut self.network) {
+            (Some(engine), Some(network)) if incremental => network.evaluate(engine, ply as usize, board),
+            (Some(engine), _) => engine.evaluate(board),
+            (None, _) => evaluate(board),
         }
     }
 
@@ -1634,7 +1744,7 @@ impl<'a> Search<'a> {
     /// 2026-10-31 after its duels: drawn, but about +17 Elo on the clock with both networks.
     fn correction(&self, board: &Board) -> i32 {
         let sum: i32 = Self::correction_indices(board).iter().map(|&index| self.correction_history[index]).sum();
-        (sum / 3).clamp(-self.eval_margins.pawn, self.eval_margins.pawn)
+        (sum / (3 * CORRECTION_GRAIN)).clamp(-self.eval_margins.correction_cap, self.eval_margins.correction_cap)
     }
 
     /// Teaches the correction history that a search of `depth` found `score` where the static
@@ -1642,7 +1752,8 @@ impl<'a> Search<'a> {
     /// is. Only a sign the bound proves: a fail high only shows the score at least `score`, so it
     /// may raise an entry, never lower it, a fail low the reverse. The error is clamped to two pawns:
     /// a larger one is a tactic, not the evaluation's bias. Each entry moves toward the error by
-    /// `min(depth, CORRECTION_DEPTH_CAP) / CORRECTION_WEIGHT_DIVISOR` of the gap.
+    /// `min(depth, CORRECTION_DEPTH_CAP) / CORRECTION_WEIGHT_DIVISOR` of the gap, in
+    /// `CORRECTION_GRAIN` steps per unit, so a step under one unit still moves it.
     fn update_correction(&mut self, board: &Board, depth: u32, static_eval: i32, score: i32, bound: Bound) {
         let error = score - static_eval;
         let proven = match bound {
@@ -1653,7 +1764,8 @@ impl<'a> Search<'a> {
         if !proven {
             return;
         }
-        let error = error.clamp(-2 * self.eval_margins.pawn, 2 * self.eval_margins.pawn);
+        let error =
+            error.clamp(-2 * self.eval_margins.correction_cap, 2 * self.eval_margins.correction_cap) * CORRECTION_GRAIN;
         let weight = depth.min(CORRECTION_DEPTH_CAP) as i32;
         for index in Self::correction_indices(board) {
             let entry = &mut self.correction_history[index];
@@ -1673,29 +1785,16 @@ impl<'a> Search<'a> {
         (value + beta) / 2
     }
 
-    /// Sets the evaluator and its pawn scale, and for a psq network allocates one accumulator pair
-    /// per ply and computes the root's from scratch.
+    /// Sets the evaluator, and with a network its per-ply state, ply 0 refreshed from `root`.
     fn set_evaluator(&mut self, evaluator: Option<&'a Network>, root: &Board) {
         self.evaluator = evaluator;
-        self.set_pawn_percent(evaluator.map_or(100, Network::pawn_percent));
-        self.accumulators = match evaluator {
-            // Every entry starts as the root's: entry 0 is then correct, and the rest are only
-            // buffers of the right size, each overwritten before it is read.
-            Some(Network::Psq(_, network)) => vec![network.refresh_by_color(root); MAX_PLY as usize + 2],
-            _ => Vec::new(),
-        };
+        self.network = evaluator.map(|engine| Evaluator::new(engine, MAX_PLY as usize + 2, root));
     }
 
-    /// Sets the evaluator's pawn scale, in percent, and the margins derived from it.
-    fn set_pawn_percent(&mut self, pawn_percent: i32) {
-        self.pawn_percent = pawn_percent;
-        self.eval_margins = eval_margins(&self.parameters, pawn_percent);
-    }
-
-    /// Sets the search's parameters, and their margins in the evaluator's pawn.
+    /// Sets the search's parameters, in the evaluator's unit, and their margins.
     fn set_parameters(&mut self, parameters: SearchParameters) {
         self.parameters = parameters;
-        self.eval_margins = eval_margins(&parameters, self.pawn_percent);
+        self.eval_margins = eval_margins(&parameters);
     }
 
     /// Razoring's test: `eval` so far below `alpha` that only quiescence is worth trusting.
@@ -1713,24 +1812,18 @@ impl<'a> Search<'a> {
         static_eval + self.eval_margins.futility * remaining as i32 <= alpha
     }
 
-    /// `centipawns` of `piece_value`'s pawn in the evaluator's own pawn, for comparing with a
-    /// static evaluation. Exactly `centipawns` for PeSTO.
-    fn in_evaluator_pawns(&self, centipawns: i32) -> i32 {
-        centipawns * self.pawn_percent / 100
-    }
-
-    /// `accumulators[ply + 1]` from `accumulators[ply]`, for `child` reached from `parent` at
-    /// `ply`. A no-op unless the evaluator is psq.
-    fn update_accumulators(&mut self, ply: u32, parent: &Board, child: &Board) {
-        let Some(Network::Psq(_, network)) = self.evaluator else {
+    /// Ply + 1's accumulators from ply's, for `child` reached from `parent` at `ply` by `mv`, `None`
+    /// for a null move: the changed rows read from the move. A no-op without a network.
+    fn update_accumulators(&mut self, ply: u32, parent: &Board, child: &Board, mv: Option<Move>) {
+        let (Some(engine), Some(network)) = (self.evaluator, &mut self.network) else {
             return;
         };
         let ply = ply as usize;
-        if ply + 1 >= self.accumulators.len() {
+        if ply + 1 >= network.plies() {
             return;
         }
-        let (before, after) = self.accumulators.split_at_mut(ply + 1);
-        network.update(&before[ply], &mut after[0], parent, child);
+        let changes = mv.map_or_else(PieceChanges::none, |mv| PieceChanges::of_move(parent, mv));
+        network.push(engine, ply, parent, child, &changes);
         #[cfg(feature = "node-stats")]
         crate::node_stats::updated(ply + 1);
     }
@@ -1800,6 +1893,9 @@ impl<'a> Search<'a> {
         // waiting on this one's return, will hit the unconditional check above on its own very
         // next call and bail the same way.
         if self.nodes.is_multiple_of(CHECK_INTERVAL) {
+            if let Some(helper_nodes) = self.helper_nodes {
+                helper_nodes.fetch_add(CHECK_INTERVAL, Ordering::Relaxed);
+            }
             // Checked first, regardless of thread: this is how every thread other than 0 ever
             // learns time is up at all, since only thread 0's `deadline` is ever `Some` (see
             // that field's own doc comment). For thread 0 this is almost always a no-op (it's
@@ -1809,7 +1905,7 @@ impl<'a> Search<'a> {
                 self.stopped = true;
                 return alpha;
             }
-            if self.is_out_of_time() {
+            if self.is_out_of_time() || self.node_limit.is_some_and(|limit| self.nodes >= limit) {
                 self.stopped = true;
                 // Thread 0 alone reaches this: broadcasts the decision to every other
                 // thread sharing this same `go`'s stop_signal, not just this one's own
@@ -1888,7 +1984,7 @@ impl<'a> Search<'a> {
             // check, and `probe`'s own callers' `entry.depth() >= remaining` cutoff
             // check, both already treat a larger stored depth as more authoritative, so
             // this needs no special-casing on either end.
-            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact);
+            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact, None);
             return score;
         }
 
@@ -1958,6 +2054,12 @@ impl<'a> Search<'a> {
         // does now. Every non-root node is completely unaffected: interior nodes never need to
         // report their own best move upward, only their score, so a bare cutoff there was
         // always correct and still is.
+        //
+        // `beta - alpha == 1` too: interior PV nodes do not cut off either, as Stockfish's
+        // `!PvNode`. A null window is how this search tells a non-PV node from a PV one. A cutoff
+        // there would cut the PV short (often to one move), skip the line below it so a
+        // repetition or fifty-move draw along it (path state the table does not hold) goes
+        // unseen, and let a hash collision land straight on the main line.
         let remaining = target_depth - ply;
         let color = board.side_to_move();
 
@@ -1977,6 +2079,7 @@ impl<'a> Search<'a> {
         let tt_entry = self.tt.probe(board.hash());
         if let Some(entry) = tt_entry
             && ply > 0
+            && beta - alpha == 1
             && entry.depth() >= remaining
         {
             let score = score_from_tt(entry.score(), ply);
@@ -1989,8 +2092,8 @@ impl<'a> Search<'a> {
         }
         let tt_move = tt_entry.map(|entry| entry.best_move());
 
-        // This node's one static evaluation, after the TT cutoffs above so a cutoff never pays for
-        // it. Every reader below takes it from here, and so does `quiescence` when this node is
+        // This node's one static evaluation, after the TT cutoffs above so a null-window node that
+        // cuts off never pays for it (a PV node takes no cutoff there). Every reader below takes it from here, and so does `quiescence` when this node is
         // handed to it whole (the leaf, a razored node): the same board at the same ply always
         // evaluates the same, so a second call would only cost time, and with a trained network
         // that time is most of a leaf. `Some` wherever a reader can use it: off check, either
@@ -1998,8 +2101,11 @@ impl<'a> Search<'a> {
         // (both futility techniques, which the root also uses).
         // `raw_eval` is what the correction history learns against; `node_eval`, corrected, is what
         // every reader below and `quiescence` see.
+        // A table hit that did not end the node carries the evaluation stored with it, the
+        // evaluation of this same position (the full key), so reading it is exact and skips the
+        // network.
         let raw_eval = if !in_check && (ply > 0 || remaining <= FUTILITY_MAX_DEPTH) {
-            Some(self.evaluate(board, ply))
+            Some(tt_entry.and_then(|entry| entry.eval()).unwrap_or_else(|| self.evaluate(board, ply)))
         } else {
             None
         };
@@ -2065,7 +2171,7 @@ impl<'a> Search<'a> {
             // than that either, so this correctly can never fire in that case, rather than
             // needing a separate special-cased guard for it.
             if !is_win(alpha) && !is_tb_win(alpha) && self.is_razored(e, alpha, remaining) {
-                return self.quiescence_from(board, ply, alpha, beta, None, eval);
+                return self.quiescence_from(board, ply, alpha, beta, None, raw_eval.zip(eval));
             }
         }
 
@@ -2116,7 +2222,7 @@ impl<'a> Search<'a> {
             && e >= beta
         {
             let undo = scratch.make_null_move();
-            self.update_accumulators(ply, board, &scratch);
+            self.update_accumulators(ply, board, &scratch, None);
             self.null_move_in_progress = true;
             self.ancestors.push(board.hash());
             // A null move is a pass, not a real move -- nothing for continuation
@@ -2167,7 +2273,7 @@ impl<'a> Search<'a> {
             }
             // `alpha`/`beta` as this call was given them, so quiescence continues the same
             // window. No store here: `quiescence` probes and stores this same position itself.
-            return self.quiescence_from(board, ply, alpha, beta, None, node_eval);
+            return self.quiescence_from(board, ply, alpha, beta, None, raw_eval.zip(node_eval));
         }
 
         // Saved before the loop below ever touches `alpha` -- `classify_bound` (used at this
@@ -2412,6 +2518,8 @@ impl<'a> Search<'a> {
                     );
 
                     if !futility_pruned && !late_move_pruned && !history_pruned && !see_pruned {
+                        // For `RootStats`: the nodes this root move's subtree takes.
+                        let nodes_before = self.nodes;
                         let undo = scratch.make_move(mv);
                         // The child's slot loads while the accumulators update below.
                         self.tt.prefetch(scratch.hash());
@@ -2419,7 +2527,7 @@ impl<'a> Search<'a> {
                         // The child's accumulators only now, once the move is sure to be searched:
                         // none of the four pruning tests above reads them, and a pruned move would
                         // pay a whole update (about 100 ns on caroline, 2026-10-07) for nothing.
-                        self.update_accumulators(ply, board, &scratch);
+                        self.update_accumulators(ply, board, &scratch, Some(mv));
 
                         // Recorded here, unconditionally, the moment this move is confirmed to
                         // actually be searched -- not gated on how the search below turns out,
@@ -2550,6 +2658,13 @@ impl<'a> Search<'a> {
                                 }
                             }
                         };
+                        // The time manager's root counters, before `alpha` rises: a move other
+                        // than the first searched beating `alpha` is a new leader. Not once stopped,
+                        // when `child_score` means nothing.
+                        if ply == 0 && !self.stopped {
+                            let new_leader = best_move.is_some() && child_score > alpha;
+                            self.root_stats.record(mv, self.nodes - nodes_before, new_leader);
+                        }
                         // Strictly-greater, not `.max()`: identical resulting `best_score` either
                         // way (a tie never changed it under `.max()` either), but this gives an
                         // explicit moment -- "best_score just actually improved" -- to hook the
@@ -2693,7 +2808,7 @@ impl<'a> Search<'a> {
         }
         let best = best_move.expect("an interior node with a legal move always sets best_move");
         let bound = classify_bound(best_score, original_alpha, beta);
-        self.tt.store(board.hash(), best, remaining, score_to_tt(best_score, ply), bound);
+        self.tt.store(board.hash(), best, remaining, score_to_tt(best_score, ply), bound, raw_eval);
         // The correction history learns where a quiet best move's search corrects the static
         // evaluation (Stockfish's conditions): never in check (no evaluation), never from a
         // capture (its score is the exchange's, not the evaluation's error), never from a mate or
@@ -2790,9 +2905,12 @@ impl<'a> Search<'a> {
     /// so its evaluation is exactly the stand pat, and recomputing it would only cost time (a
     /// trained network's evaluation is far dearer than the PeSTO one). `None` evaluates.
     /// Read only when not in check, where the stand pat exists, as the caller's own value does.
+    /// `(raw, corrected)`: the raw for the table's entry, the corrected as the caller computed it,
+    /// since the correction history may have moved since (a null-move search before the leaf), so
+    /// correcting the raw again here would not be exact.
     fn quiescence_from(
         &mut self, board: &Board, ply: u32, mut alpha: i32, beta: i32, prev_to_sq: Option<Square>,
-        evaluation: Option<i32>,
+        evaluation: Option<(i32, i32)>,
     ) -> i32 {
         // Same two-tier stop mechanism as `alpha_beta_with_buffer`, and for the same reason:
         // quiescence shares `self.nodes`/`self.deadline`/`self.stopped`/`self.stop_signal` with
@@ -2809,6 +2927,9 @@ impl<'a> Search<'a> {
         crate::node_stats::quiescence_node();
 
         if self.nodes.is_multiple_of(CHECK_INTERVAL) {
+            if let Some(helper_nodes) = self.helper_nodes {
+                helper_nodes.fetch_add(CHECK_INTERVAL, Ordering::Relaxed);
+            }
             if self.stop_signal.load(Ordering::Relaxed) {
                 self.stopped = true;
                 return alpha;
@@ -2859,7 +2980,7 @@ impl<'a> Search<'a> {
             // stale as remaining depth changes, unlike an ordinary quiescence score, so it
             // is stored as trustworthy at any remaining depth, not just "at least as deep
             // as a fixed-0 quiescence call always is anyway."
-            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact);
+            self.tt.store(board.hash(), tablebase_tt_move(), MAX_PLY, score_to_tt(score, ply), Bound::Exact, None);
             return score;
         }
 
@@ -2913,7 +3034,17 @@ impl<'a> Search<'a> {
         // `best_score`) so delta pruning below can keep reading the position's own *static*
         // value even after `best_score` itself has since improved past it.
         // Corrected (`corr`) as the main search's evaluation is; one handed down already is.
-        let stand_pat = if in_check { None } else { Some(evaluation.unwrap_or_else(|| self.evaluate(board, ply) + self.correction(board))) };
+        // The raw evaluation: handed down, else the table hit's (this same position's), else the
+        // network's; stored with this node's entry below.
+        let (raw_eval, stand_pat) = if in_check {
+            (None, None)
+        } else {
+            let (raw, corrected) = evaluation.unwrap_or_else(|| {
+                let raw = tt_entry.and_then(|entry| entry.eval()).unwrap_or_else(|| self.evaluate(board, ply));
+                (raw, raw + self.correction(board))
+            });
+            (Some(raw), Some(corrected))
+        };
         let mut best_score = match stand_pat {
             Some(stand_pat) => {
                 if stand_pat >= beta {
@@ -3034,8 +3165,9 @@ impl<'a> Search<'a> {
             if !in_check && mv.promotion().is_none() {
                 let victim = captured_piece(board, mv).expect("quiescence: noisy non-promotion move has no victim");
                 let static_eval = stand_pat.expect("quiescence: stand pat exists whenever not in check");
-                let best_case =
-                    static_eval + self.in_evaluator_pawns(piece_value(victim.piece_type()) + self.parameters.delta_margin);
+                let best_case = static_eval
+                    + piece_value(victim.piece_type()) * self.parameters.victim_percent / 100
+                    + self.parameters.delta_margin;
                 if best_case <= alpha {
                     continue;
                 }
@@ -3060,7 +3192,7 @@ impl<'a> Search<'a> {
                 self.tt.prefetch(scratch.hash());
                 found_legal_move = true;
                 noisy_moves_tried += 1;
-                self.update_accumulators(ply, board, &scratch);
+                self.update_accumulators(ply, board, &scratch, Some(mv));
                 // Same push-before-recurse, pop-after pattern as the main search's own loop.
                 self.ancestors.push(board.hash());
                 // `Some(mv.to())`: whichever child node this leads to, `mv` is now *its* own
@@ -3105,163 +3237,445 @@ impl<'a> Search<'a> {
         // it. A missed caching opportunity, not a correctness gap -- the position is just
         // searched again in full next time it's reached.
         if let Some(mv) = best_move {
-            self.tt.store(board.hash(), mv, 0, score_to_tt(best_score, ply), classify_bound(best_score, original_alpha, beta));
+            self.tt.store(board.hash(), mv, 0, score_to_tt(best_score, ply), classify_bound(best_score, original_alpha, beta), raw_eval);
         }
         best_score
     }
 }
 
-/// The time limit of one `go` command, as read from its arguments by `time_limit`.
-///
-/// No safety margin is ever subtracted from either variant. When competing, the GUI's own move
-/// overhead (lichess-bot's) already hands over a reduced clock; locally, `MAX_CLOCK_FRACTION`
-/// leaves half the clock unspent after every move, far more than the stop-to-`bestmove` latency.
+/// The time limit of one `go` command, as read from its arguments by `time_limit`. Its clock
+/// carries the 22 time parameters, about 220 bytes: kept inline and `Copy`, since a limit is made
+/// and copied once a move, never in the tree.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TimeLimit {
-    /// `go movetime`: a fixed target, used as given. With no cap, it overruns by the stop latency
-    /// (a few milliseconds), on the assumption that nothing enforces `movetime` strictly.
+    /// A fixed target, used as given, no new depth past `FIXED_STOP_FRACTION` of it: only ever
+    /// made by `single_move_limit`, for a forced move (0 ms, depth 1 alone) or a forced move under
+    /// `go depth` (`SINGLE_MOVE_CAP_MS`).
     Fixed { target_ms: u64 },
     /// The side to move's clock and increment (`0` when absent), and `movestogo`: `None` under
     /// Fischer, `Some` under a repeating control such as CCRL's 40/15, counting down to `1` before
-    /// each refill. `single_move`: the position has one legal move, so the target is capped at
-    /// `SINGLE_MOVE_CAP_MS` (`single_move_limit`). `previous_score`: the final score of this
-    /// engine's previous search in the game, from its own side, for the falling-score factor
-    /// (`falling_score_factor`); `None` on its first move.
-    Clock { time_ms: u64, inc_ms: u64, moves_to_go: Option<u32>, single_move: bool, previous_score: Option<i32> },
+    /// each refill. `previous_score`: the final score of this engine's previous search in the game,
+    /// from its own side, for the score trend and the running average (`TimeManager`); `None` on its
+    /// first move. `overhead_ms`: the `Move Overhead`, kept back by `time_bounds_ms`. `fullmove`:
+    /// the game's full-move number (FEN field 6), which grows the soft fraction of the clock
+    /// (`TimeLimit::with_fullmove`); 1 until set. `time`: the time parameters the clock is planned
+    /// with, carried here since only a clock reads them.
+    Clock { time_ms: u64, inc_ms: u64, moves_to_go: Option<u32>, previous_score: Option<i32>, overhead_ms: u64, fullmove: u32, time: TimeParameters },
+    /// `go movetime`, Reckless's way: no move overhead kept back, a new depth starts while less than
+    /// `ms` has elapsed, and the running one aborts at `ms - EXTRA_MARGIN_MS`.
+    Movetime { ms: u64 },
 }
 
 impl TimeLimit {
     /// This limit with `previous_score` as the previous move's score, if it is a clock.
-    pub fn with_previous_score(self, previous_score: Option<i32>) -> TimeLimit {
-        match self {
-            TimeLimit::Clock { time_ms, inc_ms, moves_to_go, single_move, .. } => {
-                TimeLimit::Clock { time_ms, inc_ms, moves_to_go, single_move, previous_score }
-            }
-            fixed => fixed,
+    pub fn with_previous_score(mut self, previous_score: Option<i32>) -> TimeLimit {
+        if let TimeLimit::Clock { previous_score: field, .. } = &mut self {
+            *field = previous_score;
         }
+        self
+    }
+
+    /// This limit with `fullmove` as the game's full-move number, if it is a clock.
+    pub fn with_fullmove(mut self, fullmove: u32) -> TimeLimit {
+        if let TimeLimit::Clock { fullmove: field, .. } = &mut self {
+            *field = fullmove;
+        }
+        self
     }
 }
 
-/// The most time a move with a single legal move gets, from Stockfish's `search.cpp` (fetched
-/// 2026-10-03): `if (rootMoves.size() == 1) totalTime = std::min(500.0, totalTime);`, "for a better
-/// viewer experience". It still searches, briefly, to report a score and a ponder move.
+/// The most time a forced move gets under `go depth` (the arena's fixed-depth games), from
+/// Stockfish's `search.cpp` (fetched 2026-10-03): `if (rootMoves.size() == 1) totalTime =
+/// std::min(500.0, totalTime);`, "for a better viewer experience".
 pub const SINGLE_MOVE_CAP_MS: u64 = 500;
 
-/// `limit` for a move played in a game, capped at `SINGLE_MOVE_CAP_MS` when `board` has exactly
-/// one legal move: in a game only the move matters, and a forced move has one. Under a clock the
-/// target is capped (`single_move`); `movetime` becomes at most the cap; no time limit (`go depth`,
-/// the arena's fixed depth) becomes the cap, alongside the depth, whichever ends first.
+/// `limit` for a move played in a game when `board` has exactly one legal move: in a game only the
+/// move matters, and a forced move has one. Under a clock or `movetime` it searches depth 1 alone
+/// (`Fixed` at 0 ms, as `movetime 0`), spending no clock (the developer, 2026-11-13): its shallow
+/// score is used as it is, and the ponder move comes from the transposition table (`uci.rs`'s
+/// `ponder_move`). With no time limit (`go depth`, the arena's fixed depth) it gets
+/// `SINGLE_MOVE_CAP_MS` alongside the depth, whichever ends first.
 ///
 /// Only for game moves: never for self-play or replay, whose depth-9 score is a training label and
 /// must not be cut short (they call `choose_best_move` directly, so they never reach this), and never
-/// for `go infinite`, which runs until told to stop. A ponder search is capped too, but ignores its
+/// for `go infinite`, which runs until told to stop. A ponder search is limited too, but ignores its
 /// deadline until `ponderhit` (`PonderState`).
 pub fn single_move_limit(board: &Board, limit: Option<TimeLimit>) -> Option<TimeLimit> {
     if crate::movegen::legal::legal_moves(board, board.side_to_move()).len() != 1 {
         return limit;
     }
     Some(match limit {
-        Some(TimeLimit::Clock { time_ms, inc_ms, moves_to_go, previous_score, .. }) => {
-            TimeLimit::Clock { time_ms, inc_ms, moves_to_go, single_move: true, previous_score }
-        }
+        Some(TimeLimit::Clock { .. }) | Some(TimeLimit::Movetime { .. }) => TimeLimit::Fixed { target_ms: 0 },
         Some(TimeLimit::Fixed { target_ms }) => TimeLimit::Fixed { target_ms: target_ms.min(SINGLE_MOVE_CAP_MS) },
         None => TimeLimit::Fixed { target_ms: SINGLE_MOVE_CAP_MS },
     })
 }
 
-/// The parameters of the clock target:
-/// `target = min(((alpha + 1/M) * T + beta * I) * (1 + r * C) * F, MAX_CLOCK_FRACTION * T)`,
-/// with `T` the clock, `I` the increment, `M` the moves to go (`1/M = 0` under Fischer), `C` the
-/// search instability in `[0, 1]` (see `TimeManager`) and `F` the falling-score factor
-/// (`falling_score_factor`). Iterative deepening starts no new depth once `s * target` has elapsed,
-/// and aborts the running one at `target`.
-///
-/// Settled by reasonable magnitudes, not tuned, as every search parameter (decided 2026-10-12): a
-/// change of a few Elo is below what a duel can resolve, and Lichess games showed sensible use of
-/// the clock. One set covers Fischer and repeating controls alike.
-pub(crate) struct TimeParameters {
-    /// 0.05: a twentieth of the clock per stable move, so a long game still has most of its clock
-    /// after its first moves; at 3+2, 9 s of a 10 s target.
-    alpha: f64,
-    /// 0.5: half the increment. Below 1, so a stable move spends less than the increment and a
-    /// Fischer clock settles above zero instead of draining; instability, through `r`, is what
-    /// spends beyond it.
-    beta: f64,
-    /// 2.0: a best move changing at every depth (`C = 1`) triples the target, the moves where more
-    /// depth most often changes the choice.
-    r: f64,
-    /// 0.5: a depth costs about as much as all the shallower ones together, so one started past
-    /// half the target would likely be aborted at `target` and its time wasted.
-    s: f64,
-}
-
-pub(crate) const TIME_PARAMETERS: TimeParameters = TimeParameters { alpha: 0.05, beta: 0.5, r: 2.0, s: 0.5 };
-
-/// The cap on any one move, as a fraction of the remaining clock. Under Fischer it binds only in
-/// deep time trouble (even at full instability, only when `T < 4.3 * I` with `F = 1`), and a clock hitting it every move still settles at `2 * I` instead of
-/// draining. Near a refill (`M` small) it is what decides, letting the last move before the control
-/// spend half the clock, the rest carrying over.
-const MAX_CLOCK_FRACTION: f64 = 0.5;
-
 /// The `Move Overhead` option's default, in milliseconds: the time a move is assumed to lose outside
-/// the search's own timing, kept back from every clock and `movetime` (`time_limit`). It covers the
-/// search noticing its deadline (every `CHECK_INTERVAL` nodes, about a millisecond with a network at
-/// the 841,150 nodes/s per thread benched 2026-11-09), unwinding and writing `bestmove`, the GUI's
-/// own handling, and a core briefly taken away when a tester plays several games on one machine.
-/// Stockfish's default is 10; 20 leaves room above it at no measurable cost (about 0.8 s set aside at
-/// the start of a 40/15 control, 40 ms under Fischer). A fixed amount, not a fraction of the clock,
-/// since lag does not shrink with the clock. It matters at default settings: rating-list testers set
-/// no option. lichess-bot keeps a margin of its own on top.
-pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 20;
+/// the search's own timing, kept back once from the clock (`time_bounds_ms`). Reckless's own
+/// `MoveOverhead` default, followed as it is, with its fixed `EXTRA_MARGIN_MS` on top (the developer,
+/// 2026-11-13). A fixed amount, not a fraction of the clock, since lag does not shrink with the
+/// clock. It matters at default settings: rating-list testers set no option. lichess-bot keeps a
+/// margin of its own on top.
+pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 100;
 
-/// `movetime`'s fraction of the target past which no new depth starts: its own `s`, at the same
-/// value for the same reason.
+/// A `Fixed` target's fraction past which no new depth starts: a depth costs about as much as all
+/// the shallower ones together, so one started past half the target would likely be aborted.
 const FIXED_STOP_FRACTION: f64 = 0.5;
 
-/// The clock target of one move, in milliseconds -- the one place the formula of `TimeParameters`
-/// lives. `falling` is `falling_score_factor`'s `F`, multiplying the target before the cap. A
-/// `movestogo 0` is not valid UCI; it is read as `M = 1` rather than dividing by zero.
-fn clock_target_ms(
-    time_ms: u64, inc_ms: u64, moves_to_go: Option<u32>, instability: f64, falling: f64, p: &TimeParameters,
-) -> u64 {
-    let time = time_ms as f64;
-    let inc = inc_ms as f64;
-    let per_move = match moves_to_go {
-        Some(moves) => 1.0 / f64::from(moves.max(1)),
-        None => 0.0,
-    };
-    let target = ((p.alpha + per_move) * time + p.beta * inc) * (1.0 + p.r * instability) * falling;
-    target.min(MAX_CLOCK_FRACTION * time).round() as u64
+/// Kept back from both bounds after everything else, on top of the move overhead: Reckless's fixed
+/// `TIME_OVERHEAD_MS`, hand-picked, never tuned.
+const EXTRA_MARGIN_MS: u64 = 15;
+
+/// The parameters of the time management, modelled on Reckless's (codedeliveryservice/Reckless,
+/// `src/time.rs` and `src/search.rs`, read 2026-11-13): its structure, and its constants as starting
+/// values. Fattorini's code is its own, written from that design, not from Reckless's source. It
+/// replaced two earlier managements of Fattorini's own after beating the first at 10+0.1 and at
+/// 180+2 (2026-11-13).
+///
+/// ```text
+/// Fischer:   avail = max(T - o, 0)
+///            soft  = min(max(soft_max - soft_rise * exp(-soft_rate * fullmove), MIN_SOFT_FRACTION) * avail + INC_FRACTION * I, avail)
+///            hard  = min(hard_fraction * avail + INC_FRACTION * I, hard_soft_ratio * soft, avail)
+/// movestogo: base  = avail / M + INC_FRACTION * I
+///            soft  = min(CYCLIC_SOFT * base, avail + I)
+///            hard  = min(CYCLIC_HARD * base, avail + I)
+/// then both minus EXTRA_MARGIN_MS
+/// ```
+///
+/// After every completed depth, the soft bound is multiplied by the product of five factors
+/// (`TimeManager::multiplier`): node fraction, score trend, best-move stability, score
+/// stability and best-move changes.
+///
+/// Every field is tuned by the time management's SPSA, and is real-valued. **Fattorini's:**
+/// `hard_soft_ratio`, `multiplier_min`, `multiplier_max` and `nodes_a` started from values chosen
+/// for Fattorini's search after Reckless's own spent its clock by move 30 in a 180+2 test.
+/// **Reckless's:** every other one started from Reckless's SPSA output (its sessions up to "SMP
+/// SPSA session 200k games", #1072), tuned to Reckless's search. Reckless's hand-picked constants
+/// are never tuned, so they are not here: `INC_FRACTION`, `CYCLIC_SOFT`, `CYCLIC_HARD` and
+/// `EXTRA_MARGIN_MS`. Reckless's hand-picked score window is, as `eval_window`, since it is compared
+/// with the evaluator's scores.
+///
+/// Every field compared with a score is in the evaluator's own unit (`translated`), as the search's.
+///
+/// One set per network, as the search's: a tune writes `time-parameters.txt` beside it, since the
+/// factors read the network's scores and the tree its evaluation shapes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeParameters {
+    /// 0.0594: the soft fraction of the clock approached late in the game.
+    pub soft_max: f64,
+    /// 0.0492: how far below `soft_max` the soft fraction starts, at move 0.
+    pub soft_rise: f64,
+    /// 0.0386: how fast, per full move, the soft fraction rises toward `soft_max`.
+    pub soft_rate: f64,
+    /// 0.7281: the hard bound's fraction of the clock.
+    pub hard_fraction: f64,
+    /// 3, Fattorini's: under a Fischer clock the hard bound is at most this many soft bounds. Under
+    /// Reckless's 0.7281 alone, one move could take three quarters of the clock, and in a 180+2
+    /// test it took half (2026-11-13).
+    pub hard_soft_ratio: f64,
+    /// 0.5 and 2.0, Fattorini's: the bounds of the five factors' product, so no move stretches
+    /// its soft bound beyond twice or cuts it below half, whatever the factors read.
+    pub multiplier_min: f64,
+    pub multiplier_max: f64,
+    /// Node fraction `f`, the share of the search's nodes spent under the best move:
+    /// `max(nodes_a - nodes_b * f, nodes_min)`. Large `f`, the move is clear, stop early.
+    pub nodes_a: f64,
+    pub nodes_b: f64,
+    pub nodes_min: f64,
+    /// Score trend `d`, the previous move's score minus this depth's, in the evaluator's unit:
+    /// `clamp(trend_a + trend_b * d, trend_min, trend_max)`. Its neutral point is a drop of about
+    /// 5 cp, not 0: an unchanged score gives `trend_a`.
+    pub trend_a: f64,
+    pub trend_b: f64,
+    pub trend_min: f64,
+    pub trend_max: f64,
+    /// Best-move stability `n`, the depths in a row with the same best move:
+    /// `max(pv_a - pv_b * n, pv_min)`.
+    pub pv_a: f64,
+    pub pv_b: f64,
+    pub pv_min: f64,
+    /// Score stability `n`, the depths in a row with the score within `eval_window` of its
+    /// running average: `max(eval_a - eval_b * n, eval_min)`.
+    pub eval_a: f64,
+    pub eval_b: f64,
+    pub eval_min: f64,
+    /// Best-move changes `c` during the depth, every new leader at the root counted, aspiration
+    /// re-searches included: `changes_a + ln(1 + changes_b * c)`.
+    pub changes_a: f64,
+    pub changes_b: f64,
+    /// 12, hand-picked by Reckless and untouched by every SPSA session checked, tuned here: the
+    /// score stability's window, in the evaluator's unit.
+    pub eval_window: f64,
 }
 
-/// The score drop, in `piece_value`'s centipawns, that moves the falling-score factor by 1: a drop
-/// of a third of it is about 17% more time, a rise of 40% of it the floor. A round default, scaled
-/// to the evaluator's own pawn (`falling_score_factor`), so a real pawn buys the same time under
-/// every evaluation; judged with the factor as a whole by one duel.
-const FALLING_SCORE_SCALE_CP: i32 = 200;
+/// 0.75, hand-picked by Reckless, never tuned: the share of the increment added to both bounds.
+const INC_FRACTION: f64 = 0.75;
+/// 1.0, hand-picked by Reckless, never tuned: under `movestogo`, the soft bound in even shares of
+/// the clock. Never exercised by a Fischer tune.
+const CYCLIC_SOFT: f64 = 1.0;
+/// 5.0, hand-picked by Reckless, never tuned: under `movestogo`, the hard bound in even shares.
+const CYCLIC_HARD: f64 = 5.0;
+/// The soft fraction's floor: a tune may perturb `soft_rise` past `soft_max`, which would make the
+/// fraction at move 0 negative. Never reached at the defaults, whose fraction starts at 0.0102.
+const MIN_SOFT_FRACTION: f64 = 0.005;
 
-/// The bounds of the falling-score factor: Stockfish's `std::clamp(fallingEval, 0.576, 1.728)`
-/// (`search.cpp`, fetched 2026-10-08), rounded.
-const FALLING_SCORE_MIN: f64 = 0.6;
-const FALLING_SCORE_MAX: f64 = 1.7;
-
-/// `F`, the falling-score factor of the clock target: above 1 when `current`, the score of the
-/// depth just completed, is below `previous`, the engine's previous move's final score (the search
-/// is finding the position worse than the game thought), below 1 when above it. Stockfish's
-/// `fallingEval`, with one reference instead of two: the previous move's score, without its ring of
-/// the last moves' scores. 1 with no previous score, or when either score is a mate or tablebase
-/// score, whose bands are not evaluations. `pawn_percent` is the evaluator's pawn against
-/// `piece_value`'s.
-fn falling_score_factor(previous: Option<i32>, current: i32, pawn_percent: i32) -> f64 {
-    let Some(previous) = previous else {
-        return 1.0;
+impl TimeParameters {
+    pub const DEFAULT: TimeParameters = TimeParameters {
+        soft_max: 0.0594,
+        soft_rise: 0.0492,
+        soft_rate: 0.0386,
+        hard_fraction: 0.7281,
+        hard_soft_ratio: 3.0,
+        multiplier_min: 0.5,
+        multiplier_max: 2.0,
+        // Fattorini's, not Reckless's 3.1838: `fattorini tm-probe` measured Fattorini's median node
+        // fraction at 0.55 to 0.71 (depths 10 to 18), where Reckless's line gave 1.3 to 1.7, its
+        // floor of 0.546 suggesting Reckless's own fraction sits near 1. Moved so a fraction of 0.7
+        // gives about 0.8, the slope kept (2026-11-13).
+        nodes_a: 2.66,
+        nodes_b: 2.6554,
+        nodes_min: 0.5460,
+        trend_a: 0.7426,
+        trend_b: 0.0480,
+        trend_min: 0.7214,
+        trend_max: 1.4031,
+        pv_a: 1.2881,
+        pv_b: 0.0440,
+        pv_min: 0.7160,
+        eval_a: 1.2664,
+        eval_b: 0.0416,
+        eval_min: 0.8642,
+        changes_a: 1.1500,
+        changes_b: 0.2526,
+        eval_window: 12.0,
     };
-    let decisive = TB_WIN_SCORE - MAX_PLY as i32;
-    if previous.abs() >= decisive || current.abs() >= decisive {
-        return 1.0;
+
+    /// These parameters, reasoned in `piece_value`'s pawn, in an evaluator's own unit whose pawn is
+    /// `pawn_percent` of `piece_value`'s, as `SearchParameters::translated`: the score window times
+    /// `pawn_percent / 100`, the trend's slope, per unit of score, divided by it, the rest kept.
+    pub fn translated(&self, pawn_percent: i32) -> TimeParameters {
+        let factor = f64::from(pawn_percent) / 100.0;
+        TimeParameters { eval_window: self.eval_window * factor, trend_b: self.trend_b / factor, ..*self }
     }
-    let scale = f64::from(FALLING_SCORE_SCALE_CP * pawn_percent) / 100.0;
-    (1.0 + f64::from(previous - current) / scale).clamp(FALLING_SCORE_MIN, FALLING_SCORE_MAX)
+
+    /// The defaults in `evaluator`'s unit, for a network with no time tune; PeSTO's are `DEFAULT`.
+    pub fn untuned_for(evaluator: Option<&Network>) -> TimeParameters {
+        TimeParameters::DEFAULT.translated(evaluator.map_or(100, Network::pawn_percent))
+    }
+
+    /// The fields' names, in declaration order: the keys of a `time-parameters.txt`, and the order
+    /// of `values` and `from_values`.
+    pub const NAMES: [&'static str; 23] = [
+        "soft_max",
+        "soft_rise",
+        "soft_rate",
+        "hard_fraction",
+        "hard_soft_ratio",
+        "multiplier_min",
+        "multiplier_max",
+        "nodes_a",
+        "nodes_b",
+        "nodes_min",
+        "trend_a",
+        "trend_b",
+        "trend_min",
+        "trend_max",
+        "pv_a",
+        "pv_b",
+        "pv_min",
+        "eval_a",
+        "eval_b",
+        "eval_min",
+        "changes_a",
+        "changes_b",
+        "eval_window",
+    ];
+
+    /// What each field does, in plain words, in `NAMES`' order: shown beside a tune's values.
+    pub const DESCRIPTIONS: [&'static str; 23] = [
+        "share of the clock a move aims for, late in the game",
+        "how much less a move aims for at the start of the game",
+        "how fast the aim grows toward the late-game share, per move",
+        "share of the clock a move may never pass",
+        "the most a move may take, in aimed-for times",
+        "the shortest a move may be cut to, in aimed-for times",
+        "the longest a move may be stretched to, in aimed-for times",
+        "think longer when the best move took few of the nodes: how much",
+        "think longer when the best move took few of the nodes: how steeply",
+        "the least a clear best move cuts the think to",
+        "think longer when the score falls: at an unchanged score",
+        "think longer when the score falls: per centipawn",
+        "the least a rising score cuts the think to",
+        "the most a falling score stretches the think to",
+        "think shorter as the best move stays the same: at first",
+        "think shorter as the best move stays the same: per depth",
+        "the least a stable best move cuts the think to",
+        "think shorter as the score stays steady: at first",
+        "think shorter as the score stays steady: per depth",
+        "the least a steady score cuts the think to",
+        "think longer when the best move keeps changing: at no change",
+        "think longer when the best move keeps changing: per change",
+        "how close to its average a score must stay to count as steady",
+    ];
+
+    /// The fields as an array, in `NAMES`' order.
+    pub fn values(&self) -> [f64; 23] {
+        [
+            self.soft_max,
+            self.soft_rise,
+            self.soft_rate,
+            self.hard_fraction,
+            self.hard_soft_ratio,
+            self.multiplier_min,
+            self.multiplier_max,
+            self.nodes_a,
+            self.nodes_b,
+            self.nodes_min,
+            self.trend_a,
+            self.trend_b,
+            self.trend_min,
+            self.trend_max,
+            self.pv_a,
+            self.pv_b,
+            self.pv_min,
+            self.eval_a,
+            self.eval_b,
+            self.eval_min,
+            self.changes_a,
+            self.changes_b,
+            self.eval_window,
+        ]
+    }
+
+    /// The inverse of `values`.
+    pub fn from_values(values: [f64; 23]) -> TimeParameters {
+        let [soft_max, soft_rise, soft_rate, hard_fraction, hard_soft_ratio, multiplier_min, multiplier_max, nodes_a, nodes_b, nodes_min, trend_a, trend_b, trend_min, trend_max, pv_a, pv_b, pv_min, eval_a, eval_b, eval_min, changes_a, changes_b, eval_window] =
+            values;
+        TimeParameters {
+            soft_max,
+            soft_rise,
+            soft_rate,
+            hard_fraction,
+            hard_soft_ratio,
+            multiplier_min,
+            multiplier_max,
+            nodes_a,
+            nodes_b,
+            nodes_min,
+            trend_a,
+            trend_b,
+            trend_min,
+            trend_max,
+            pv_a,
+            pv_b,
+            pv_min,
+            eval_a,
+            eval_b,
+            eval_min,
+            changes_a,
+            changes_b,
+            eval_window,
+        }
+    }
+
+    /// The text of a `time-parameters.txt`: `UNITS_LINE`, then one `name<TAB>value` line per field,
+    /// in `NAMES`' order, each value in Rust's shortest form that reads back to the same `f64`.
+    pub fn to_file_text(&self) -> String {
+        let mut text = format!("{UNITS_LINE}\n");
+        for (name, value) in TimeParameters::NAMES.iter().zip(self.values()) {
+            text.push_str(&format!("{name}\t{value}\n"));
+        }
+        text
+    }
+
+    /// The parameters in a `time-parameters.txt`'s `text`, read from `path` (named in errors).
+    /// `UNITS_LINE` first, then every field exactly once, in any order, each a finite number, and
+    /// nothing else, as `SearchParameters::parse_file_text`.
+    pub fn parse_file_text(path: &str, text: &str) -> Result<TimeParameters, String> {
+        let mut lines = text.lines();
+        if lines.next() != Some(UNITS_LINE) {
+            return Err(format!("{path}: a time tune from before its score window moved into the network's unit: retune it, or play it @untuned"));
+        }
+        let mut values: [Option<f64>; 23] = [None; 23];
+        for line in lines {
+            let Some((name, value)) = line.split_once('\t') else {
+                return Err(format!("{path}: expected \"name<TAB>value\", got {line:?}"));
+            };
+            let Some(index) = TimeParameters::NAMES.iter().position(|&known| known == name) else {
+                return Err(format!("{path}: unknown time parameter {name:?}"));
+            };
+            let Some(value) = value.trim().parse::<f64>().ok().filter(|value| value.is_finite()) else {
+                return Err(format!("{path}: {name} is not a finite number: {value:?}"));
+            };
+            if values[index].replace(value).is_some() {
+                return Err(format!("{path}: {name} appears twice"));
+            }
+        }
+        let mut complete = [0.0; 23];
+        for (index, value) in values.iter().enumerate() {
+            let Some(value) = value else {
+                return Err(format!("{path}: {} is missing", TimeParameters::NAMES[index]));
+            };
+            complete[index] = *value;
+        }
+        Ok(TimeParameters::from_values(complete))
+    }
+
+    /// An old, classical `time-parameters.txt`'s `text` (no `UNITS_LINE`, no `eval_window`), in the
+    /// unit of a network whose pawn is `pawn_percent` of `piece_value`'s: `eval_window` at its
+    /// default, then `translated`, which scales the window and the trend's slope exactly as the old
+    /// time manager did, so the tune plays as it did (`fattorini translate-tune`).
+    pub fn from_classical_text(path: &str, text: &str, pawn_percent: i32) -> Result<TimeParameters, String> {
+        let full = with_missing_fields(text, &TimeParameters::NAMES, &TimeParameters::DEFAULT.values().map(|value| value.to_string()), 22);
+        TimeParameters::parse_file_text(path, &full).map(|parameters| parameters.translated(pawn_percent))
+    }
+
+    /// The `time-parameters.txt` at `path`: `None` when there is none, or when it is an old, classical
+    /// tune (no `UNITS_LINE`), as `SearchParameters::read_file`; an `Err` when it cannot be read or
+    /// parsed.
+    pub fn read_file(path: &str) -> Result<Option<TimeParameters>, String> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{path}: {error}")),
+        };
+        if text.lines().next() != Some(UNITS_LINE) {
+            return Ok(None);
+        }
+        TimeParameters::parse_file_text(path, &text).map(Some)
+    }
+
+    /// Writes these parameters to `path`, through a `.tmp` file renamed into place.
+    pub fn write_file(&self, path: &str) -> Result<(), String> {
+        let tmp_path = format!("{path}.tmp");
+        std::fs::write(&tmp_path, self.to_file_text()).map_err(|error| format!("{tmp_path}: {error}"))?;
+        std::fs::rename(&tmp_path, path).map_err(|error| format!("{path}: {error}"))
+    }
+}
+
+/// The base soft and hard bounds of one move, in milliseconds, before the soft one is scaled -- the
+/// one place the formula of `TimeParameters` lives. A `movestogo 0` is read as 1.
+fn time_bounds_ms(
+    time_ms: u64, inc_ms: u64, moves_to_go: Option<u32>, fullmove: u32, overhead_ms: u64, p: &TimeParameters,
+) -> (u64, u64) {
+    let avail = time_ms.saturating_sub(overhead_ms) as f64;
+    let inc = inc_ms as f64;
+    let (soft, hard) = match moves_to_go {
+        None => {
+            let scale = (p.soft_max - p.soft_rise * (-p.soft_rate * f64::from(fullmove)).exp()).max(MIN_SOFT_FRACTION);
+            let soft = (scale * avail + INC_FRACTION * inc).min(avail);
+            let hard = (p.hard_fraction * avail + INC_FRACTION * inc).min(p.hard_soft_ratio * soft).min(avail);
+            (soft, hard)
+        }
+        Some(moves) => {
+            let base = avail / f64::from(moves.max(1)) + INC_FRACTION * inc;
+            ((CYCLIC_SOFT * base).min(avail + inc), (CYCLIC_HARD * base).min(avail + inc))
+        }
+    };
+    let margin = |ms: f64| (ms as u64).saturating_sub(EXTRA_MARGIN_MS);
+    (margin(soft), margin(hard))
 }
 
 /// A ponder search's state, shared between `uci.rs` and thread 0. A ponder search is the game
@@ -3322,71 +3736,192 @@ fn may_start_next_depth(time_manager: &TimeManager, ponder: Option<&PonderState>
 }
 
 /// Thread 0's time decisions across one iterative deepening run: when to start a new depth, and the
-/// deadline of the one it starts.
-///
-/// The target is recomputed after every completed depth, from the search instability `C`: the
-/// discounted number of best move changes, `C[0] = C[1] = 1` (nothing is known yet), then
-/// `C[k + 1] = 0.5 * C[k] + 0.5 * (move[k] != move[k + 1])`, which stays in `[0, 1]`. A depth runs
-/// against the target fixed when it started, so the deadline inside the tree never moves. A stable
-/// depth can shrink the target below the time already elapsed, which just stops at once.
-///
-/// Under a clock it is also recomputed from the falling-score factor `F` (`falling_score_factor`),
-/// from the score of the depth just completed against the previous move's; 1 before any depth.
+/// deadline of the one it starts. Under a clock, a new depth starts while the elapsed time is under
+/// the soft bound times the five factors' product (`multiplier`), recomputed after every completed
+/// depth; the deadline is the hard bound, fixed for the move, so the deadline inside the tree never
+/// moves.
 struct TimeManager {
     started: Instant,
     limit: Option<TimeLimit>,
-    instability: f64,
     last_move: Option<Move>,
-    /// The evaluator's pawn against `piece_value`'s, in percent, which scales `F`.
-    pawn_percent: i32,
-    falling: f64,
+    /// The parameters the factors read under a limit other than a clock (`tm-probe`): the
+    /// evaluator's untuned ones (`TimeParameters::untuned_for`).
+    untuned: TimeParameters,
+    /// What the five factors read.
+    counters: TimeCounters,
+}
+
+/// The time manager's five factors after a completed depth, and what they read: the share of the
+/// root's nodes spent under the best move (`fraction`), the two stability counters and the
+/// best-move changes; their product, `multiplier`, scales the soft bound. Public for
+/// `fattorini tm-probe`, which measures them on Fattorini's own search.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimeFactors {
+    pub fraction: f64,
+    pub pv_stable: u32,
+    pub eval_stable: u32,
+    pub best_move_changes: u32,
+    pub nodes: f64,
+    pub trend: f64,
+    pub pv: f64,
+    pub eval: f64,
+    pub changes: f64,
+    /// The five factors' product, and `multiplier`, the product within `multiplier_min` and
+    /// `multiplier_max`: what the soft bound is scaled by.
+    pub product: f64,
+    pub multiplier: f64,
+}
+
+/// What the time manager's five factors read, gathered across the depths of one search
+/// (`TimeManager::record_root_stats`, `TimeManager::record_iteration`).
+#[derive(Default)]
+struct TimeCounters {
+    /// Nodes spent under each root move, summed over every completed depth.
+    root_nodes: Vec<(Move, u64)>,
+    /// Nodes of every completed depth.
+    total_nodes: u64,
+    /// Best-move changes during the last completed depth.
+    changes: u32,
+    /// The running average of the root score, `(average + score) / 2` after every aspiration
+    /// attempt, seeded with the previous move's score (0 without one).
+    average: i32,
+    /// Depths in a row with the score within the eval window of `average`.
+    eval_stable: u32,
+    /// Depths in a row with the same best move.
+    pv_stable: u32,
+    /// The last completed depth's best move and score.
+    best: Option<(Move, i32)>,
 }
 
 impl TimeManager {
-    fn new(limit: Option<TimeLimit>, started: Instant, pawn_percent: i32) -> TimeManager {
-        TimeManager { started, limit, instability: 1.0, last_move: None, pawn_percent, falling: 1.0 }
+    fn new(limit: Option<TimeLimit>, started: Instant, untuned: TimeParameters) -> TimeManager {
+        let average = match limit {
+            Some(TimeLimit::Clock { previous_score: Some(score), .. }) => score,
+            _ => 0,
+        };
+        TimeManager { started, limit, last_move: None, untuned, counters: TimeCounters { average, ..TimeCounters::default() } }
     }
 
-    /// Updates the instability with the best move of a depth that just completed, and `F` with its
-    /// score.
-    fn record_iteration(&mut self, best_move: Move, score: i32) {
-        self.instability = match self.last_move {
-            None => 1.0,
-            Some(last_move) => 0.5 * self.instability + 0.5 * f64::from(u8::from(last_move != best_move)),
-        };
-        self.last_move = Some(best_move);
-        if let Some(TimeLimit::Clock { previous_score, .. }) = self.limit {
-            self.falling = falling_score_factor(previous_score, score, self.pawn_percent);
+    /// Takes in what the root of a depth that just completed counted (`RootStats`) and its nodes,
+    /// before `record_iteration`.
+    fn record_root_stats(&mut self, stats: &RootStats, nodes: u64) {
+        let counters = &mut self.counters;
+        for &(mv, move_nodes) in &stats.nodes {
+            match counters.root_nodes.iter_mut().find(|(seen, _)| *seen == mv) {
+                Some((_, total)) => *total += move_nodes,
+                None => counters.root_nodes.push((mv, move_nodes)),
+            }
+        }
+        counters.total_nodes += nodes;
+        counters.changes = stats.best_move_changes;
+        for &score in &stats.attempt_scores {
+            counters.average = ((i64::from(counters.average) + i64::from(score)) / 2) as i32;
         }
     }
 
-    /// `None` when there is no time limit at all.
+    /// Updates the two stability counters with the best move and score of a depth that just
+    /// completed, after `record_root_stats`.
+    fn record_iteration(&mut self, best_move: Move, score: i32) {
+        let window = self.parameters().eval_window;
+        let counters = &mut self.counters;
+        counters.eval_stable = if f64::from((score - counters.average).abs()) < window { counters.eval_stable + 1 } else { 0 };
+        counters.pv_stable = if self.last_move == Some(best_move) { counters.pv_stable + 1 } else { 0 };
+        counters.best = Some((best_move, score));
+        self.last_move = Some(best_move);
+    }
+
+    /// The clock's time parameters; the evaluator's untuned ones under any other limit, where
+    /// `tm-probe` still reads the factors.
+    fn parameters(&self) -> TimeParameters {
+        match self.limit {
+            Some(TimeLimit::Clock { time, .. }) => time,
+            _ => self.untuned,
+        }
+    }
+
+    /// The product of the five factors (`TimeParameters`), bounded, which scales the soft bound; 1
+    /// before any depth has completed.
+    fn multiplier(&self) -> f64 {
+        self.factors().map_or(1.0, |factors| factors.multiplier)
+    }
+
+    /// The five factors as they stand, and what they read; `None` before any depth has completed.
+    fn factors(&self) -> Option<TimeFactors> {
+        let p = &self.parameters();
+        let counters = &self.counters;
+        let (best, score) = counters.best?;
+        let best_nodes = counters.root_nodes.iter().find(|(mv, _)| *mv == best).map_or(0, |(_, nodes)| *nodes);
+        let fraction = if counters.total_nodes == 0 { 0.0 } else { best_nodes as f64 / counters.total_nodes as f64 };
+        let nodes = (p.nodes_a - p.nodes_b * fraction).max(p.nodes_min);
+
+        // 1 with no previous score or a decisive one, whose bands are not evaluations: a deliberate
+        // exception to Reckless, whose trend has no such case.
+        let previous = match self.limit {
+            Some(TimeLimit::Clock { previous_score, .. }) => previous_score,
+            _ => None,
+        };
+        let decisive = TB_WIN_SCORE - MAX_PLY as i32;
+        let trend = match previous {
+            Some(previous) if previous.abs() < decisive && score.abs() < decisive => {
+                let drop = f64::from(previous - score);
+                (p.trend_a + p.trend_b * drop).clamp(p.trend_min, p.trend_max)
+            }
+            _ => 1.0,
+        };
+
+        let pv = (p.pv_a - p.pv_b * f64::from(counters.pv_stable)).max(p.pv_min);
+        let eval = (p.eval_a - p.eval_b * f64::from(counters.eval_stable)).max(p.eval_min);
+        let changes = p.changes_a + (p.changes_b * f64::from(counters.changes)).ln_1p();
+        Some(TimeFactors {
+            fraction,
+            pv_stable: counters.pv_stable,
+            eval_stable: counters.eval_stable,
+            best_move_changes: counters.changes,
+            nodes,
+            trend,
+            pv,
+            eval,
+            changes,
+            product: nodes * trend * pv * eval * changes,
+            multiplier: (nodes * trend * pv * eval * changes).clamp(p.multiplier_min, p.multiplier_max),
+        })
+    }
+
+    /// The base soft and hard bounds under a clock, `None` for any other limit.
+    fn bounds(&self) -> Option<(Duration, Duration)> {
+        let Some(TimeLimit::Clock { time_ms, inc_ms, moves_to_go, overhead_ms, fullmove, time, .. }) = self.limit else {
+            return None;
+        };
+        let (soft, hard) = time_bounds_ms(time_ms, inc_ms, moves_to_go, fullmove, overhead_ms, &time);
+        Some((Duration::from_millis(soft), Duration::from_millis(hard)))
+    }
+
+    /// `None` when there is no time limit at all. Under a clock, the hard bound.
     fn target(&self) -> Option<Duration> {
         match self.limit? {
             TimeLimit::Fixed { target_ms } => Some(Duration::from_millis(target_ms)),
-            TimeLimit::Clock { time_ms, inc_ms, moves_to_go, single_move, .. } => {
-                let target =
-                    clock_target_ms(time_ms, inc_ms, moves_to_go, self.instability, self.falling, &TIME_PARAMETERS);
-                // After the formula and `MAX_CLOCK_FRACTION`, so the cap only ever lowers it.
-                let target = if single_move { target.min(SINGLE_MOVE_CAP_MS) } else { target };
-                Some(Duration::from_millis(target))
+            TimeLimit::Movetime { ms } => Some(Duration::from_millis(ms.saturating_sub(EXTRA_MARGIN_MS))),
+            TimeLimit::Clock { .. } => self.bounds().map(|(_, hard)| hard),
+        }
+    }
+
+    /// Whether a new depth may start: under a clock, the elapsed time is still under the soft bound
+    /// times `multiplier`; under `movetime`, under `movetime` itself; under a `Fixed` target, under
+    /// `FIXED_STOP_FRACTION` of it.
+    fn should_start_next(&self) -> bool {
+        match self.limit {
+            None => true,
+            Some(TimeLimit::Clock { .. }) => {
+                self.bounds().is_none_or(|(soft, _)| self.started.elapsed() < soft.mul_f64(self.multiplier()))
+            }
+            Some(TimeLimit::Movetime { ms }) => self.started.elapsed() < Duration::from_millis(ms),
+            Some(TimeLimit::Fixed { target_ms }) => {
+                self.started.elapsed() < Duration::from_millis(target_ms).mul_f64(FIXED_STOP_FRACTION)
             }
         }
     }
 
-    /// Whether a new depth may start: the elapsed time is still under `s * target`.
-    fn should_start_next(&self) -> bool {
-        let Some(target) = self.target() else {
-            return true;
-        };
-        let stop_fraction = match self.limit {
-            Some(TimeLimit::Clock { .. }) => TIME_PARAMETERS.s,
-            _ => FIXED_STOP_FRACTION,
-        };
-        self.started.elapsed() < target.mul_f64(stop_fraction)
-    }
-
-    /// The instant the depth about to start must abort at.
+    /// The instant the depth about to start must abort at: under a clock, the hard bound.
     fn deadline(&self) -> Option<Instant> {
         self.target().map(|target| self.started + target)
     }
@@ -3407,15 +3942,10 @@ impl TimeManager {
 /// own time field is missing entirely, there's nothing to plan from, so this falls back to `None`
 /// too -- the same "no limit" behavior as a bare `go`.
 ///
-/// `move_overhead_ms` (the `Move Overhead` option, `DEFAULT_MOVE_OVERHEAD_MS`) is kept back before
-/// anything plans with the time, so a move never plans to spend it. When it takes all the time, the
-/// target is 0: depth 1, which has no deadline, still runs and answers, and nothing deeper starts --
-/// what `movetime 0` has always meant. No floor of 1 ms, which would let a fast depth 2 start. From the clock,
-/// once per move it must still cover: `M + 2` times under `movestogo` (Stockfish's `2 + mtg`), one
-/// for each move left before the control and two spare; twice under Fischer, where the increment
-/// refills the clock and a stable move spends half of it. From `movetime` once, unlike Stockfish:
-/// the search stops at exactly its target, so without it every move would run past `movetime` by
-/// its unwinding and its `bestmove`.
+/// `time`, the player's time parameters, travels inside a clock limit, the one limit that reads it.
+/// `move_overhead_ms` (the `Move Overhead` option, `DEFAULT_MOVE_OVERHEAD_MS`) travels beside the
+/// clock, which is passed as given; `time_bounds_ms` keeps it back once. `movetime` keeps none back,
+/// Reckless's way (`TimeLimit::Movetime`).
 #[allow(clippy::too_many_arguments)]
 pub fn time_limit(
     board: &Board,
@@ -3427,26 +3957,27 @@ pub fn time_limit(
     movetime: Option<u64>,
     infinite: bool,
     move_overhead_ms: u64,
+    time: TimeParameters,
 ) -> Option<TimeLimit> {
     if infinite {
         return None;
     }
     if let Some(movetime) = movetime {
-        return Some(TimeLimit::Fixed { target_ms: movetime.saturating_sub(move_overhead_ms) });
+        return Some(TimeLimit::Movetime { ms: movetime });
     }
 
     let (my_time, my_inc) = match board.side_to_move() {
         Color::White => (wtime, winc.unwrap_or(0)),
         Color::Black => (btime, binc.unwrap_or(0)),
     };
-    let my_time = my_time?;
-    let reserves = movestogo.map_or(2, |moves| u64::from(moves.max(1)) + 2);
     Some(TimeLimit::Clock {
-        time_ms: my_time.saturating_sub(move_overhead_ms.saturating_mul(reserves)),
+        time_ms: my_time?,
         inc_ms: my_inc,
         moves_to_go: movestogo,
-        single_move: false,
         previous_score: None,
+        overhead_ms: move_overhead_ms,
+        fullmove: 1,
+        time,
     })
 }
 
@@ -3531,10 +4062,10 @@ fn search_root(
 }
 
 /// The parameters a search uses when its caller gives none: `evaluator`'s tuning
-/// (`Network::tuning`, from the files beside its own) if there is one, else
-/// `SearchParameters::DEFAULT`.
+/// (`Network::tuning`, from the files beside its own) if there is one, else the defaults in its
+/// unit (`SearchParameters::translated` by its pawn scale); PeSTO's, `SearchParameters::DEFAULT`.
 pub fn default_parameters_for(evaluator: Option<&Network>) -> SearchParameters {
-    evaluator.map_or(SearchParameters::DEFAULT, |network| network.tuning().parameters())
+    evaluator.map_or(SearchParameters::DEFAULT, |network| network.tuning().parameters(network.pawn_percent()))
 }
 
 /// The PeSTO evaluation of `board` once the pending captures are resolved: the search's own
@@ -3558,7 +4089,34 @@ pub fn pesto_quiescence(board: &Board) -> i32 {
 /// What one root search hands back: the principal variation, its score, the nodes, whether it was
 /// stopped, the selective depth, then the killers, history, continuation history and correction
 /// history the next iteration starts from.
-type RootResult = (Vec<Move>, i32, u64, bool, u32, Vec<[Option<Move>; 2]>, [[i32; 64]; 12], Vec<i32>, Vec<i32>);
+type RootResult =
+    (Vec<Move>, i32, u64, bool, u32, Vec<[Option<Move>; 2]>, [[i32; 64]; 12], Vec<i32>, Vec<i32>, RootStats);
+
+/// What the root of one depth's search counts for the time manager
+/// (`TimeManager::record_root_stats`), gathered at `ply == 0` in `alpha_beta_with_buffer` and in
+/// `search_root_pondering`'s aspiration loop, over every attempt of the depth.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RootStats {
+    /// Nodes spent under each root move searched.
+    nodes: Vec<(Move, u64)>,
+    /// How many times a root move other than the first searched scored above `alpha`: a new leader.
+    best_move_changes: u32,
+    /// The score of every aspiration attempt not stopped, in order.
+    attempt_scores: Vec<i32>,
+}
+
+impl RootStats {
+    /// Adds `nodes` to `mv`'s count, and one change if `new_leader`.
+    fn record(&mut self, mv: Move, nodes: u64, new_leader: bool) {
+        match self.nodes.iter_mut().find(|(seen, _)| *seen == mv) {
+            Some((_, total)) => *total += nodes,
+            None => self.nodes.push((mv, nodes)),
+        }
+        if new_leader {
+            self.best_move_changes += 1;
+        }
+    }
+}
 
 /// `search_root` for a search that may be a ponder search (`ponder`: see `PonderState`).
 /// `parameters` replaces the evaluator's own (`default_parameters_for`) when given.
@@ -3570,7 +4128,25 @@ fn search_root_pondering(
     parameters: Option<SearchParameters>, previous_score: Option<i32>, thread_idx: u32, stop_signal: &AtomicBool,
     excluded_root_moves: &[Move], ponder: Option<&PonderState>,
 ) -> RootResult {
+    search_root_limited(
+        board, depth, deadline, None, ancestors, killers, history, continuation_history, correction_history, tt, tablebase,
+        evaluator, parameters, previous_score, thread_idx, stop_signal, None, excluded_root_moves, ponder,
+    )
+}
+
+/// `search_root_pondering` with a node budget for the iteration (`Search::node_limit`), and for a
+/// helper thread the counter of the helpers' nodes (`Search::helper_nodes`).
+#[allow(clippy::too_many_arguments)]
+fn search_root_limited<'a>(
+    board: &Board, depth: u32, deadline: Option<Instant>, node_limit: Option<u64>, ancestors: Vec<u64>,
+    killers: Vec<[Option<Move>; 2]>, history: [[i32; 64]; 12], continuation_history: Vec<i32>,
+    correction_history: Vec<i32>, tt: &'a TranspositionTable, tablebase: &SyzygyTablebase, evaluator: Option<&Network>,
+    parameters: Option<SearchParameters>, previous_score: Option<i32>, thread_idx: u32, stop_signal: &'a AtomicBool,
+    helper_nodes: Option<&'a AtomicU64>, excluded_root_moves: &[Move], ponder: Option<&PonderState>,
+) -> RootResult {
     let mut search = new_search(depth, deadline, ancestors, killers, history, continuation_history, tt, stop_signal);
+    search.helper_nodes = helper_nodes;
+    search.node_limit = node_limit;
     search.correction_history = correction_history;
     search.ponder = ponder;
     // Set directly on the field new_search itself always defaults to None -- see that
@@ -3617,6 +4193,7 @@ fn search_root_pondering(
         if search.stopped {
             break attempt;
         }
+        search.root_stats.attempt_scores.push(attempt);
         if attempt <= alpha {
             // Fail low: the true score is at most `attempt`, so the window's own floor was
             // set too high. `beta` shrinks to the old `alpha` (the true score is now known to
@@ -3639,7 +4216,7 @@ fn search_root_pondering(
 
     (
         search.pv.line(0).to_vec(), score, search.nodes, search.stopped, search.seldepth, search.killers,
-        search.history, search.continuation_history, search.correction_history,
+        search.history, search.continuation_history, search.correction_history, search.root_stats,
     )
 }
 
@@ -3672,16 +4249,14 @@ pub struct IterationReport {
 ///
 /// `limit` is the time limit of this whole call -- `None` means no time limit at all (every depth
 /// up to `max_depth` runs unconditionally). When `Some`, a `TimeManager` gates every depth after
-/// the first, twice: before starting a new depth, the elapsed time must still be under
-/// `s * target` (a headroom margin, not a plain "not yet over target" check -- since the next depth
-/// is typically far more expensive than the current one, starting one that then has to be aborted
-/// wastes everything it computed). Each depth actually searched beyond the first is given a hard
-/// deadline of `target` from this function's own start -- if it trips, `search_root`'s `stopped`
-/// comes back `true` and that whole iteration is discarded outright (never pushed as an
+/// the first, twice. Before a new depth starts, `should_start_next` must allow it: under a clock,
+/// the elapsed time must still be under the soft bound times the five factors' product
+/// (`TimeManager::multiplier`, recomputed after every completed depth). Each depth searched beyond
+/// the first is then given a deadline, `TimeManager::deadline`: under a clock, the hard bound
+/// from this function's own start, fixed for the whole move. If it trips, `search_root`'s
+/// `stopped` comes back `true` and that whole iteration is discarded outright (never pushed as an
 /// `IterationReport`, never allowed to overwrite `best_move`): an interrupted search's score and
 /// move are exactly as unreliable as each other, for the same reason, so neither is trusted alone.
-/// The target itself is recomputed after every completed depth, from how often the best move has
-/// changed (see `TimeManager`).
 ///
 /// Depth `1` is the one exception to both checks -- it always runs with no deadline at all,
 /// regardless of `limit`. It's cheap enough that it should never actually need interrupting,
@@ -3750,7 +4325,7 @@ pub struct IterationReport {
 /// `SyzygyTablebase::probe` is stateless across calls, nothing here needs to change between one
 /// `go` and the next.
 ///
-/// The between-depths headroom gate below is itself split by `thread_idx`, mirroring the same
+/// The between-depths gate below (`should_start_next`) is itself split by `thread_idx`, mirroring the same
 /// real-engine asymmetry `Search::stop_signal`'s own doc comment describes: only thread `0`
 /// ever computes real elapsed time against `limit` and decides whether to keep going, and it
 /// alone broadcasts that decision to `stop_signal` when it fires. Every other thread never
@@ -3807,8 +4382,72 @@ pub fn choose_best_move_with_progress(
     stop_signal: &AtomicBool,
     ponder: Option<&PonderState>, mut on_iteration: impl FnMut(&IterationReport),
 ) -> (Vec<IterationReport>, Option<Move>) {
+    iterate(
+        board, max_depth, limit, None, ancestors, tt, tablebase, evaluator, parameters, thread_idx, stop_signal, None, ponder,
+        |report, _| on_iteration(report),
+    )
+}
+
+/// `choose_best_move_with_progress` for one thread of a multi-threaded `go`, every thread of it
+/// given the same `helper_nodes`: a helper (`thread_idx` above 0) adds its nodes to it as it
+/// searches, and thread 0 adds it to its own in each report, so the `info` lines it prints count
+/// every thread's nodes, as engines that sum their threads report them. The search itself, its
+/// time management and its node limits are unchanged; with one thread the counter stays 0.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_best_move_threaded(
+    board: &Board, max_depth: u32, limit: Option<TimeLimit>, ancestors: &[u64], tt: &TranspositionTable,
+    tablebase: &SyzygyTablebase, evaluator: Option<&Network>, parameters: Option<SearchParameters>, thread_idx: u32,
+    stop_signal: &AtomicBool, helper_nodes: &AtomicU64, ponder: Option<&PonderState>,
+    mut on_iteration: impl FnMut(&IterationReport),
+) -> (Vec<IterationReport>, Option<Move>) {
+    iterate(
+        board, max_depth, limit, None, ancestors, tt, tablebase, evaluator, parameters, thread_idx, stop_signal,
+        Some(helper_nodes), ponder, |report, _| on_iteration(report),
+    )
+}
+
+/// One thread's search of `board` to `max_depth` or until `max_nodes` nodes, whichever comes first,
+/// no clock: on one thread with a fresh table, the same depths and the same score on every machine.
+/// A depth the cap cuts short is dropped, as a tripped deadline's; depth 1 always completes.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_best_move_capped(
+    board: &Board, max_depth: u32, max_nodes: u64, tt: &TranspositionTable, tablebase: &SyzygyTablebase,
+    evaluator: Option<&Network>, parameters: SearchParameters, stop_signal: &AtomicBool,
+) -> (Vec<IterationReport>, Option<Move>) {
+    iterate(
+        board, max_depth, None, Some(max_nodes), &[], tt, tablebase, evaluator, Some(parameters), 0, stop_signal, None, None,
+        |_, _| {},
+    )
+}
+
+/// One thread's search of `board` to `max_depth`, no clock, `on_depth` given each completed depth
+/// with the time manager's factors as they then stand, though no clock is set: `fattorini tm-probe`.
+#[allow(clippy::too_many_arguments)]
+pub fn choose_best_move_probing(
+    board: &Board, max_depth: u32, tt: &TranspositionTable, tablebase: &SyzygyTablebase, evaluator: Option<&Network>,
+    parameters: SearchParameters, stop_signal: &AtomicBool, mut on_depth: impl FnMut(&IterationReport, Option<TimeFactors>),
+) -> (Vec<IterationReport>, Option<Move>) {
+    iterate(
+        board, max_depth, None, None, &[], tt, tablebase, evaluator, Some(parameters), 0, stop_signal, None, None,
+        |report, manager| on_depth(report, manager.factors()),
+    )
+}
+
+/// `choose_best_move_with_progress`'s loop, `on_iteration` also shown the time manager; `node_cap`,
+/// the nodes of every depth together, each depth after the first given what is left of it;
+/// `helper_nodes`, the helpers' nodes of a multi-threaded `go` (`choose_best_move_threaded`).
+#[allow(clippy::too_many_arguments)]
+fn iterate(
+    board: &Board, max_depth: u32, limit: Option<TimeLimit>, node_cap: Option<u64>, ancestors: &[u64], tt: &TranspositionTable,
+    tablebase: &SyzygyTablebase, evaluator: Option<&Network>, parameters: Option<SearchParameters>, thread_idx: u32,
+    stop_signal: &AtomicBool, helper_nodes: Option<&AtomicU64>,
+    ponder: Option<&PonderState>, mut on_iteration: impl FnMut(&IterationReport, &TimeManager),
+) -> (Vec<IterationReport>, Option<Move>) {
+    // A helper adds its nodes to the counter; thread 0 reads it.
+    let adds_to = helper_nodes.filter(|_| thread_idx != 0);
+    let reads = helper_nodes.filter(|_| thread_idx == 0);
     let started = Instant::now();
-    let mut time_manager = TimeManager::new(limit, started, evaluator.map_or(100, Network::pawn_percent));
+    let mut time_manager = TimeManager::new(limit, started, TimeParameters::untuned_for(evaluator));
     let mut reports = Vec::new();
     let mut total_nodes = 0;
     let mut best_move = None;
@@ -3848,6 +4487,17 @@ pub fn choose_best_move_with_progress(
             }
             time_manager.deadline()
         };
+        // Depth 1 always completes, as it does under a clock; a later one gets what is left.
+        let node_limit = match node_cap {
+            Some(cap) if depth > 1 => {
+                let left = cap.saturating_sub(total_nodes);
+                if left == 0 {
+                    break;
+                }
+                Some(left)
+            }
+            _ => None,
+        };
 
         let (
             pv,
@@ -3859,10 +4509,15 @@ pub fn choose_best_move_with_progress(
             updated_history,
             updated_continuation_history,
             updated_correction_history,
-        ) = search_root_pondering(
-            board, depth, deadline, ancestors.to_vec(), killers, history, continuation_history, correction_history, tt,
-            tablebase, evaluator, parameters, previous_score, thread_idx, stop_signal, &excluded, ponder,
+            root_stats,
+        ) = search_root_limited(
+            board, depth, deadline, node_limit, ancestors.to_vec(), killers, history, continuation_history, correction_history,
+            tt, tablebase, evaluator, parameters, previous_score, thread_idx, stop_signal, adds_to, &excluded, ponder,
         );
+        // The nodes past the iteration's last checkpoint, which the checkpoints did not add.
+        if let Some(counter) = adds_to {
+            counter.fetch_add(nodes % CHECK_INTERVAL, Ordering::Relaxed);
+        }
         // Kept even when `stopped` -- see `search_root`'s own doc comment for why a killer or
         // history entry stays trustworthy evidence regardless of whether the iteration that
         // recorded it finished. The correction history learns only from nodes that finished.
@@ -3879,15 +4534,19 @@ pub fn choose_best_move_with_progress(
         previous_score = Some(score);
         total_nodes += nodes;
         best_move = Some(pv[0]);
+        time_manager.record_root_stats(&root_stats, nodes);
         time_manager.record_iteration(pv[0], score);
         let time_ms = started.elapsed().as_millis() as u64;
-        reports.push(IterationReport { depth, seldepth, score, nodes: total_nodes, pv, time_ms });
+        // Thread 0's report counts the helpers' nodes too, for the `info` line alone: its own
+        // `total_nodes` stays its own, for the node cap.
+        let reported_nodes = total_nodes + reads.map_or(0, |counter| counter.load(Ordering::Relaxed));
+        reports.push(IterationReport { depth, seldepth, score, nodes: reported_nodes, pv, time_ms });
         // Right after the push, not before: on_iteration's whole point is observing a depth
         // that's now actually part of reports, not one about to be discarded by some later
         // check this function doesn't have (there is none after this point today, but the
         // ordering itself is the real guarantee, not an accident of where nothing else happens
         // to intervene yet).
-        on_iteration(reports.last().unwrap());
+        on_iteration(reports.last().unwrap(), &time_manager);
     }
 
     (reports, best_move)
@@ -3937,7 +4596,7 @@ pub fn choose_best_move_multipv_with_progress(
     ponder: Option<&PonderState>, mut on_iteration: impl FnMut(&IterationReport, &[MultiPvLine]),
 ) -> (Vec<IterationReport>, Option<Move>) {
     let started = Instant::now();
-    let mut time_manager = TimeManager::new(limit, started, evaluator.map_or(100, Network::pawn_percent));
+    let mut time_manager = TimeManager::new(limit, started, TimeParameters::untuned_for(evaluator));
     let mut reports = Vec::new();
     let mut total_nodes = 0;
     let mut best_move = None;
@@ -3971,6 +4630,7 @@ pub fn choose_best_move_multipv_with_progress(
             updated_history,
             updated_continuation_history,
             updated_correction_history,
+            root_stats,
         ) = search_root_pondering(
             board, depth, deadline, ancestors.to_vec(), killers.clone(), history, continuation_history.clone(),
             correction_history.clone(), tt, tablebase, evaluator, parameters, previous_score, 0, stop_signal, &tablebase_excluded,
@@ -3985,6 +4645,8 @@ pub fn choose_best_move_multipv_with_progress(
         previous_score = Some(score);
         total_nodes += nodes;
         best_move = Some(pv[0]);
+        // Rank 1 alone feeds the time manager; the extra ranks' nodes stay out of its counts.
+        time_manager.record_root_stats(&root_stats, nodes);
         time_manager.record_iteration(pv[0], score);
 
         // Extra ranks 2..=multipv: one independent, full-window search_root call per rank, at
@@ -4524,7 +5186,7 @@ mod tests {
         // would silently shave this node down to `remaining == 3`, below
         // `NULL_MOVE_MIN_REMAINING`, defeating the very scenario this test means to isolate. Real
         // play has both techniques active and stacking at once; this test isolates one of them.
-        tt.store(board.hash(), Move::new(Square::D1, Square::D2, None), 0, 0, Bound::Upper);
+        tt.store(board.hash(), Move::new(Square::D1, Square::D2, None), 0, 0, Bound::Upper, None);
         let stop_signal = AtomicBool::new(false);
         let mut search =
             new_search(5, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal);
@@ -4548,7 +5210,7 @@ mod tests {
         // fails_high`'s own harmless pre-existing TT move: keeps Internal Iterative Reduction
         // from claiming this node's own `remaining == 4` before null-move pruning's `remaining >=
         // NULL_MOVE_MIN_REMAINING` check gets to see it.
-        tt.store(board.hash(), Move::new(Square::G7, Square::G6, None), 0, 0, Bound::Upper);
+        tt.store(board.hash(), Move::new(Square::G7, Square::G6, None), 0, 0, Bound::Upper, None);
         let stop_signal = AtomicBool::new(false);
         let mut search =
             new_search(5, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal);
@@ -4584,7 +5246,7 @@ mod tests {
         assert!(gives_check(&board, checking_move));
 
         let tt = TranspositionTable::new(1);
-        tt.store(board.hash(), checking_move, 0, 0, Bound::Upper);
+        tt.store(board.hash(), checking_move, 0, 0, Bound::Upper, None);
         let stop_signal = AtomicBool::new(false);
         let beta = 0;
 
@@ -5110,18 +5772,19 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
+            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
+            helper_nodes: None,
             ponder: None,
             ancestors: Vec::new(),
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            pawn_percent: 100,
+            network: None,
             parameters: SearchParameters::DEFAULT,
-            eval_margins: eval_margins(&SearchParameters::DEFAULT, 100),
-            excluded_root_moves: Vec::new(),
+            eval_margins: eval_margins(&SearchParameters::DEFAULT),
+            excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
             scores: Vec::new(),
             quiets: Vec::new(),
             correction_history: vec![0; CORRECTION_HISTORY_LEN],
@@ -5155,18 +5818,19 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
+            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
+            helper_nodes: None,
             ponder: None,
             ancestors: Vec::new(),
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            pawn_percent: 100,
+            network: None,
             parameters: SearchParameters::DEFAULT,
-            eval_margins: eval_margins(&SearchParameters::DEFAULT, 100),
-            excluded_root_moves: Vec::new(),
+            eval_margins: eval_margins(&SearchParameters::DEFAULT),
+            excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
             scores: Vec::new(),
             quiets: Vec::new(),
             correction_history: vec![0; CORRECTION_HISTORY_LEN],
@@ -5199,18 +5863,19 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
+            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
+            helper_nodes: None,
             ponder: None,
             ancestors: Vec::new(),
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            pawn_percent: 100,
+            network: None,
             parameters: SearchParameters::DEFAULT,
-            eval_margins: eval_margins(&SearchParameters::DEFAULT, 100),
-            excluded_root_moves: Vec::new(),
+            eval_margins: eval_margins(&SearchParameters::DEFAULT),
+            excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
             scores: Vec::new(),
             quiets: Vec::new(),
             correction_history: vec![0; CORRECTION_HISTORY_LEN],
@@ -5269,18 +5934,19 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
+            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
+            helper_nodes: None,
             ponder: None,
             ancestors: Vec::new(),
             tt: &tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            pawn_percent: 100,
+            network: None,
             parameters: SearchParameters::DEFAULT,
-            eval_margins: eval_margins(&SearchParameters::DEFAULT, 100),
-            excluded_root_moves: Vec::new(),
+            eval_margins: eval_margins(&SearchParameters::DEFAULT),
+            excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
             scores: Vec::new(),
             quiets: Vec::new(),
             correction_history: vec![0; CORRECTION_HISTORY_LEN],
@@ -5308,18 +5974,19 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
+            node_limit: None,
             null_move_in_progress: false,
             stop_signal,
+            helper_nodes: None,
             ponder: None,
             ancestors: Vec::new(),
             tt,
             tablebase: None,
             evaluator: None,
-            accumulators: Vec::new(),
-            pawn_percent: 100,
+            network: None,
             parameters: SearchParameters::DEFAULT,
-            eval_margins: eval_margins(&SearchParameters::DEFAULT, 100),
-            excluded_root_moves: Vec::new(),
+            eval_margins: eval_margins(&SearchParameters::DEFAULT),
+            excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
             scores: Vec::new(),
             quiets: Vec::new(),
             correction_history: vec![0; CORRECTION_HISTORY_LEN],
@@ -5471,7 +6138,7 @@ mod tests {
         // doesn't itself trigger a cutoff (`0 <= alpha` is false against `-INFINITY`), so this
         // only ever supplies the ordering hint, not an outright resolved score.
         let mv_knight = Move::new(Square::D6, Square::F7, None);
-        tt.store(board.hash(), mv_knight, 0, 0, Bound::Upper);
+        tt.store(board.hash(), mv_knight, 0, 0, Bound::Upper, None);
 
         let stop_signal = AtomicBool::new(false);
         let mut search = quiescence_search(&tt, &stop_signal);
@@ -5503,7 +6170,7 @@ mod tests {
 
         let tt = TranspositionTable::new(1);
         let quiet_king_move = Move::new(Square::E1, Square::E2, None);
-        tt.store(board.hash(), quiet_king_move, 0, 0, Bound::Upper);
+        tt.store(board.hash(), quiet_king_move, 0, 0, Bound::Upper, None);
 
         let stop_signal = AtomicBool::new(false);
         let mut search = quiescence_search(&tt, &stop_signal);
@@ -5604,29 +6271,31 @@ mod tests {
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
         // No increment sent means an increment of 0, and no movestogo means Fischer.
-        let limit = time_limit(&board, Some(60_000), Some(999_999), None, Some(500), None, None, false, 0);
-        assert_eq!(limit, Some(clock(60_000, 0, None, false)));
+        let limit = time_limit(&board, Some(60_000), Some(999_999), None, Some(500), None, None, false, 0, TimeParameters::DEFAULT);
+        assert_eq!(limit, Some(clock(60_000, 0, None, 0, None, 1)));
     }
 
-    /// A clock limit with no previous score.
-    fn clock(time_ms: u64, inc_ms: u64, moves_to_go: Option<u32>, single_move: bool) -> TimeLimit {
-        TimeLimit::Clock { time_ms, inc_ms, moves_to_go, single_move, previous_score: None }
+    /// A clock limit at move `fullmove`.
+    fn clock(
+        time_ms: u64, inc_ms: u64, moves_to_go: Option<u32>, overhead_ms: u64, previous_score: Option<i32>, fullmove: u32,
+    ) -> TimeLimit {
+        TimeLimit::Clock { time_ms, inc_ms, moves_to_go, previous_score, overhead_ms, fullmove, time: TimeParameters::DEFAULT }
     }
 
     #[test]
     fn time_limit_selects_black_time_when_black_is_to_move() {
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, Some(999_999), Some(90_000), Some(7), Some(100), None, None, false, 0);
-        assert_eq!(limit, Some(clock(90_000, 100, None, false)));
+        let limit = time_limit(&board, Some(999_999), Some(90_000), Some(7), Some(100), None, None, false, 0, TimeParameters::DEFAULT);
+        assert_eq!(limit, Some(clock(90_000, 100, None, 0, None, 1)));
     }
 
     #[test]
     fn time_limit_passes_movestogo_through_under_a_repeating_control() {
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, Some(60_000), None, None, None, Some(10), None, false, 0);
-        assert_eq!(limit, Some(clock(60_000, 0, Some(10), false)));
+        let limit = time_limit(&board, Some(60_000), None, None, None, Some(10), None, false, 0, TimeParameters::DEFAULT);
+        assert_eq!(limit, Some(clock(60_000, 0, Some(10), 0, None, 1)));
     }
 
     /// White to move, in check from the queen on g2, with one legal move: `Kxg2`. The pawn keeps
@@ -5634,35 +6303,22 @@ mod tests {
     const ONE_LEGAL_MOVE: &str = "7k/8/8/8/8/8/1p4q1/7K w - - 0 1";
 
     #[test]
-    fn a_single_legal_move_caps_every_kind_of_game_limit_and_nothing_else() {
+    fn a_forced_move_searches_depth_one_under_a_clock_and_is_capped_under_go_depth() {
         let (forced, _) = Board::from_fen(ONE_LEGAL_MOVE).unwrap();
         assert_eq!(crate::movegen::legal::legal_moves(&forced, forced.side_to_move()).len(), 1);
-        let clock_limit = Some(clock(600_000, 0, None, false).with_previous_score(Some(30)));
-        assert_eq!(
-            single_move_limit(&forced, clock_limit),
-            Some(clock(600_000, 0, None, true).with_previous_score(Some(30))),
-            "the cap keeps the previous score"
-        );
+        let clock_limit = Some(clock(600_000, 0, None, 100, Some(30), 20));
+        assert_eq!(single_move_limit(&forced, clock_limit), Some(TimeLimit::Fixed { target_ms: 0 }));
+        assert_eq!(single_move_limit(&forced, Some(TimeLimit::Movetime { ms: 2_000 })), Some(TimeLimit::Fixed { target_ms: 0 }));
+        let manager = TimeManager::new(Some(TimeLimit::Fixed { target_ms: 0 }), Instant::now(), TimeParameters::DEFAULT);
+        assert!(!manager.should_start_next(), "no depth past 1");
         assert_eq!(single_move_limit(&forced, Some(TimeLimit::Fixed { target_ms: 2_000 })), Some(TimeLimit::Fixed { target_ms: 500 }));
         assert_eq!(single_move_limit(&forced, Some(TimeLimit::Fixed { target_ms: 100 })), Some(TimeLimit::Fixed { target_ms: 100 }));
         assert_eq!(single_move_limit(&forced, None), Some(TimeLimit::Fixed { target_ms: 500 }), "go depth, no clock");
 
         let (start, _) = Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        for limit in [clock_limit, Some(TimeLimit::Fixed { target_ms: 2_000 }), None] {
+        for limit in [clock_limit, Some(TimeLimit::Movetime { ms: 2_000 }), Some(TimeLimit::Fixed { target_ms: 2_000 }), None] {
             assert_eq!(single_move_limit(&start, limit), limit, "more than one legal move: unchanged");
         }
-    }
-
-    #[test]
-    fn the_single_move_cap_only_ever_lowers_the_clock_target() {
-        let started = Instant::now();
-        let long = TimeManager::new(Some(clock(600_000, 0, None, true)), started, 100);
-        assert_eq!(long.target(), Some(Duration::from_millis(SINGLE_MOVE_CAP_MS)));
-        // 400 ms left: `MAX_CLOCK_FRACTION` already gives at most 200, under the cap.
-        let short = TimeManager::new(Some(clock(400, 0, None, true)), started, 100);
-        let uncapped = TimeManager::new(Some(clock(400, 0, None, false)), started, 100);
-        assert_eq!(short.target(), uncapped.target());
-        assert!(short.target().unwrap() <= Duration::from_millis(200));
     }
 
     /// Self-play and replay call `choose_best_move` with no limit at all, never through
@@ -5681,8 +6337,8 @@ mod tests {
     fn time_limit_movetime_takes_precedence_over_wtime_and_btime_and_is_used_as_given() {
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, Some(60_000), Some(60_000), None, None, None, Some(2_000), false, 0);
-        assert_eq!(limit, Some(TimeLimit::Fixed { target_ms: 2_000 }));
+        let limit = time_limit(&board, Some(60_000), Some(60_000), None, None, None, Some(2_000), false, 100, TimeParameters::DEFAULT);
+        assert_eq!(limit, Some(TimeLimit::Movetime { ms: 2_000 }));
     }
 
     #[test]
@@ -5692,14 +6348,14 @@ mod tests {
         // Even with a perfectly good wtime present, infinite wins -- meaning "no deadline, run
         // until stop or max_depth," genuinely honored now that go_search runs asynchronously
         // and polls a shared stop flag regardless of whether any deadline was ever set.
-        assert_eq!(time_limit(&board, Some(60_000), None, None, None, None, None, true, 0), None);
+        assert_eq!(time_limit(&board, Some(60_000), None, None, None, None, None, true, 0, TimeParameters::DEFAULT), None);
     }
 
     #[test]
     fn time_limit_is_none_with_no_time_control_at_all() {
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        assert_eq!(time_limit(&board, None, None, None, None, None, None, false, 0), None);
+        assert_eq!(time_limit(&board, None, None, None, None, None, None, false, 0, TimeParameters::DEFAULT), None);
     }
 
     #[test]
@@ -5709,106 +6365,21 @@ mod tests {
         // bare `go`, rather than guessing from the wrong side's clock.
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        assert_eq!(time_limit(&board, None, Some(60_000), None, None, None, None, false, 0), None);
+        assert_eq!(time_limit(&board, None, Some(60_000), None, None, None, None, false, 0, TimeParameters::DEFAULT), None);
     }
 
     #[test]
-    fn the_move_overhead_is_kept_back_twice_from_a_fischer_clock() {
+    fn a_clock_below_the_overhead_still_plays_a_legal_move() {
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, Some(60_000), None, Some(1_000), None, None, None, false, 20);
-        assert_eq!(limit, Some(clock(59_960, 1_000, None, false)), "the increment is left alone");
-    }
-
-    #[test]
-    fn the_move_overhead_is_kept_back_once_per_move_to_go_and_twice_more() {
-        let (board, _) =
-            Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, Some(60_000), None, None, None, Some(10), None, false, 20);
-        assert_eq!(limit, Some(clock(60_000 - 12 * 20, 0, Some(10), false)));
-        // `movestogo 0` is not valid UCI; read as 1, as `clock_target_ms` reads it.
-        let limit = time_limit(&board, Some(60_000), None, None, None, Some(0), None, false, 20);
-        assert_eq!(limit, Some(clock(60_000 - 3 * 20, 0, Some(0), false)));
-    }
-
-    #[test]
-    fn the_move_overhead_is_kept_back_from_movetime() {
-        let (board, _) =
-            Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, None, None, None, None, None, Some(2_000), false, 20);
-        assert_eq!(limit, Some(TimeLimit::Fixed { target_ms: 1_980 }));
-        let limit = time_limit(&board, None, None, None, None, None, Some(10), false, 20);
-        assert_eq!(limit, Some(TimeLimit::Fixed { target_ms: 0 }), "depth 1 only, as movetime 0");
-    }
-
-    #[test]
-    fn a_clock_below_the_reserve_still_plays_a_legal_move() {
-        let (board, _) =
-            Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let limit = time_limit(&board, Some(30), None, None, None, None, None, false, 20);
-        assert_eq!(limit, Some(clock(0, 0, None, false)));
+        let limit = time_limit(&board, Some(30), None, None, None, None, None, false, 100, TimeParameters::DEFAULT);
+        assert_eq!(limit, Some(clock(30, 0, None, 100, None, 1)));
         let (reports, best_move) = choose_best_move(
-            &board, MAX_PLY as u32, limit, &[], &TranspositionTable::new(1), &SyzygyTablebase::new(), None, 0,
+            &board, MAX_PLY, limit, &[], &TranspositionTable::new(1), &SyzygyTablebase::new(), None, 0,
             &AtomicBool::new(false),
         );
-        assert!(best_move.is_some(), "depth 1 still answers when the reserve takes the whole clock");
+        assert!(best_move.is_some(), "depth 1 still answers when the overhead takes the whole clock");
         assert_eq!(reports.last().map(|report| report.depth), Some(1), "and nothing deeper starts");
-    }
-
-    #[test]
-    fn clock_target_at_three_plus_two_spans_one_to_three_times_the_stable_target() {
-        // (0.05 * 180,000 + 0.5 * 2,000) * (1 + 2 * C).
-        assert_eq!(clock_target_ms(180_000, 2_000, None, 0.0, 1.0, &TIME_PARAMETERS), 10_000);
-        assert_eq!(clock_target_ms(180_000, 2_000, None, 1.0, 1.0, &TIME_PARAMETERS), 30_000);
-    }
-
-    #[test]
-    fn clock_target_is_capped_at_half_the_clock_in_time_trouble() {
-        // Uncapped: (0.05 * 1,000 + 0.5 * 2,000) * 3 = 3,150.
-        assert_eq!(clock_target_ms(1_000, 2_000, None, 1.0, 1.0, &TIME_PARAMETERS), 500);
-    }
-
-    #[test]
-    fn clock_target_under_a_repeating_control_grows_as_the_refill_nears() {
-        // 40/15: (0.05 + 1/40) * 900,000 = 67,500; on the last move before the refill the uncapped
-        // (0.05 + 1) * 900,000 exceeds the whole clock, so the cap decides.
-        assert_eq!(clock_target_ms(900_000, 0, Some(40), 0.0, 1.0, &TIME_PARAMETERS), 67_500);
-        assert_eq!(clock_target_ms(900_000, 0, Some(1), 0.0, 1.0, &TIME_PARAMETERS), 450_000);
-    }
-
-    #[test]
-    fn clock_target_reads_movestogo_zero_as_one() {
-        assert_eq!(
-            clock_target_ms(900_000, 0, Some(0), 0.0, 1.0, &TIME_PARAMETERS),
-            clock_target_ms(900_000, 0, Some(1), 0.0, 1.0, &TIME_PARAMETERS),
-        );
-    }
-
-    #[test]
-    fn the_falling_score_factor_multiplies_the_target_before_the_cap() {
-        // 10,000 at 3+2 and C = 0 (above), times F.
-        assert_eq!(clock_target_ms(180_000, 2_000, None, 0.0, 1.7, &TIME_PARAMETERS), 17_000);
-        assert_eq!(clock_target_ms(180_000, 2_000, None, 0.0, 0.6, &TIME_PARAMETERS), 6_000);
-        assert_eq!(clock_target_ms(1_000, 2_000, None, 1.0, 1.7, &TIME_PARAMETERS), 500, "still capped");
-    }
-
-    #[test]
-    fn a_falling_score_gives_more_time_and_a_rising_one_less() {
-        assert_eq!(falling_score_factor(None, -300, 100), 1.0, "no previous move");
-        assert_eq!(falling_score_factor(Some(40), 40, 100), 1.0);
-        assert!((falling_score_factor(Some(40), -27, 100) - 1.335).abs() < 1e-9, "a third of a pawn and more");
-        assert!((falling_score_factor(Some(0), -66, 100) - 1.33).abs() < 1e-9);
-        assert_eq!(falling_score_factor(Some(0), -400, 100), FALLING_SCORE_MAX);
-        assert_eq!(falling_score_factor(Some(0), 200, 100), FALLING_SCORE_MIN);
-        assert!((falling_score_factor(Some(0), 50, 100) - 0.75).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_mate_or_tablebase_score_on_either_side_leaves_the_target_alone() {
-        for decisive in [mate_in(5), -mate_in(5), tb_win_at(3), tb_loss_at(3)] {
-            assert_eq!(falling_score_factor(Some(decisive), 0, 100), 1.0);
-            assert_eq!(falling_score_factor(Some(0), decisive, 100), 1.0);
-        }
     }
 
     #[test]
@@ -5843,39 +6414,209 @@ mod tests {
     }
 
     #[test]
-    fn the_same_real_drop_gives_the_same_factor_under_every_evaluator_pawn() {
-        // A pawn of 70 PeSTO centipawns' worth: a drop of 70 there is a drop of 100 here.
-        assert_eq!(falling_score_factor(Some(0), -70, 70), falling_score_factor(Some(0), -100, 100));
+    fn time_parameters_round_trip_their_file_and_refuse_a_malformed_one() {
+        let tuned = TimeParameters { soft_max: 0.0612345678901, changes_b: 0.3, ..TimeParameters::DEFAULT };
+        let text = tuned.to_file_text();
+        assert_eq!(TimeParameters::parse_file_text("t", &text), Ok(tuned), "exact through the text");
+        assert_eq!(text.lines().count(), 24, "the units line and 23 fields");
+        let without_last = text.lines().take(23).collect::<Vec<_>>().join("\n");
+        assert!(TimeParameters::parse_file_text("t", &without_last).unwrap_err().contains("eval_window is missing"));
+        let classical = text.lines().skip(1).collect::<Vec<_>>().join("\n");
+        assert!(TimeParameters::parse_file_text("t", &classical).unwrap_err().contains("retune it"));
+        assert!(TimeParameters::parse_file_text("t", &format!("{text}soft_max\t0.05\n")).unwrap_err().contains("twice"));
+        assert!(TimeParameters::parse_file_text("t", &format!("{text}inc_fraction\t0.75\n")).unwrap_err().contains("unknown"));
+        assert!(TimeParameters::parse_file_text("t", &text.replace("0.3", "NaN")).unwrap_err().contains("finite"));
+        assert_eq!(TimeParameters::from_values(TimeParameters::DEFAULT.values()), TimeParameters::DEFAULT);
+    }
+
+    /// An old tune plays as it did: its margins scaled as the old search scaled them at load, the
+    /// new fields at their translated defaults, the trend's slope divided as the old drop was.
+    #[test]
+    fn a_classical_file_translates_to_what_the_old_engine_played() {
+        let old_search: String = SearchParameters::NAMES[..10]
+            .iter()
+            .zip([150, 90, 200, 210, 200, 140, 50, 12, -30, -150])
+            .map(|(name, value)| format!("{name}\t{value}\n"))
+            .collect();
+        let search = SearchParameters::from_classical_text("s", &old_search, 30).unwrap();
+        assert_eq!(search.values(), [45, 27, 60, 63, 60, 140, 50, 12, -30, -150, 30, 30]);
+        let old_time: String =
+            TimeParameters::NAMES[..22].iter().zip(TimeParameters::DEFAULT.values()).map(|(name, value)| format!("{name}\t{value}\n")).collect();
+        assert_eq!(TimeParameters::from_classical_text("t", &old_time, 30), Ok(TimeParameters::DEFAULT.translated(30)));
+        assert!(SearchParameters::from_classical_text("s", "razoring_margin\t150\n", 30).unwrap_err().contains("missing"));
     }
 
     #[test]
-    fn the_time_manager_recomputes_the_falling_factor_after_every_depth_under_a_clock_only() {
-        let a = Move::new(Square::E2, Square::E4, None);
-        let limit = clock(180_000, 2_000, None, false).with_previous_score(Some(0));
-        let mut time_manager = TimeManager::new(Some(limit), Instant::now(), 100);
-        assert_eq!(time_manager.falling, 1.0, "nothing searched yet");
-        time_manager.record_iteration(a, -100);
-        assert_eq!(time_manager.falling, 1.5);
-        time_manager.record_iteration(a, 0);
-        assert_eq!(time_manager.falling, 1.0);
-
-        let mut fixed = TimeManager::new(Some(TimeLimit::Fixed { target_ms: 1_000 }), Instant::now(), 100);
-        fixed.record_iteration(a, -1_000);
-        assert_eq!(fixed.target(), Some(Duration::from_millis(1_000)), "movetime is used as given");
+    fn translated_time_parameters_scale_the_window_and_the_trends_slope() {
+        assert_eq!(TimeParameters::DEFAULT.translated(100), TimeParameters::DEFAULT);
+        let at_30 = TimeParameters::DEFAULT.translated(30);
+        assert!((at_30.eval_window - 3.6).abs() < 1e-9);
+        assert!((at_30.trend_b - 0.16).abs() < 1e-9);
+        assert_eq!(TimeParameters { eval_window: 12.0, trend_b: 0.0480, ..at_30 }, TimeParameters::DEFAULT);
+        assert_eq!(TimeParameters::untuned_for(None), TimeParameters::DEFAULT);
     }
 
     #[test]
-    fn time_manager_instability_discounts_best_move_changes() {
-        let a = Move::new(Square::E2, Square::E4, None);
-        let b = Move::new(Square::D2, Square::D4, None);
-        let mut time_manager = TimeManager::new(None, Instant::now(), 100);
-        assert_eq!(time_manager.instability, 1.0);
-        let mut observed = Vec::new();
-        for best_move in [a, a, b, b, b] {
-            time_manager.record_iteration(best_move, 0);
-            observed.push(time_manager.instability);
+    fn a_clocks_own_time_parameters_set_its_bounds() {
+        let quick = TimeParameters { soft_max: 0.03, soft_rise: 0.0, ..TimeParameters::DEFAULT };
+        let limit = TimeLimit::Clock {
+            time_ms: 10_000, inc_ms: 0, moves_to_go: None, previous_score: None, overhead_ms: 0, fullmove: 1, time: quick,
+        };
+        let manager = TimeManager::new(Some(limit), Instant::now(), TimeParameters::DEFAULT);
+        assert_eq!(manager.bounds(), Some((Duration::from_millis(285), Duration::from_millis(885))), "0.03 of 10 s, minus 15");
+    }
+
+    #[test]
+    fn a_soft_rise_past_soft_max_floors_the_soft_fraction() {
+        let inverted = TimeParameters { soft_max: 0.02, soft_rise: 0.05, ..TimeParameters::DEFAULT };
+        assert_eq!(time_bounds_ms(10_000, 0, None, 1, 0, &inverted).0, 35, "0.005 of 10 s, minus 15");
+    }
+
+    #[test]
+    fn time_bounds_by_hand() {
+        let p = &TimeParameters::DEFAULT;
+        // 10+0.1 at move 1, 100 ms overhead: avail 9,900; scale 0.0594 - 0.0492 * e^-0.0386, about
+        // 0.012063, so soft 119.4 + 75 = 194.4; hard 7,208.2 + 75 = 7,283 but at most three soft
+        // bounds, 583.3; both minus 15.
+        assert_eq!(time_bounds_ms(10_000, 100, None, 1, 100, p), (179, 568));
+        // Later in the game the soft fraction rises toward 0.0594: at move 60, about 0.0545, so
+        // about 540 + 75 - 15, and the hard bound three of them.
+        let (soft_60, hard_60) = time_bounds_ms(10_000, 100, None, 60, 100, p);
+        assert!((590..=610).contains(&soft_60), "{soft_60}");
+        assert!((1_800..=1_860).contains(&hard_60), "three soft bounds: {hard_60}");
+        // A long clock: three soft bounds, far below 0.7281 of it.
+        let (soft_long, hard_long) = time_bounds_ms(180_000, 2_000, None, 10, 100, p);
+        assert!(hard_long < 3 * soft_long + 50 && hard_long < 30_000, "{soft_long} {hard_long}");
+        // 40/15 with 40 to go: an even share of 899,900, 22,497, and five of them.
+        assert_eq!(time_bounds_ms(900_000, 0, Some(40), 1, 100, p), (22_482, 112_472));
+        // One move to go: both bounds capped at the clock.
+        assert_eq!(time_bounds_ms(900_000, 0, Some(1), 1, 100, p), (899_885, 899_885));
+        assert_eq!(time_bounds_ms(900_000, 0, Some(0), 1, 100, p), (899_885, 899_885), "movestogo 0 read as 1");
+        // A clock below the overhead leaves nothing.
+        assert_eq!(time_bounds_ms(50, 0, None, 1, 100, p), (0, 0));
+        assert_eq!(time_bounds_ms(50, 1_000, None, 1, 100, p), (0, 0), "capped at the clock left");
+    }
+
+    /// A time manager after one completed depth: best move `e2e4` with `best_nodes` of
+    /// `total_nodes`, `changes` new leaders, one aspiration attempt at `score`.
+    fn manager_after_one_depth(
+        previous: Option<i32>, score: i32, best_nodes: u64, total_nodes: u64, changes: u32,
+    ) -> TimeManager {
+        let best = Move::new(Square::E2, Square::E4, None);
+        let other = Move::new(Square::D2, Square::D4, None);
+        let mut manager =
+            TimeManager::new(Some(clock(180_000, 2_000, None, 100, previous, 1)), Instant::now(), TimeParameters::DEFAULT);
+        let mut stats = RootStats::default();
+        stats.record(best, best_nodes, false);
+        if total_nodes > best_nodes {
+            stats.record(other, total_nodes - best_nodes, false);
         }
-        assert_eq!(observed, vec![1.0, 0.5, 0.75, 0.375, 0.1875]);
+        stats.best_move_changes = changes;
+        stats.attempt_scores.push(score);
+        manager.record_root_stats(&stats, total_nodes);
+        manager.record_iteration(best, score);
+        manager
+    }
+
+    #[test]
+    fn the_multiplier_by_hand() {
+        let p = &TimeParameters::DEFAULT;
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let m = |previous, score, best_nodes, changes| {
+            // The product, before `multiplier_min` and `multiplier_max` bound it.
+            manager_after_one_depth(previous, score, best_nodes, 100, changes).factors().map_or(1.0, |f| f.product)
+        };
+
+        // Every node on the best move, unchanged score, first depth: node fraction at its floor,
+        // trend at its neutral `trend_a`, no stability yet but the score's first depth in the window.
+        let expected = p.nodes_min * p.trend_a * p.pv_a * (p.eval_a - p.eval_b) * p.changes_a;
+        assert!(close(m(Some(0), 0, 100, 0), expected));
+
+        // Node fraction: a tenth of the nodes on the best move.
+        assert!(close(m(None, 0, 10, 0) / m(None, 0, 100, 0), (p.nodes_a - p.nodes_b * 0.1) / p.nodes_min));
+        // Best-move changes.
+        assert!(close(m(None, 0, 100, 3) / m(None, 0, 100, 0), (p.changes_a + (p.changes_b * 3.0).ln_1p()) / p.changes_a));
+        // Score trend: its ceiling on a falling score, its floor on a rising one.
+        assert!(close(m(Some(0), -1_000, 100, 0) / m(None, -1_000, 100, 0), p.trend_max));
+        assert!(close(m(Some(0), 1_000, 100, 0) / m(None, 1_000, 100, 0), p.trend_min));
+        // 1 with a decisive score on either side, Fattorini's exception to Reckless.
+        assert!(close(m(Some(TB_WIN_SCORE), 1_000, 100, 0) / m(None, 1_000, 100, 0), 1.0));
+        assert!(close(m(Some(0), TB_WIN_SCORE, 100, 0) / m(None, TB_WIN_SCORE, 100, 0), 1.0));
+    }
+
+    #[test]
+    fn the_stability_counters_reach_their_floors() {
+        let p = &TimeParameters::DEFAULT;
+        let best = Move::new(Square::E2, Square::E4, None);
+        let mut manager = TimeManager::new(Some(clock(180_000, 2_000, None, 100, None, 1)), Instant::now(), TimeParameters::DEFAULT);
+        for _ in 0..40 {
+            let mut stats = RootStats::default();
+            stats.record(best, 100, false);
+            stats.attempt_scores.push(0);
+            manager.record_root_stats(&stats, 100);
+            manager.record_iteration(best, 0);
+        }
+        assert_eq!(manager.counters.pv_stable, 39, "the first depth has nothing to repeat");
+        assert_eq!(manager.counters.eval_stable, 40);
+        let expected = p.nodes_min * p.pv_min * p.eval_min * p.changes_a;
+        let factors = manager.factors().unwrap();
+        assert!((factors.product - expected).abs() < 1e-9, "no previous score: trend 1");
+        assert_eq!(manager.multiplier(), p.multiplier_min.max(expected), "the product bounded below");
+
+        let mut stats = RootStats::default();
+        stats.attempt_scores.push(500);
+        manager.record_root_stats(&stats, 0);
+        manager.record_iteration(Move::new(Square::D2, Square::D4, None), 500);
+        assert_eq!((manager.counters.pv_stable, manager.counters.eval_stable), (0, 0), "a new move, a new score");
+    }
+
+    #[test]
+    fn the_deadline_is_the_hard_bound_and_never_moves() {
+        let started = Instant::now();
+        let mut manager = TimeManager::new(Some(clock(10_000, 100, None, 100, Some(0), 1)), started, TimeParameters::DEFAULT);
+        assert_eq!(manager.deadline(), Some(started + Duration::from_millis(568)));
+        let best = Move::new(Square::E2, Square::E4, None);
+        for score in [0, -300, 200] {
+            let mut stats = RootStats::default();
+            stats.record(best, 10, true);
+            stats.attempt_scores.push(score);
+            manager.record_root_stats(&stats, 10);
+            manager.record_iteration(best, score);
+            assert_eq!(manager.deadline(), Some(started + Duration::from_millis(568)));
+        }
+    }
+
+    #[test]
+    fn movetime_keeps_no_overhead_back() {
+        let (board, _) = Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
+        let limit = time_limit(&board, None, None, None, None, None, Some(2_000), false, 100, TimeParameters::DEFAULT);
+        assert_eq!(limit, Some(TimeLimit::Movetime { ms: 2_000 }));
+        let started = Instant::now();
+        let manager = TimeManager::new(limit, started, TimeParameters::DEFAULT);
+        assert_eq!(manager.deadline(), Some(started + Duration::from_millis(1_985)));
+        assert!(manager.should_start_next());
+    }
+
+    #[test]
+    fn the_clock_is_passed_as_given_with_the_overhead_and_the_full_move_number() {
+        let (board, _) = Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
+        let limit = time_limit(&board, Some(60_000), None, Some(1_000), None, None, None, false, 100, TimeParameters::DEFAULT)
+            .map(|limit| limit.with_fullmove(30).with_previous_score(Some(-40)));
+        assert_eq!(limit, Some(clock(60_000, 1_000, None, 100, Some(-40), 30)));
+    }
+
+    #[test]
+    fn search_root_counts_nodes_per_root_move_and_its_attempts() {
+        let (board, _) = Board::from_fen("4k3/p7/8/2p5/4N3/8/8/4K3 w - - 0 1").unwrap();
+        let (_pv, score, nodes, stopped, .., stats) = search_root(
+            &board, 3, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN],
+            &TranspositionTable::new(1), &SyzygyTablebase::new(), None, None, 0, &AtomicBool::new(false), &[],
+        );
+        assert!(!stopped);
+        assert!(!stats.nodes.is_empty());
+        let counted: u64 = stats.nodes.iter().map(|(_, n)| n).sum();
+        assert!(counted < nodes, "the root node itself and pruned moves are not under any root move");
+        assert_eq!(stats.attempt_scores, vec![score], "no previous score: one full-window attempt");
     }
 
     #[test]
@@ -5944,7 +6685,7 @@ mod tests {
             Board::from_fen("rnbqkb1r/pp2pppp/8/2Pp4/8/2nQ4/PPP2PPP/R1B1KBNR w KQkq - 0 6")
                 .unwrap();
         let tt = TranspositionTable::new(1);
-        tt.store(board.hash(), Move::new(Square::B2, Square::C3, None), 5, 0, Bound::Exact);
+        tt.store(board.hash(), Move::new(Square::B2, Square::C3, None), 5, 0, Bound::Exact, None);
 
         let (pv, _score, _nodes, stopped, _seldepth, ..) = search_root(
             &board, 1, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12],
@@ -6029,7 +6770,7 @@ mod tests {
         // threaded through and handed back, not silently dropped), not the algorithm again.
         let (board, _) =
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
-        let (.., killers, _history, _continuation_history, _correction_history) =
+        let (.., killers, _history, _continuation_history, _correction_history, _root_stats) =
             search_root(
                 &board, 3, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN],
                 &TranspositionTable::new(1), &SyzygyTablebase::new(), None, None, 0, &AtomicBool::new(false), &[],
@@ -6134,19 +6875,37 @@ mod tests {
         // does. Seeding `pv[1]` with unrelated garbage stands in for a stale write left behind
         // by some earlier, unrelated node that happened to share this same row during a real
         // search's traversal.
-        let (board, _) = Board::from_fen("4k3/8/8/8/8/8/5PPP/r5K1 w - - 0 1").unwrap();
+        // White's rook, so the position is not already mate: without the cutoff the node would
+        // search, find Ra8 mate and write a PV, so an empty row proves the cutoff happened.
+        let (board, _) = Board::from_fen("4k3/8/8/8/8/8/5PPP/R5K1 w - - 0 1").unwrap();
         let tt = TranspositionTable::new(1);
         // depth 2, matching `remaining = target_depth(3) - ply(1)` below exactly, so the probe's
         // `entry.depth() >= remaining` check passes and this resolves via the Exact-bound cutoff
-        // unconditionally, regardless of score.
-        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact);
+        // unconditionally, regardless of score. A null window, since only non-PV nodes cut off.
+        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact, None);
         let stop_signal = AtomicBool::new(false);
         let mut search = new_search(
             3, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal,
         );
         search.pv.set(1, &[Move::new(Square::B1, Square::B8, None)]);
-        search.alpha_beta_with_buffer(&board, 1, 3, -INFINITY, INFINITY);
+        search.alpha_beta_with_buffer(&board, 1, 3, -1, 0);
         assert!(search.pv.line(1).is_empty());
+    }
+
+    #[test]
+    fn a_pv_node_below_the_root_searches_despite_a_deep_enough_exact_entry() {
+        // A deep enough exact entry with an open window: a PV node never returns from the table, so
+        // it searches and writes a real PV of its own (Ra8 mates), which a cutoff would have left
+        // empty. Not the cutoff test's position: there the black rook already mates White.
+        let (board, _) = Board::from_fen("4k3/8/8/8/8/8/5PPP/R5K1 w - - 0 1").unwrap();
+        let tt = TranspositionTable::new(1);
+        tt.store(board.hash(), Move::new(Square::A1, Square::A8, None), 2, 0, Bound::Exact, None);
+        let stop_signal = AtomicBool::new(false);
+        let mut search = new_search(
+            3, None, Vec::new(), vec![[None, None]; MAX_PLY as usize], [[0; 64]; 12], vec![0; CONTINUATION_HISTORY_LEN], &tt, &stop_signal,
+        );
+        search.alpha_beta_with_buffer(&board, 1, 3, -INFINITY, INFINITY);
+        assert!(!search.pv.line(1).is_empty());
     }
 
     #[test]
@@ -6652,7 +7411,7 @@ mod tests {
         let cases = [(mate_in(5), mate_in(1)), (mated_in(5), mated_in(1)), (tb_win_at(5), tb_win_at(1)), (tb_loss_at(5), tb_loss_at(1))];
         for (index, (stored_at_ply_5, expected_at_ply_1)) in cases.into_iter().enumerate() {
             let hash = 0x1234_5678_9ABC_0000 + index as u64;
-            tt.store(hash, mv, 3, score_to_tt(stored_at_ply_5, 5), Bound::Exact);
+            tt.store(hash, mv, 3, score_to_tt(stored_at_ply_5, 5), Bound::Exact, None);
             let entry = tt.probe(hash).expect("the entry was just stored");
             assert_eq!(score_from_tt(entry.score(), 1), expected_at_ply_1);
         }
@@ -6720,17 +7479,22 @@ mod tests {
     }
 
     #[test]
-    fn a_psq_search_with_incremental_accumulators_matches_one_that_refreshes_every_node() {
-        // The same fixed-depth search twice with the same psq network: once through
-        // `set_evaluator` (accumulators updated along the tree), once with the evaluator set but
-        // no accumulators, which makes `evaluate` fall back to a from-scratch evaluation at every
-        // node. Same score and same best move is what shows that every child's accumulators are
-        // updated before the child is evaluated, including after null moves and in quiescence.
-        //
-        // Float rounding differs between the two paths by about 1e-7, far below the half
-        // centipawn it would take to change a rounded score, so the two searches are expected to
-        // agree exactly.
-        let network = Network::from_psq(crate::nnue::tests::sample_network(16, &[8])).unwrap();
+    fn a_search_with_incremental_accumulators_matches_one_that_refreshes_every_node() {
+        // The same fixed-depth search twice with the same network: once through `set_evaluator`
+        // (accumulators updated along the tree), once with the evaluator set but no accumulators,
+        // which makes `evaluate` fall back to a from-scratch evaluation at every node. Same score,
+        // best move and nodes show that every child's accumulators are updated before the child is
+        // evaluated, after null moves and in quiescence included. The two paths compute the same
+        // integers and the same floats, so they agree exactly.
+        let architecture = crate::network::spec::Architecture {
+            core: crate::network::spec::Core::halfk(8).unwrap(),
+            threats: true,
+            embedding_dim: 32,
+            transform_output: crate::network::spec::TransformOutput::Screlu,
+            head: crate::network::spec::Head { hidden: vec![8], piece_counts: true },
+        };
+        let bytes = crate::network::file::write(&crate::network::testing::random(architecture, 3));
+        let network = Network::from_bytes(&bytes, "random").unwrap();
         let fens = [
             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10",
             "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
@@ -6748,10 +7512,9 @@ mod tests {
                 );
                 if incremental {
                     search.set_evaluator(Some(&network), &board);
-                    assert!(!search.accumulators.is_empty(), "test's own premise: the incremental path is on");
+                    assert!(search.network.is_some(), "test's own premise: the incremental path is on");
                 } else {
                     search.evaluator = Some(&network);
-                    search.set_pawn_percent(network.pawn_percent());
                 }
                 let score = search.alpha_beta_with_buffer(&board, 0, 5, -INFINITY, INFINITY);
                 results.push((score, search.pv.line(0).first().copied(), search.nodes));
@@ -7057,6 +7820,36 @@ mod tests {
     }
 
     #[test]
+    fn a_helpers_nodes_reach_the_counter_and_thread_0_reports_them_with_its_own() {
+        let (board, _) = Board::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 10").unwrap();
+        let search = |thread_idx: u32, counter: &AtomicU64| {
+            choose_best_move_threaded(
+                &board, 6, None, &[], &TranspositionTable::new(16), &SyzygyTablebase::new(), None, None, thread_idx,
+                &AtomicBool::new(false), counter, None, |_| {},
+            )
+            .0
+        };
+        // A helper, no clock and nothing stopping it: every node it searched, checkpoints and
+        // remainders together, and its own report its own nodes alone.
+        let counter = AtomicU64::new(0);
+        let helper = search(1, &counter);
+        assert_eq!(counter.load(Ordering::Relaxed), helper.last().unwrap().nodes);
+        // Thread 0 adds the counter to its own nodes, and adds nothing to it.
+        let alone = choose_best_move_with_progress(
+            &board, 6, None, &[], &TranspositionTable::new(16), &SyzygyTablebase::new(), None, None, 0,
+            &AtomicBool::new(false), None, |_| {},
+        )
+        .0;
+        let counter = AtomicU64::new(1000);
+        let main = search(0, &counter);
+        assert_eq!(counter.load(Ordering::Relaxed), 1000);
+        assert_eq!(main.len(), alone.len());
+        for (main, alone) in main.iter().zip(&alone) {
+            assert_eq!(main.nodes, alone.nodes + 1000, "depth {}", main.depth);
+        }
+    }
+
+    #[test]
     fn choose_best_move_runs_every_depth_up_to_max_and_accumulates_nodes() {
         // Second, a7 pawn again for the same reason as the tests above: keeps Nxc5 from
         // landing on King+Knight vs bare King, which the insufficient-material check would
@@ -7127,7 +7920,7 @@ mod tests {
         let default_nodes = nodes(default);
         assert_eq!(default_nodes, default_reports.last().unwrap().nodes);
 
-        let moved: [(&str, SearchParameters); 10] = [
+        let moved: [(&str, SearchParameters); 12] = [
             ("razoring", SearchParameters { razoring_margin: 50, ..default }),
             ("reverse futility", SearchParameters { reverse_futility_margin: 50, ..default }),
             ("futility", SearchParameters { futility_margin: 50, ..default }),
@@ -7141,6 +7934,8 @@ mod tests {
             ("aspiration", SearchParameters { aspiration_delta: 5, ..default }),
             ("history pruning", SearchParameters { history_pruning_multiplier: -5, ..default }),
             ("good quiet", SearchParameters { good_quiet_threshold: 0, ..default }),
+            ("victim", SearchParameters { victim_percent: 30, ..default }),
+            ("correction cap", SearchParameters { correction_cap: 10, ..default }),
         ];
         for (name, parameters) in moved {
             assert_ne!(nodes(parameters), default_nodes, "{name}: moving it alone should change the tree");
@@ -7169,7 +7964,7 @@ mod tests {
         let tt = TranspositionTable::new(1);
         let stop_signal = AtomicBool::new(false);
         let mut search = quiescence_search(&tt, &stop_signal);
-        let pawn = search.eval_margins.pawn;
+        let pawn = search.eval_margins.correction_cap;
 
         search.update_correction(&board, 8, 0, -40, Bound::Lower);
         search.update_correction(&board, 8, 0, 40, Bound::Upper);
@@ -7180,7 +7975,7 @@ mod tests {
         search.update_correction(&board, 1, 0, 36, Bound::Exact);
         assert_eq!(search.correction(&board), 21, "depth 1: a sixteenth of the gap");
         search.update_correction(&board, 20, 0, -40, Bound::Upper);
-        // 21 + (-40 - 21) * 8 / 16 = 21 - 30, the division truncating toward zero.
+        // In grains: 5376 + (-10240 - 5376) * 8 / 16 = -2432, which is -9.5 units, truncated to -9.
         assert_eq!(search.correction(&board), -9, "depth 20 counts as 8");
 
         for _ in 0..20 {
@@ -7189,9 +7984,45 @@ mod tests {
         assert_eq!(search.correction(&board), pawn, "the error clamped to two pawns, the correction to one");
     }
 
+    /// A step under one unit still moves an entry: at depth 1 an error of 10 is 10/16 of a unit, lost
+    /// whole when entries were held in units, kept in `CORRECTION_GRAIN` steps; two of them add up
+    /// to more than one unit.
+    #[test]
+    fn the_correction_history_keeps_a_step_under_one_unit() {
+        let (board, _) = Board::from_fen("4k3/pp6/8/8/8/8/PP6/4K3 w - - 0 1").unwrap();
+        let tt = TranspositionTable::new(1);
+        let stop_signal = AtomicBool::new(false);
+        let mut search = quiescence_search(&tt, &stop_signal);
+        search.update_correction(&board, 1, 0, 10, Bound::Exact);
+        let index = Search::correction_indices(&board)[0];
+        assert_eq!(search.correction_history[index], 10 * CORRECTION_GRAIN / 16);
+        search.update_correction(&board, 1, 0, 10, Bound::Exact);
+        assert_eq!(search.correction(&board), 1, "two sub-unit steps add up to a unit");
+    }
+
+    /// The point of the grain: the same samples in numbers 2.5 times larger, with the cap scaled
+    /// alike, give a correction 2.5 times larger within one unit, whatever the scale.
+    #[test]
+    fn the_correction_history_scales_with_the_evaluators_numbers() {
+        let (board, _) = Board::from_fen("4k3/pp6/8/8/8/8/PP6/4K3 w - - 0 1").unwrap();
+        let tt = TranspositionTable::new(1);
+        let stop_signal = AtomicBool::new(false);
+        let samples = [(1, 7), (2, -5), (1, 12), (3, 9), (1, 4), (5, -11), (1, 6), (8, 14)];
+        let corrections = [2, 5].map(|scale| {
+            let mut search = quiescence_search(&tt, &stop_signal);
+            search.eval_margins.correction_cap *= scale;
+            for (depth, error) in samples {
+                search.update_correction(&board, depth, 0, error * scale, Bound::Exact);
+            }
+            search.correction(&board)
+        });
+        // Each correction truncated by under one unit: |c5 - 2.5 * c2| < 1 + 2.5, so twice it < 7.
+        assert!((corrections[1] * 2 - corrections[0] * 5).abs() < 7, "{corrections:?}");
+    }
+
     #[test]
     fn choose_best_move_with_an_exhausted_budget_still_completes_depth_one() {
-        // A `0`ms target means the headroom gate would reject every depth after the first --
+        // A `0`ms target means the between-depths gate would reject every depth after the first --
         // by the time it's checked, `started.elapsed()` is already nonzero (the
         // `Instant::now()` call itself, and everything since, takes measurably longer than
         // the clock's own resolution). Depth `1` skips that gate entirely and always runs, so
@@ -7369,14 +8200,21 @@ mod tests {
     /// switches were removed, `corr` and `blend` becoming the search's own code. Re-recorded when the
     /// defaults moved (2026-11-08: razoring and SEE pruning a pawn and a half, reverse futility a
     /// pawn, the aspiration window 10, the good-quiet threshold -140): 16,896 nodes in all against
-    /// 24,154, the same move in four positions of six.
+    /// 24,154, the same move in four positions of six. Re-recorded when PV nodes stopped taking TT
+    /// cutoffs (2026-11-16): a few nodes more or less per position, every score and move the same.
+    /// Re-recorded when the correction history took a fine grain (`CORRECTION_GRAIN`, 2026-11-28):
+    /// 15,897 nodes in all against 16,885; the first position's move from g1f3 to e2e4, the
+    /// other moves the same. Re-recorded when the board began recording an en passant square only
+    /// for a legal capture (2026-12-17), which changes the hash after some double pushes: 4,703
+    /// nodes against 4,704 in the second position, 4,797 against 4,824 in the fourth, every score
+    /// and move the same.
     const FIXED_SEARCH_EXPECTED: &[(u64, i32, &str)] = &[
-        (807, 22, "Some(Move { from: G1, to: F3, promotion: None, kind: Quiet })"),
+        (1193, 9, "Some(Move { from: E2, to: E4, promotion: None, kind: DoublePawnPush })"),
         (4703, -37, "Some(Move { from: E2, to: A6, promotion: None, kind: Quiet })"),
-        (4616, 101, "Some(Move { from: F5, to: D3, promotion: None, kind: Quiet })"),
-        (4711, -51, "Some(Move { from: H2, to: H3, promotion: None, kind: Quiet })"),
-        (830, -80, "Some(Move { from: E4, to: D6, promotion: None, kind: Quiet })"),
-        (1229, 76, "Some(Move { from: B4, to: F4, promotion: None, kind: Quiet })"),
+        (3131, 46, "Some(Move { from: F5, to: D3, promotion: None, kind: Quiet })"),
+        (4797, -36, "Some(Move { from: H2, to: H3, promotion: None, kind: Quiet })"),
+        (814, -79, "Some(Move { from: E4, to: D6, promotion: None, kind: Quiet })"),
+        (1231, 76, "Some(Move { from: B4, to: F4, promotion: None, kind: Quiet })"),
     ];
 
     #[test]

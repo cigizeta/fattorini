@@ -43,8 +43,9 @@ pub struct Board {
     /// Whose turn it is.
     side_to_move: Color,
     castling_rights: CastlingRights,
-    /// The square a pawn just double-pushed past, if any -- `None` when no en passant
-    /// capture is available this move.
+    /// The square a pawn just double-pushed past, only when the side to move can legally
+    /// capture en passant onto it -- `None` otherwise, even right after a double push. Unlike
+    /// FEN, which records the square after every double push; see `make_move`.
     en_passant_square: Option<Square>,
     /// FEN field 5: plies since the last pawn move or capture, for the fifty-move rule.
     halfmove_clock: u8,
@@ -88,6 +89,18 @@ impl Board {
         self.mailbox[square as usize]
     }
 
+    /// All twelve bitboards, indexed by `piece as usize`: for a caller that copies the whole
+    /// placement at once (the network's threat changes, on every update).
+    pub fn pieces(&self) -> [Bitboard; 12] {
+        self.pieces
+    }
+
+    /// The whole mailbox, indexed by square: as `pieces`, one copy instead of a walk over the
+    /// occupied squares.
+    pub fn mailbox(&self) -> [Option<Piece>; 64] {
+        self.mailbox
+    }
+
     /// Every occupied square, regardless of color -- unlike `occupancy`, which answers
     /// for one color at a time. Needed wherever "is this square empty at all" matters
     /// (e.g. a pawn push, which -- unlike a capture -- is only legal onto a truly empty
@@ -96,8 +109,8 @@ impl Board {
         self.occupancy(Color::White) | self.occupancy(Color::Black)
     }
 
-    /// The square a pawn just double-pushed past, if an en passant capture is available
-    /// this move -- `None` otherwise.
+    /// The square a pawn just double-pushed past, if a legal en passant capture onto it is
+    /// available this move -- `None` otherwise.
     pub fn en_passant_square(&self) -> Option<Square> {
         self.en_passant_square
     }
@@ -139,6 +152,26 @@ impl Board {
         self.halfmove_clock
     }
 
+    /// Whether `other` is the same position as this one by the rules of chess: the same pieces on
+    /// the same squares, the same side to move, the same castling rights, and the same en passant
+    /// square (recorded only when usable, so the same moves are possible). The clocks do not
+    /// count. A hash match only suggests this; a program that ends games by the rules confirms it
+    /// here, since a collision would otherwise declare a repetition the game never reached.
+    pub fn same_position(&self, other: &Board) -> bool {
+        self.pieces == other.pieces
+            && self.side_to_move == other.side_to_move
+            && self.castling_rights == other.castling_rights
+            && self.en_passant_square == other.en_passant_square
+    }
+
+    /// How many of `positions` are this position: those whose hash matches, each confirmed by
+    /// `same_position`. For the programs that end games by the rules (the arena, self-play), which
+    /// keep the positions of the game; a search compares hashes alone, a collision there costing
+    /// only a misjudged line.
+    pub fn repetition_count(&self, positions: &[Board]) -> usize {
+        positions.iter().filter(|position| position.hash == self.hash && position.same_position(self)).count()
+    }
+
     /// A board with `placement` on it and the given state, a halfmove clock of 0. For rebuilding a
     /// position from what a training record stores, which has no FEN; no legality is checked, as
     /// the record was written from a legal board.
@@ -154,6 +187,7 @@ impl Board {
         }
         let mut board =
             Board { pieces, mailbox, side_to_move, castling_rights, en_passant_square, halfmove_clock: 0, hash: 0, correction_keys: [0; 3] };
+        board.drop_unusable_en_passant_square();
         board.hash = zobrist::compute(&board);
         board.correction_keys = zobrist::compute_correction_keys(&board);
         board
@@ -170,6 +204,24 @@ mod tests {
             Board::from_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").unwrap();
         assert_eq!(board.piece_at(Square::E1), Some(Piece::new(Color::White, PieceType::King)));
         assert_eq!(board.piece_at(Square::E8), Some(Piece::new(Color::Black, PieceType::King)));
+    }
+
+    #[test]
+    fn a_hash_collision_is_not_a_repetition() {
+        let (board, _) = Board::from_fen("4k3/8/8/8/8/8/8/4K2R w K - 0 1").unwrap();
+        let (mut other, _) = Board::from_fen("4k3/8/8/8/8/8/8/4K1R1 w - - 0 1").unwrap();
+        // A forged collision: another position given this one's hash.
+        other.hash = board.hash;
+        assert!(!board.same_position(&other));
+        assert_eq!(board.repetition_count(&[other, board, other]), 1);
+    }
+
+    #[test]
+    fn the_clocks_do_not_make_two_positions_differ() {
+        let (board, _) = Board::from_fen("4k3/8/8/8/8/8/8/4K2R w K - 0 1").unwrap();
+        let (later, _) = Board::from_fen("4k3/8/8/8/8/8/8/4K2R w K - 12 30").unwrap();
+        assert!(board.same_position(&later));
+        assert_eq!(board.repetition_count(&[later, later]), 2);
     }
 
     #[test]

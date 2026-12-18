@@ -29,6 +29,26 @@ it names the file and line instead. When the developer's message or pasted outpu
 prompt with the user name, a path, a schedule), Claude says so in one line, without repeating it,
 so the developer can be more careful next time.
 
+## Network notation (the developer, 2026-12-01)
+
+Every NNUE architecture is written, in files and in conversation alike, as:
+
+```
+(N +> 512) * 2 -> 16 -> 32 -> 1
+```
+
+- `+>` is the sparse first layer: a table of `N` rows, the rows of the active features **summed**
+  into the accumulator (and updated incrementally, move by move). It is not a matrix
+  multiplication, and `N` sets no cost of an evaluation: only the table's memory and training's
+  time a step.
+- `* 2`, outside the parentheses: the same table for each perspective, the two accumulators joined
+  before the head.
+- `->` is a dense layer, a true matrix multiplication.
+- No notation for the active count (the developer, 2026-12-09): it is an estimate, easy to get
+  wrong, while `N` is exact. Say it in words where it matters, as what an evaluation pays for.
+
+Never write `N -> 512` for the first layer: it reads as a matrix multiplication, which it is not.
+
 ## No autonomous writes allowed
 
 The development of this project assumes that access to NotebookEdit, Bash,
@@ -97,7 +117,7 @@ syntax.
   anywhere outside the repository and Drive; a release is a plain `.exe` that writes nothing.
   Google Drive is `G:` (`/g` in Git Bash), and Fattorini's store on it is `G:/My Drive/fattorini`,
   the same tree as `data/`. Folders there under the project's older names (as `temper-chess`) hold
-  stale runs: never look there.
+  stale attempts: never look there.
 - Git Bash rewrites arguments that look like Unix paths when calling native
   Windows programs; prefix the command with `MSYS_NO_PATHCONV=1` when that
   bites. It did not help with `winget` (2026-10-07, an `--override "/features ..."`
@@ -115,6 +135,53 @@ When giving the developer a command that runs a Fattorini binary, always use its
 the release binary if needed, `cd`s to the repository root, and sets what the binary needs:
 `bin/smithy` also requires this repository's `.fattorini` venv to be active and sets libtorch's library
 paths. Only tests (`cargo test ...`) are given as cargo commands.
+
+## docs/ is a collaborative book (the developer, 2026-12-08)
+
+`docs/` is written together: the developer sets the content, as notes or rough prose; Claude puts
+it into a first form, fixes the English, drafts on request, and reviews against the code and the
+repository's rules; the developer decides what stays. Who typed a line does not matter. **Claude
+edits `docs/` only when asked:** a page that a source change makes wrong is named to the developer,
+never fixed in passing. The rules of the writing are in `docs-editing.md`, under `claude/`.
+
+## Style: Williams's lessons (the developer, 2026-12-11)
+
+All prose, in files and in conversation alike, follows the principles of Joseph M. Williams, *Style:
+Lessons in Clarity and Grace*, here in our own words:
+
+- **Characters as subjects, actions as verbs:** "the engine decides", never "the decision of the
+  engine is". Avoid nominalizations.
+- **Short subjects:** the subject comes first and stays short, with the verb soon after; a long
+  clause goes after the verb, never before it.
+- **Old before new (cohesion):** begin a sentence with what the reader already knows, end it with
+  what is new, so each sentence picks up where the last one left off.
+- **Consistent topics (coherence):** the subjects of a paragraph's sentences name the same few
+  characters, so the reader sees what the paragraph is about.
+- **Stress at the end (emphasis):** put the word that matters most last in its sentence.
+- **The point first (motivation):** a paragraph, a section or a chapter states its problem and its
+  point early, then develops them.
+- **Concision:** cut what repeats, what the reader can infer, and words that say little (hedges,
+  intensifiers, "in order to").
+- **Shape long sentences:** when a sentence must be long, keep its core short and add to it at the
+  end, rather than packing clauses before the verb.
+- **Clarity before elegance:** a sentence is first clear; grace comes from balance and rhythm, never
+  at clarity's cost.
+
+## Peer engines (the developer, 2026-12-14)
+
+Claude can read four peer engines, cloned beside this repository and each checked out at the tag
+below (granted, read-only, in `.claude/settings.json`). A tag changes only when the developer says
+so, and then here, in the matching `peers/*-module-map.md` header, and in its line numbers:
+
+| Engine    | Folder        | Tag      | Source                                     |
+|-----------|---------------|----------|--------------------------------------------|
+| Tony      | `../Tony`      | `2.1`    | `github.com/cturan/Tony`                   |
+| Stockfish | `../Stockfish` | `sf_19`  | `github.com/official-stockfish/Stockfish`  |
+| Gaia      | `../gaiachess` | `v4.5.1` | `github.com/jromang/gaiachess`             |
+| Reckless  | `../Reckless`  | `v0.9.0` | `github.com/codedeliveryservice/Reckless`  |
+
+Claude reads them to compare ideas and never writes to them. Their licenses differ from Fattorini's:
+check one before borrowing code, and cite the engine and tag when an idea comes from it.
 
 ## Licensing
 

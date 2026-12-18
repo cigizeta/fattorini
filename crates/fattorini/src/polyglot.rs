@@ -372,11 +372,14 @@ mod tests {
             "a capturable double push hashes its file"
         );
         // ...d5 beside the white pawn on e5, which is pinned on the fifth rank: exd6 would leave the
-        // white king on h5 to the rook on a5. The file still counts: legality is irrelevant.
-        assert_ne!(
+        // white king on h5 to the rook on a5. The specification would count the file, but the board
+        // records an en passant square only for a legal capture, so it has none here, and the key
+        // misses the file: a known departure from the specification, accepted (the developer,
+        // 2026-12-17).
+        assert_eq!(
             key_of("4k3/8/8/r2pP2K/8/8/8/8 w - d6 0 2"),
             key_of("4k3/8/8/r2pP2K/8/8/8/8 w - - 0 2"),
-            "a pinned pawn beside the pushed one still counts"
+            "the board drops the square of a pinned capture, so the key cannot count it"
         );
         // A white pawn two files away does not stand beside it.
         assert_eq!(key_of("4k3/8/8/3p1P2/8/8/8/4K3 w - d6 0 2"), key_of("4k3/8/8/3p1P2/8/8/8/4K3 w - - 0 2"));
