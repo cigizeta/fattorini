@@ -34,14 +34,20 @@ CCRL estimate below.
 
 ## Strength
 
-Version 2026.11.0, on one CPU, is rated **3231 ± 54 on CCRL 40/15** (list of 2026-12-14, 68 games).
+We measured the last two versions in one double gauntlet, each on one CPU:
 
-Version 2027.1.0, on one CPU, is estimated at **3423 ± 12 on CCRL 40/15**, a gain of
-**219 ± 17 Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
-2026.11.0 each played full matches against the same six engines, their official Windows builds,
-and every game was rated together, the six engines held near their CCRL 40/15 ratings. The same
-fit puts 2026.11.0 at 3204 ± 13, beside its CCRL rating above: a check on the method.
-Version 2027.1.0's precise rating is for the CCRL testers to give.
+| Version | Our estimate, on CCRL 40/15's scale |
+|---|---|
+| 2027.1.0 | **3423 ± 12** |
+| 2026.11.0 | 3204 ± 13 |
+
+Version 2027.1.0 thus gains **219 ± 17 Elo** over 2026.11.0. In the gauntlet, each version played
+full matches against the same six engines, in their official Windows builds. We then rated every
+game together, holding the six engines near their CCRL 40/15 ratings.
+
+As a cross-check, CCRL itself rates 2026.11.0 at 3231 ± 54 (list of 2026-12-14, 68 games), which
+agrees with our estimate within the error. Version 2027.1.0's own rating is for the CCRL testers to
+give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score |
 |---|---|---|---|---|---|

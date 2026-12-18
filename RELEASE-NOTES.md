@@ -20,7 +20,7 @@ Add `fattorini-v2027.1.0.exe` to any UCI GUI. The options (`Hash`, `Threads`, `S
 
 ## Strength
 
-We estimate that Fattorini 2027.1.0 would rate **3423 ± 12 on CCRL 40/15, one CPU**, on the list of 2026-12-14. In our own test games, where both versions played the same six engines, it gained 219 ± 17 Elo over 2026.11.0. The [README](https://github.com/cigizeta/fattorini#strength) explains the method.
+We estimate Fattorini 2027.1.0 at **3423 ± 12 on CCRL 40/15's scale, one CPU**, and 2026.11.0 at 3204 ± 13: a gain of **219 ± 17 Elo**. Both estimates come from our own games at a short time control, where the two versions played the same six engines. As a cross-check, CCRL itself rates 2026.11.0 at 3231 ± 54 (list of 2026-12-14, 68 games), which agrees with our estimate within the error. The [README](https://github.com/cigizeta/fattorini#strength) explains the method.
 
 ## License
 
