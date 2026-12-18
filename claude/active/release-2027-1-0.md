@@ -151,7 +151,9 @@ first (binary-release.md, decision 8, gives the tags and the drafts).
   a change to the code after it makes a new candidate. Main is changed once, by the squash.
 - **The trials run on the candidate's own `.exe`,** downloaded from its draft, never a local build.
 - **A later candidate changing only the book (`docs/`) or other text** keeps the gauntlet already
-  played; one changing the code, a new gauntlet (the developer). The cheap trials run again on
+  played; one changing the code, a new gauntlet (the developer). **One exception (the developer,
+  2026-12-18):** `about`'s copyright line in `main.rs` becomes 2026-2027, as the README's, after
+  the gauntlet ends: a text with no effect on play or on `bench`, so the gauntlet holds. The cheap trials run again on
   every candidate.
 - **The trials:** the release checks (release-checks.md); a GUI matrix as the testers set it up; a
   soak on Lichess; then, **last**, the double gauntlet (below), just before the tag, so the anchors'
