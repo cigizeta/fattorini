@@ -208,6 +208,8 @@ games in all.
   (+6 -10 =28), against opponents from 3090 to 3419. So 2026.11.0 calibrates through its own
   estimate for now, and through CCRL's figure once one is firm. **Read 2026-12-18, the list computed
   2026-12-14 (Bayeselo):** 3231 +- 54 from 68 games; the six anchors as in the config.
+  **Frozen (the developer, 2026-12-18):** the estimate uses this list, even if CCRL computes a newer
+  one before the tag; no second fit.
 - **The estimate: Ordo** (the developer, 2026-12-17), one fit over every game of both versions,
   in place of the matches combined by inverse variance by hand. The author's 64-bit Windows build,
   `ordo-win64.exe` from release `v1.2.6` of `github.com/michiguel/Ordo` (GPL-3.0), in
