@@ -7,8 +7,9 @@ pruned 2026-12-17). The project was Rotor, Temper, Kalo, and Fattorini from 2026
 
 ## Now: release 2027.1.0
 
-Its steps are in release-2027-1-0.md: the gauntlet has ended (2026-12-18), README and RELEASE-NOTES
-are filled in from it; left are main, the tag and the release, in January.
+**Waiting for 2027-01-01 UTC or later; everything before the tag is done and on main (2026-12-18).**
+Then follow release-2027-1-0.md, "Resume here": the tag, the release, the site, version 2027.1.1,
+the announcement. Until the tag, nothing but text goes into main.
 
 ## The other machines
 

@@ -1,5 +1,58 @@
 # Release 2027.1.0
 
+## Resume here: on or after 2027-01-01 UTC
+
+Steps 1 to 12 below are done (2026-12-18), the README and RELEASE-NOTES included, and all is merged
+into main. Only the release itself is left. Until the tag, nothing but text goes into main: the next
+release's work stays on its own branch.
+
+A candidate, `v2027.1.0-rc.1`, proved `arena release` on 2026-12-18: `bench` counted 4415727, the
+downloaded `.exe` was the local one byte for byte, and the PDF and the EPUB were checked by eye. Its
+tag stays; its draft on GitHub can be deleted.
+
+1. On main, pulled, with `git status` clean. `arena release` refuses the final tag before January
+   UTC.
+
+   ```bash
+   git switch main
+   ```
+
+   ```bash
+   git pull
+   ```
+
+   ```bash
+   git status
+   ```
+
+2. Tag. The tag is annotated (`-a`), so that Git prefers it to a candidate's on the same commit.
+
+   ```bash
+   git tag -a v2027.1.0 -m "Fattorini 2027.1.0"
+   ```
+
+   ```bash
+   git push origin v2027.1.0
+   ```
+
+3. Build and draft. It must end with `drafted v2027.1.0`, not a candidate's name; otherwise stop.
+
+   ```bash
+   ./bin/arena release lc0-halfk-v1-g1-a1@search-time-tuned --bench-nodes 4415727
+   ```
+
+   Do not check the count with `./bin/fattorini bench`: a development build embeds no network and
+   counts other nodes.
+4. Read the draft on GitHub (the notes, the three files), then publish it.
+5. Watch the `site` workflow in the Actions tab: this is its first run ever. Then open
+   https://cigizeta.github.io/fattorini/ and some chapters the README links to. Until then every
+   link to the book gives a 404, as expected.
+6. Move the version on to `2027.1.1` (DEV.md, "Releases", step 7).
+7. Once the site works, post announcement-2027-1-0.md: a new CCRL topic, and a reply on TalkChess
+   (its current topic to be found). Join each paragraph into one line first, since the forums keep
+   line breaks.
+8. Move this file and announcement-2027-1-0.md to `done/`, and go on with TODO.md, "After 2027.1.0".
+
 Planned as 2026.12.0; moved to the first days of January 2027 by choice (the developer,
 2026-12-15), the version already 2027.1.0 in `Cargo.toml`.
 
