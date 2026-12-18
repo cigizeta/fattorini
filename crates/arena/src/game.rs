@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fattorini::board::chess_move::Move;
 use fattorini::board::color::Color;
 use fattorini::board::piece::Piece;
 use fattorini::board::piece_type::PieceType;
@@ -310,7 +311,7 @@ pub fn play_one_game(
             None => None,
         };
 
-        let Some(mv) = parse_move(&report.best_move_uci, &legal) else {
+        let Some(mv) = parse_engine_move(&report.best_move_uci, &legal) else {
             break PlyOutcome::Fault {
                 faulting_color: side_to_move,
                 message: format!("illegal or unparseable move {:?}", report.best_move_uci),
@@ -369,9 +370,28 @@ pub fn play_one_game(
     outcome
 }
 
+/// Another engine's `bestmove`, read as leniently as GUIs read it: surrounding blanks ignored and
+/// letters in any case, since some engines write a promotion in capitals (Simbelmyne 1.10.0's
+/// `b7b8Q`). UCI's squares and promotion letters are all lowercase, so this rescues only a move
+/// spelled loosely: an illegal move still faults.
+fn parse_engine_move(text: &str, legal: &[Move]) -> Option<Move> {
+    parse_move(&text.trim().to_ascii_lowercase(), legal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_engine_move_is_read_whatever_its_case_and_blanks() {
+        let (board, _) = Board::from_fen("8/1P2k3/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        let legal = legal_moves(&board, board.side_to_move());
+        let queen = parse_engine_move("b7b8q", &legal).expect("the lowercase promotion is legal");
+        assert_eq!(parse_engine_move("b7b8Q", &legal), Some(queen));
+        assert_eq!(parse_engine_move(" B7B8Q\r", &legal), Some(queen));
+        assert_eq!(parse_engine_move("b7b6", &legal), None);
+        assert_eq!(parse_engine_move("b7b8x", &legal), None);
+    }
 
     #[test]
     fn format_clock_shows_a_dash_when_the_control_has_no_clock() {
