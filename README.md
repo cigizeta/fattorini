@@ -26,7 +26,8 @@ written alongside the engine.
 
 To build Fattorini or train its networks, see [DEV.md](DEV.md).
 
-Fattorini's account on Lichess is [fattorini-bot](https://lichess.org/@/fattorini-bot). Its Lichess
+Fattorini's account on Lichess is [fattorini-bot](https://lichess.org/@/fattorini-bot), which mostly
+plays development versions. Its Lichess
 ratings are on Lichess's scale, against bots and people there: they are not comparable with the
 CCRL estimate below.
 
