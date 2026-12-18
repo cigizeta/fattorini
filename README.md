@@ -158,7 +158,7 @@ The conversion of that data into Fattorini's training positions is Fattorini's o
 
 ## License
 
-Copyright (C) 2026 Calogero Zarba
+Copyright (C) 2026-2027 Calogero Zarba
 
 This program is free software: you can redistribute it and/or modify it
 under the terms of the GNU Affero General Public License as published by
