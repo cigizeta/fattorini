@@ -145,8 +145,8 @@ In short, with the chapters of [the book](https://cigizeta.github.io/fattorini/)
 
 ## Acknowledgments
 
-Some of Fattorini's networks, the first release's among them, are trained with the self-play games
-of [Leela Chess Zero](https://lczero.org), from its test91 run's training data
+Fattorini ships with a network trained on the self-play games of
+[Leela Chess Zero](https://lczero.org), from its test91 run's training data
 (storage.lczero.org), made available under the
 [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/), its contents
 under the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/).
