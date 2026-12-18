@@ -68,7 +68,7 @@ for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays,
    |---|---|---|---|---|
    | 3202 | Simbelmyne 1.10.0 | 3192 ± 8 | 3,791 | `sroelants/simbelmyne` `v1.10.0`: `simbelmyne-v1.10.0-x86_64-v3.exe` |
    | 3260 | Princhess 0.22.0 | 3251 ± 15 | 956 | `princesslana/princhess` `0.22.0`: `princhess.exe` |
-   | 3317 | RubiChess 1.9 | 3316 ± 12 | 1,530 | `Matthies/RubiChess` `1.9`: `RubiChess-1.9-AVX2.exe` (to confirm on the page) |
+   | 3317 | RubiChess 1.9 | 3316 ± 12 | 1,530 | `Matthies/RubiChess` `1.9`: `RubiChess-1.9-BMI2.exe` (from the zip, 2026-12-18: the AVX2 build warns of unused BMI2 on a CPU with it; NNUE off by default, its network only in `Windows-stable-binaries-1.9-new.zip`; CCRL rated it with NNUE, its details page, 2026-12-18, so the zip and NNUE on) |
    | 3375 | Ethereal 12.75 | 3375 ± 9 | 2,660 | `AndyGrant/Ethereal` `v12.75`: `Ethereal12.75-x64-popcnt-avx2.exe` |
    | 3432 | Tucano 12.00 | 3432 ± 10 | 2,134 | `alcides-schulz/Tucano` `12.00`: `tucano.1200.zip`, Windows `.exe` inside |
    | 3490 | Seer 2.6.0 | 3487 ± 7 | 3,741 | `connormcmonigle/seer-nnue` `v2.6.0`: `seer_v2.6_x64_avx2_popcnt.exe` |
