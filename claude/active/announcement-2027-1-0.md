@@ -22,8 +22,7 @@ release-2027-1-0.md. Its rules follow ccrl-announcement.md, which holds 2026.11.
 
 ## Blanks
 
-Filled from Ordo's fit on the gauntlet, as the README's: `<ESTIMATE ± ERROR>` and
-`<GAIN ± ERROR>`. The anchors' list is CCRL 40/15 of 2026-12-14, frozen (release-2027-1-0.md).
+None left: filled 2026-12-18 from Ordo's fit on the gauntlet, as the README's. The anchors' list is CCRL 40/15 of 2026-12-14, frozen (release-2027-1-0.md).
 Below, the draft is wrapped for reading; before posting, join each paragraph into one line.
 
 ## The post, one text for both forums (the developer, 2026-12-18)
@@ -40,7 +39,7 @@ Below, the draft is wrapped for reading; before posting, join each paragraph int
     [*]Download: [url=https://github.com/cigizeta/fattorini/releases/tag/v2027.1.0]GitHub
     release v2027.1.0[/url], one Windows x64 .exe with the network embedded and no other files.
     It needs AVX2 (x86-64-v3). The version is in both the file name and the UCI id name.
-    [*]Estimated strength: <ESTIMATE ± ERROR> on CCRL 40/15, one CPU, <GAIN ± ERROR> Elo above
+    [*]Estimated strength: 3423 ± 12 on CCRL 40/15, one CPU, 219 ± 17 Elo above
     2026.11.0. Both versions played 400 games at 10"+0.1" against each of Simbelmyne 1.10.0,
     Princhess 0.22.0, RubiChess 1.9, Ethereal 12.75, Tucano 12.00 and Seer 2.6.0, rated together
     by Ordo with the six held near their ratings on the 40/15 list of 2026-12-14. The table and

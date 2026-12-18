@@ -7,8 +7,8 @@ pruned 2026-12-17). The project was Rotor, Temper, Kalo, and Fattorini from 2026
 
 ## Now: release 2027.1.0
 
-Its steps are in release-2027-1-0.md: the Lichess soak, the gauntlet, README and RELEASE-NOTES
-filled in from it, then main, the tag and the release.
+Its steps are in release-2027-1-0.md: the gauntlet has ended (2026-12-18), README and RELEASE-NOTES
+are filled in from it; left are main, the tag and the release, in January.
 
 ## The other machines
 
@@ -27,6 +27,8 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
   scale removed (`network/pawn_scale.rs`, `SearchParameters::translated`); reread
   expected-score-margins.md and search-defaults.md first. The tune budget revised with it (today 64
   × 1024 games for 12 parameters).
+- **The clock's reserve late in a game:** at 10+0.1 the new version lost one game of 2,400 on time,
+  about 0.2 s left by the PGN's rounded move times (release-2027-1-0.md, step 9).
 - **PGO** tried again after the search rewrite (pgo-release.md); samply on both builds says why.
 - **The book's code in Rust** instead of Python (docs-editing.md).
 

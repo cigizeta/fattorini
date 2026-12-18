@@ -88,6 +88,13 @@ for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays,
    its build, left from an earlier dirty tree, benched 4399862. Stopped once when Simbelmyne
    promoted as `b7b8Q`, in capitals: the arena now reads other engines' moves in any case
    (`parse_engine_move`), the engine untouched; resumed, its build benched 4415727 again.
+   **Ended 2026-12-18, all 4,800 games.** Ordo: 2027.1.0 at 3423 ± 12, 2026.11.0 at 3204 ± 13
+   (CCRL: 3231 ± 54, so the method holds), the gain 219 ± 17 from the error matrix (`-e`). The
+   arena's own combination agrees: 3417 ± 11, 3208 ± 12, +214 ± 15. Anchor by anchor, 2027.1.0's
+   estimate runs from 3348 (Seer) to 3474 (Ethereal), wider than the errors, which count chance
+   alone. Nine games lost on time, eight by anchors, one by 2027.1.0, already lost at -6.36, its
+   clock nearly spent. The estimate lies above the band's centre, so by the rule below no second
+   gauntlet is needed.
    **If needed, a second gauntlet (the developer, 2026-12-17):** D = +230 came from a head-to-head
    match at a fast control, likely an overestimate. If the first gauntlet lands well below the band's
    centre, six new anchors are chosen in a narrower band around its estimate, by the same rules

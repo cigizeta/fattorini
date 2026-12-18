@@ -158,7 +158,7 @@ fn run_tm_probe(depth: u32) {
 /// Fattorini's own license, with the additional term the README's License section adds under the
 /// AGPLv3's section 7(e): printed by every build, since a binary travels without the README.
 const OWN_LICENSE: &str = "\
-Fattorini, Copyright (C) 2026 Calogero Zarba
+Fattorini, Copyright (C) 2026-2027 Calogero Zarba
 Licensed under the GNU Affero General Public License, version 3 only, with no warranty.
 As an additional term under its section 7(e), no right is granted to use the name \"Fattorini\"
 or its logo for a modified version: a fork takes another name, another UCI id name and another icon.

@@ -18,7 +18,7 @@ Fattorini is a UCI chess engine written in Rust. It is named after Antonio Fatto
 immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons)
 is credited with making the first chess clock in 1883. Its evaluation networks are trained on a
 limited compute budget. Each release ships as a single Windows `.exe` with the network embedded.
-Fattorini estimates 2027.1.0 at <ESTIMATE ± ERROR> on CCRL 40/15's scale, from games at a short
+Fattorini estimates 2027.1.0 at 3423 ± 12 on CCRL 40/15's scale, from games at a short
 time control (below).
 
 The techniques behind Fattorini, from its networks and their training to its search, are explained
@@ -36,27 +36,27 @@ CCRL estimate below.
 
 Version 2026.11.0, on one CPU, is rated **3231 ± 54 on CCRL 40/15** (list of 2026-12-14, 68 games).
 
-Version 2027.1.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**, a gain of
-**<GAIN ± ERROR> Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
+Version 2027.1.0, on one CPU, is estimated at **3423 ± 12 on CCRL 40/15**, a gain of
+**219 ± 17 Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
 2026.11.0 each played full matches against the same six engines, their official Windows builds,
 and every game was rated together, the six engines held near their CCRL 40/15 ratings. The same
-fit puts 2026.11.0 at <ESTIMATE ± ERROR>, beside its CCRL rating above: a check on the method.
+fit puts 2026.11.0 at 3204 ± 13, beside its CCRL rating above: a check on the method.
 Version 2027.1.0's precise rating is for the CCRL testers to give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score |
 |---|---|---|---|---|---|
-| Simbelmyne 1.10.0 | 3192 ± 8 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| Princhess 0.22.0 | 3251 ± 15 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| RubiChess 1.9 | 3316 ± 12 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| Ethereal 12.75 | 3375 ± 9 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| Tucano 12.00 | 3432 ± 10 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| Seer 2.6.0 | 3487 ± 7 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
-| | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
+| Simbelmyne 1.10.0 | 3192 ± 8 | 2027.1.0 | 400 | 277 - 43 - 80 | 79.2% |
+| | | 2026.11.0 | 400 | 167 - 152 - 81 | 51.9% |
+| Princhess 0.22.0 | 3251 ± 15 | 2027.1.0 | 400 | 200 - 61 - 139 | 67.4% |
+| | | 2026.11.0 | 400 | 77 - 219 - 104 | 32.2% |
+| RubiChess 1.9 | 3316 ± 12 | 2027.1.0 | 400 | 220 - 62 - 118 | 69.8% |
+| | | 2026.11.0 | 400 | 107 - 185 - 108 | 40.2% |
+| Ethereal 12.75 | 3375 ± 9 | 2027.1.0 | 400 | 182 - 71 - 147 | 63.9% |
+| | | 2026.11.0 | 400 | 68 - 219 - 113 | 31.1% |
+| Tucano 12.00 | 3432 ± 10 | 2027.1.0 | 400 | 118 - 113 - 169 | 50.6% |
+| | | 2026.11.0 | 400 | 35 - 236 - 129 | 24.9% |
+| Seer 2.6.0 | 3487 ± 7 | 2027.1.0 | 400 | 41 - 193 - 166 | 31.0% |
+| | | 2026.11.0 | 400 | 4 - 289 - 107 | 14.4% |
 
 How it was measured:
 
@@ -74,7 +74,7 @@ How it was measured:
   [Ordo](https://github.com/michiguel/Ordo) 1.2.6, each anchor a prior at its CCRL 40/15 rating
   on the list of 2026-12-14, its standard error that list's error taken as a 95% interval (divided
   by 1.96), White's advantage and the draw rate fitted
-  (`-y anchors.csv -W -D -s 1000`).
+  (`-y anchors.csv -W -D -s 1000`), the gain's error read from its error matrix (`-e`).
 - **Why double:** both versions faced the same anchors under the same conditions, so their gain is
   free of what the matches share (the machine, the book, the load). A match between the two
   versions alone would overstate their gap.
