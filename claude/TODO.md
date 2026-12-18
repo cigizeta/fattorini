@@ -8,12 +8,7 @@ pruned 2026-12-17). The project was Rotor, Temper, Kalo, and Fattorini from 2026
 ## Now: release 2027.1.0
 
 Its steps are in release-2027-1-0.md: the Lichess soak, the gauntlet, README and RELEASE-NOTES
-filled in from it, then main, the tag and the release. Also before it reaches main:
-
-- **`docs/` complete** (the developer, 2026-12-07 and 2026-12-13): `docs/introduction.md` written by
-  the developer, every page checked against the code, and the book now on building a chess engine,
-  not on Fattorini: each "In Fattorini" section and line kept, rewritten or dropped, and the title
-  rethought (docs-editing.md). Claude reminds the developer before the release.
+filled in from it, then main, the tag and the release.
 
 ## The other machines
 
