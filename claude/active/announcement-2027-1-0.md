@@ -6,9 +6,9 @@ release-2027-1-0.md. Its rules follow ccrl-announcement.md, which holds 2026.11.
 ## Decided (the developer, 2026-12-18)
 
 - **Two posts, the same day:** on the CCRL forum (Fattorini's first post there, the account now
-  active; a new account's first two posts wait for approval), a new topic in CCRL Public, as the
-  pinned "How to get your engine tested for CCRL" asks of new engines (checked 2026-12-18: the forum
-  has no shared topic of releases, as TalkChess does); and a reply in
+  active; a new account's first two posts wait for approval), a new topic in CCRL Public named
+  "Fattorini", where every later release replies (the developer, 2026-12-18; the forum has no
+  shared topic of releases, as TalkChess does); and a reply in
   TalkChess's shared topic of new engine releases, as 2026.11.0's
   (https://talkchess.com/viewtopic.php?t=86481&start=120). In January that topic is likely a new
   one for 2027's first half: check which before posting.
@@ -26,9 +26,9 @@ Filled from Ordo's fit on the gauntlet, as the README's: `<ESTIMATE ± ERROR>` a
 `<GAIN ± ERROR>`. The anchors' list is CCRL 40/15 of 2026-12-14, frozen (release-2027-1-0.md).
 Below, the drafts are wrapped for reading; before posting, join each paragraph into one line.
 
-## CCRL forum: a new topic in CCRL Public
+## CCRL forum: the topic "Fattorini" in CCRL Public
 
-**Subject:** Fattorini 2027.1.0, a UCI engine in Rust
+**Subject:** Fattorini
 
     Hello,
 
