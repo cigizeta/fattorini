@@ -85,7 +85,9 @@ for candidates in `arena release` (`-rc.<n>` tags, their month exemption) stays,
    **Started 2026-12-18** (`data/tournaments/release-2027-1-0/`), 10 pairs at once, each on its own
    physical core. The arena's build of `@search-time-tuned` benched 4415727, the snapshot's count,
    its `-dirty` from uncommitted text alone. A first start was cleared before its games counted:
-   its build, left from an earlier dirty tree, benched 4399862.
+   its build, left from an earlier dirty tree, benched 4399862. Stopped once when Simbelmyne
+   promoted as `b7b8Q`, in capitals: the arena now reads other engines' moves in any case
+   (`parse_engine_move`), the engine untouched; resumed, its build benched 4415727 again.
    **If needed, a second gauntlet (the developer, 2026-12-17):** D = +230 came from a head-to-head
    match at a fast control, likely an overestimate. If the first gauntlet lands well below the band's
    centre, six new anchors are chosen in a narrower band around its estimate, by the same rules
