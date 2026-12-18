@@ -8,7 +8,7 @@ Fattorini is a UCI chess engine written in Rust, with a neural network evaluatio
 - **Search and time parameters tuned again by SPSA,** with the new network.
 - **`Move Overhead` defaults to 100 ms** (was 20).
 - **An en passant square that no legal capture can use is dropped,** as the rules of repetition require: such positions now repeat, and the network no longer sees the square.
-- **A book,** [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/), written alongside the engine, explains the techniques behind it. It is on its [site](https://cigizeta.github.io/fattorini/), and attached to this release as `fattorini-v2027.1.0.pdf` and `fattorini-v2027.1.0.epub`.
+- **A book,** [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/), written alongside the engine, explains the techniques behind it. It is also attached to this release as `fattorini-v2027.1.0.pdf` and `fattorini-v2027.1.0.epub`.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ Add `fattorini-v2027.1.0.exe` to any UCI GUI. The options (`Hash`, `Threads`, `S
 
 ## Strength
 
-Estimated at **3423 ± 12 on CCRL 40/15, one CPU**, 219 ± 17 Elo above 2026.11.0. The method is in the [README](https://github.com/cigizeta/fattorini#strength).
+We estimate that Fattorini 2027.1.0 would rate **3423 ± 12 on CCRL 40/15, one CPU**, on the list of 2026-12-14. In our own test games, where both versions played the same six engines, it gained 219 ± 17 Elo over 2026.11.0. The [README](https://github.com/cigizeta/fattorini#strength) explains the method.
 
 ## License
 
