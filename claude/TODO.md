@@ -19,6 +19,9 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
 
 ## After 2027.1.0
 
+- **First: the Rust toolchain and the crates updated** (the developer, 2026-12-18), where they
+  can be, before any other work on the next version, `tch` and libtorch with them (0.24 to 0.27+);
+  no training runs during it.
 - **Opening books leave Fattorini** (the developer, 2026-12-16): the engine reads none, this
   repository builds none, `../aio64` makes them. Remove every book file, chore, command and screen;
   that version's release notes say so.
@@ -87,7 +90,6 @@ Each confirmed the first time it happens, then its document to `done/`:
 
 ## Tools and data
 
-- **Upgrade `tch` and libtorch** (0.24 to 0.27+), not while an attempt trains.
 - **One smithy on any machine** (smithy-anywhere.md): steps 7 and 8.
 - Not decided: a scaled run's share of a partial source; the round robin's `+w -l =d` column.
 - Not urgent: the GPU's idle 12 to 15%; continuous training (continuous-training.md); another
