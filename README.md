@@ -18,8 +18,8 @@ Fattorini is a UCI chess engine written in Rust. It is named after Antonio Fatto
 immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons)
 is credited with making the first chess clock in 1883. Its evaluation networks are trained on a
 limited compute budget. Each release ships as a single Windows `.exe` with the network embedded.
-Fattorini estimates 2027.1.0 at 3423 ± 12 on CCRL 40/15's scale, from games at a short
-time control (below).
+We estimate version 2027.1.0 at 3423 ± 12 on CCRL 40/15's scale, from games at a short time
+control ([below](#strength)).
 
 The techniques behind Fattorini, from its networks and their training to its search, are explained
 in the book [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/),
@@ -34,7 +34,8 @@ CCRL estimate below.
 
 ## Strength
 
-We measured the last two versions in one double gauntlet, each on one CPU:
+We measured the last two versions in one double gauntlet, each on one CPU, and rated the games with
+[Ordo](https://github.com/michiguel/Ordo):
 
 | Version | Our estimate, on CCRL 40/15's scale |
 |---|---|
@@ -42,8 +43,8 @@ We measured the last two versions in one double gauntlet, each on one CPU:
 | 2026.11.0 | 3204 ± 13 |
 
 Version 2027.1.0 thus gains **219 ± 17 Elo** over 2026.11.0. In the gauntlet, each version played
-full matches against the same six engines, in their official Windows builds. We then rated every
-game together, holding the six engines near their CCRL 40/15 ratings.
+full matches against the same six engines, in their official Windows builds. Ordo
+rated every game together, holding the six engines near their CCRL 40/15 ratings.
 
 As a cross-check, CCRL itself rates 2026.11.0 at 3231 ± 54 (list of 2026-12-14, 68 games), which
 agrees with our estimate within the error. Version 2027.1.0's own rating is for the CCRL testers to
