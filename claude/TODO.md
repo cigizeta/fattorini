@@ -58,7 +58,9 @@ samply needs xperf (Windows Performance Toolkit) and an administrator Git Bash.
 - **PeSTO's network again** (tuned-self-play.md): delete the training machine's local `data/pesto`
   and `data/buckets/pesto*` first.
 - **Later:** the move head (best-eval-together-with-best-move.md); the transformer and MCTS track
-  (rotor-transformer.md, mcts-nnue.md, lc0-policy.md).
+  (rotor-transformer.md, mcts-nnue.md, lc0-policy.md). **Princhess** (`github.com/princesslana/princhess`,
+  0.22.0 at CCRL 40/15 3251) already does that track's work: MCTS with policy networks and a small CPU
+  value network. A reference to study when it starts, perhaps a fifth peer engine (license first).
 
 ## Search
 
