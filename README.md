@@ -17,8 +17,9 @@
 Fattorini is a UCI chess engine written in Rust. It is named after Antonio Fattorini, an Italian
 immigrant to Yorkshire whose [family's business](https://en.wikipedia.org/wiki/Fattorini_%26_Sons)
 is credited with making the first chess clock in 1883. Its evaluation networks are trained on a
-limited compute budget. Each release ships as a single Windows `.exe` with the network embedded:
-about <ESTIMATE> on CCRL 40/15's scale, by Fattorini's own estimate from games at a short time control (below).
+limited compute budget. Each release ships as a single Windows `.exe` with the network embedded.
+Fattorini estimates 2027.1.0 at <ESTIMATE ± ERROR> on CCRL 40/15's scale, from games at a short
+time control (below).
 
 The techniques behind Fattorini, from its networks and their training to its search, are explained
 in the book [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/),
@@ -33,7 +34,7 @@ CCRL estimate below.
 
 ## Strength
 
-Version 2026.11.0, on one CPU, is rated **<NNNN> on CCRL 40/15** (list of <YYYYMMDD>).
+Version 2026.11.0, on one CPU, is rated **<NNNN ± ERROR> on CCRL 40/15** (list of <YYYYMMDD>).
 
 Version 2027.1.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**, a gain of
 **<GAIN ± ERROR> Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
@@ -44,17 +45,17 @@ Version 2027.1.0's precise rating is for the CCRL testers to give.
 
 | Anchor | CCRL 40/15 | Version | Games | Wins - Losses - Draws | Score |
 |---|---|---|---|---|---|
-| <ANCHOR 1> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| Simbelmyne 1.10.0 | 3192 ± 8 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
 | | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| <ANCHOR 2> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| Princhess 0.22.0 | 3251 ± 15 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
 | | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| <ANCHOR 3> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| RubiChess 1.9 | 3316 ± 12 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
 | | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| <ANCHOR 4> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| Ethereal 12.75 | 3375 ± 9 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
 | | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| <ANCHOR 5> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| Tucano 12.00 | 3432 ± 10 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
 | | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
-| <ANCHOR 6> | <RATING ± ERROR> | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
+| Seer 2.6.0 | 3487 ± 7 | 2027.1.0 | 400 | <W - L - D> | <SCORE> |
 | | | 2026.11.0 | 400 | <W - L - D> | <SCORE> |
 
 How it was measured:
@@ -67,7 +68,7 @@ How it was measured:
   40/15's scale, not a 40/15 rating.
 - **Conditions:** 128 MB hash and one thread each, pondering off, 6-piece Syzygy tablebases for
   both sides, openings from the UHO book in colour-reversed pairs, every game played to its end,
-  <GAMES AT ONCE> games at once, each pair on its own physical core, every pairing's games
+  as many games at once as half the logical cores, each pair on its own physical core, every pairing's games
   interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
 - **The ratings:** every game of both versions rated in one fit by
   [Ordo](https://github.com/michiguel/Ordo) 1.2.6, each anchor a prior at its CCRL 40/15 rating

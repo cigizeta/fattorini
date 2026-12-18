@@ -227,5 +227,6 @@ games in all.
 Everything apart from the gauntlet is done (checked 2026-12-18): "Behind Fattorini" names the
 network, RELEASE-NOTES and `about.hbs` credit Lc0's data, the Acknowledgments say Fattorini ships
 with a network trained on it. Left for the gauntlet, in the README: the estimate (the opening and
-Strength), 2026.11.0's CCRL rating and the list's date, the table, and the games at once; in
-RELEASE-NOTES, the estimate and the gain.
+Strength), 2026.11.0's CCRL rating and the list's date, and the table's results (its anchors filled
+from the config, 2026-12-18; the games at once written as the arena's rule, not a count, which
+would describe the machine); in RELEASE-NOTES, the estimate and the gain.

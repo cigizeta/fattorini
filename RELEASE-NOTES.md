@@ -19,7 +19,7 @@ Add `fattorini-v2027.1.0.exe` to any UCI GUI. The options (`Hash`, `Threads`, `S
 
 ## Strength
 
-Estimated at **about <ESTIMATE> on CCRL 40/15, one CPU**, <GAIN ± ERROR> Elo above 2026.11.0. The method is in the [README](https://github.com/cigizeta/fattorini#strength).
+Estimated at **<ESTIMATE ± ERROR> on CCRL 40/15, one CPU**, <GAIN ± ERROR> Elo above 2026.11.0. The method is in the [README](https://github.com/cigizeta/fattorini#strength).
 
 ## License
 
