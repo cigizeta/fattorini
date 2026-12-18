@@ -58,7 +58,8 @@ samply needs xperf (Windows Performance Toolkit) and an administrator Git Bash.
 - **PeSTO's network again** (tuned-self-play.md): delete the training machine's local `data/pesto`
   and `data/buckets/pesto*` first.
 - **Later:** the move head (best-eval-together-with-best-move.md); the transformer and MCTS track
-  (rotor-transformer.md, mcts-nnue.md, lc0-policy.md). **Princhess** (`github.com/princesslana/princhess`,
+  (rotor-transformer.md, transformer-on-buckets.md and its implementation plan, mcts-nnue.md,
+  lc0-policy.md); the Play page, once a light network exists (play-page.md). **Princhess** (`github.com/princesslana/princhess`,
   0.22.0 at CCRL 40/15 3251) already does that track's work: MCTS with policy networks and a small CPU
   value network. A reference to study when it starts, perhaps a fifth peer engine (license first).
 
@@ -79,6 +80,8 @@ Each confirmed the first time it happens, then its document to `done/`:
 - A failed arena claim's reason on the page, and the 1 min backoff cap.
 - The site deployed by a published release (release-book-and-site.md, site-from-markdown.md).
 - The UCI `nps` at 8 threads, about 16M (threaded-node-count.md).
+- The arena's tournaments, step 7: the three `data/tournaments/check-*` configs, after the gauntlet
+  (arena-tournaments-implementation.md).
 
 ## Tools and data
 

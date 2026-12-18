@@ -1,6 +1,6 @@
 # Editing docs/ (the developer, 2026-12-06)
 
-Every page of `docs/` is checked against the code before 2026.12.0 (TODO.md).
+Every page of `docs/` is checked against the code before 2027.1.0 (TODO.md).
 
 **A collaborative effort (the developer, 2026-12-08):** the developer sets the content, as notes or
 rough prose; Claude puts it into a first form, fixes the English, and drafts on request; the

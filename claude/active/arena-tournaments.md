@@ -1,7 +1,7 @@
 # Arena tournaments: gauntlet, round robin, knockout
 
-**Status: design discussion (2026-12-05).** Nothing implemented. Built only once the machines are
-free (release-2027-1-0.md: the tunes run first, the machines idle beside them).
+**Status: designed 2026-12-05, its four questions decided; implemented, steps 1 to 6** (see
+arena-tournaments-implementation.md, which holds the checks still to run).
 
 ## Why
 

@@ -2,7 +2,8 @@
 
 **Decided (the developer, 2026-11-29):** development decisions are taken by duels; a release's
 strength is measured by a double gauntlet against a pool of outside engines. Written down before
-the release, so the setup is not forgotten; nothing is implemented yet.
+the release, so the setup is not forgotten. **First played 2026-12-18,** for 2027.1.0
+(release-2027-1-0.md); this document goes to `done/` once that gauntlet ends.
 
 ## Why a gauntlet, and why only at a release
 
