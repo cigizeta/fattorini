@@ -212,12 +212,8 @@ games in all.
 
 ## The README
 
-Almost fine (the developer). To change:
-
-- **Strength** (the opening's "about 3250" and the section): the new estimate and table, 2026.11.0's
-  line beside it, the bench re-measured.
-- **Inside, evaluation:** the network is `(65,452 +> 512) * 2 -> 16 -> 32 -> 1` now, not the first
-  release's `(4,876 +> 256) * 2 -> 1`: 8 king buckets, castling and en passant rows, Stockfish's
-  typed threat set, SCReLU, two hidden layers. The claim that threats are recomputed at each
-  evaluation to be checked against the code.
-- **Inside, search parameters:** the time parameters are tuned too.
+Everything apart from the gauntlet is done (checked 2026-12-18): "Behind Fattorini" names the
+network, RELEASE-NOTES and `about.hbs` credit Lc0's data, the Acknowledgments say Fattorini ships
+with a network trained on it. Left for the gauntlet, in the README: the estimate (the opening and
+Strength), 2026.11.0's CCRL rating and the list's date, the table, and the games at once; in
+RELEASE-NOTES, the estimate and the gain.

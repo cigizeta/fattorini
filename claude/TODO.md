@@ -14,9 +14,6 @@ filled in from it, then main, the tag and the release. Also before it reaches ma
   the developer, every page checked against the code, and the book now on building a chess engine,
   not on Fattorini: each "In Fattorini" section and line kept, rewritten or dropped, and the title
   rethought (docs-editing.md). Claude reminds the developer before the release.
-- **Say what ships:** the README and RELEASE-NOTES name the network plainly; Lc0's data credited
-  (`about.hbs`, RELEASE-NOTES).
-- Reaching testers with this release: the 100 ms Move Overhead and the short `id name` (dev-name.md).
 
 ## The other machines
 
