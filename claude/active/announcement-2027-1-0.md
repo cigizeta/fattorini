@@ -5,8 +5,10 @@ release-2027-1-0.md. Its rules follow ccrl-announcement.md, which holds 2026.11.
 
 ## Decided (the developer, 2026-12-18)
 
-- **Two posts, the same day:** a new topic on the CCRL forum (Fattorini's first post there, the
-  account now active; a new account's first two posts wait for approval), and a reply in
+- **Two posts, the same day:** on the CCRL forum (Fattorini's first post there, the account now
+  active; a new account's first two posts wait for approval), a reply in its topic of new engines
+  or submissions if it has one, as TalkChess does, else a new topic as the pinned guide asks of new
+  engines; and a reply in
   TalkChess's shared topic of new engine releases, as 2026.11.0's
   (https://talkchess.com/viewtopic.php?t=86481&start=120). In January that topic is likely a new
   one for 2027's first half: check which before posting.
@@ -24,14 +26,13 @@ Filled from Ordo's fit on the gauntlet, as the README's: `<ESTIMATE ± ERROR>` a
 `<GAIN ± ERROR>`. The anchors' list is CCRL 40/15 of 2026-12-14, frozen (release-2027-1-0.md).
 Below, the drafts are wrapped for reading; before posting, join each paragraph into one line.
 
-## CCRL forum: a new topic
+## CCRL forum: a reply in its dedicated topic, or a new topic
 
 **Subject:** Fattorini 2027.1.0, a UCI engine in Rust
 
     Hello,
 
-    I'd like to submit Fattorini 2027.1.0 for testing. Thank you for testing 2026.11.0, which
-    already has 68 games on the 40/15 list.
+    I'd like to submit Fattorini 2027.1.0 for testing. Thank you for testing 2026.11.0.
 
     [list]
     [*]Engine: Fattorini 2027.1.0, a UCI engine written in Rust.
@@ -41,11 +42,14 @@ Below, the drafts are wrapped for reading; before posting, join each paragraph i
     [*]Estimated strength: <ESTIMATE ± ERROR> on CCRL 40/15, one CPU, <GAIN ± ERROR> Elo above
     2026.11.0. Both versions played 400 games at 10"+0.1" against each of Simbelmyne 1.10.0,
     Princhess 0.22.0, RubiChess 1.9, Ethereal 12.75, Tucano 12.00 and Seer 2.6.0, rated together
-    by Ordo with the six held near their 40/15 ratings. The table and the method are in the
+    by Ordo with the six held near their ratings on the 40/15 list of 2026-12-14. The table and the method are in the
     [url=https://github.com/cigizeta/fattorini#strength]README[/url].
     [*]Author: Calogero Zarba, Italy.
-    [*]Open source: yes, AGPLv3. Homepage:
+    [*]Open source: yes, AGPLv3. Source:
     [url=https://github.com/cigizeta/fattorini]github.com/cigizeta/fattorini[/url].
+    [*]Homepage: [url=https://cigizeta.github.io/fattorini/]cigizeta.github.io/fattorini[/url].
+    Please link Fattorini's entry on the CCRL lists to this page rather than to the GitHub
+    repository.
     [*]Credits: the network was trained on positions from Leela Chess Zero's test91 training data
     (ODbL), converted by Fattorini's own code.
     [*]Coding: AI assisted.
@@ -78,7 +82,8 @@ Below, the drafts are wrapped for reading; before posting, join each paragraph i
     [list]
     [*]Strength: estimated at <ESTIMATE ± ERROR> on CCRL 40/15, one CPU, <GAIN ± ERROR> Elo above
     2026.11.0, from a double gauntlet at 10"+0.1" against Simbelmyne, Princhess, RubiChess,
-    Ethereal, Tucano and Seer, every game rated in one Ordo fit. Details in the
+    Ethereal, Tucano and Seer, every game rated in one Ordo fit, the six held near their ratings on the 40/15 list of
+    2026-12-14. Details in the
     [url=https://github.com/cigizeta/fattorini#strength]README[/url].
     [*]Evaluation: a new network, (65,452 +> 512) * 2 -> 16 -> 32 -> 1: 8 king buckets of
     piece-square inputs, castling rights and the en passant file, typed threat inputs, and two
@@ -99,6 +104,7 @@ Below, the drafts are wrapped for reading; before posting, join each paragraph i
 
 1. The blanks filled from the fit, once the README's are.
 2. On the release's day, after it is published (release-2027-1-0.md, step 14): the links checked
-   (the tag's page, the README's `#strength`, the site); TalkChess's current topic found.
+   (the tag's page, the README's `#strength`, the site); TalkChess's current topic found; on the CCRL forum, a dedicated topic of new engines or
+   submissions looked for (the developer, 2026-12-18), the post replying there if one exists.
 3. Each draft previewed in its forum's editor, then posted; the CCRL post's approval waited for.
 4. This document to `done/`.
