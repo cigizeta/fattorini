@@ -34,7 +34,7 @@ CCRL estimate below.
 
 ## Strength
 
-Version 2026.11.0, on one CPU, is rated **<NNNN ± ERROR> on CCRL 40/15** (list of <YYYYMMDD>).
+Version 2026.11.0, on one CPU, is rated **3231 ± 54 on CCRL 40/15** (list of 2026-12-18, 68 games).
 
 Version 2027.1.0, on one CPU, is estimated at **<ESTIMATE ± ERROR> on CCRL 40/15**, a gain of
 **<GAIN ± ERROR> Elo** over 2026.11.0. Both figures come from a double gauntlet: 2027.1.0 and
@@ -72,7 +72,7 @@ How it was measured:
   interleaved: a gauntlet of the repository's `arena tournament` (DEV.md, "Tournaments").
 - **The ratings:** every game of both versions rated in one fit by
   [Ordo](https://github.com/michiguel/Ordo) 1.2.6, each anchor a prior at its CCRL 40/15 rating
-  on the list of <YYYYMMDD>, its standard error that list's error taken as a 95% interval (divided
+  on the list of 2026-12-18, its standard error that list's error taken as a 95% interval (divided
   by 1.96), White's advantage and the draw rate fitted
   (`-y anchors.csv -W -D -s 1000`).
 - **Why double:** both versions faced the same anchors under the same conditions, so their gain is
