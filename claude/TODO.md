@@ -75,8 +75,7 @@ Each confirmed the first time it happens, then its document to `done/`:
 - A scatter resuming (resumable-scatter.md); a failed segment read waited out (segment-read-wait.md).
 - A non-training phase resumed without CUDA (cpu-phases.md).
 - A killed test still listed and resumable (test-row-at-start.md); a test's Stop from its screen.
-- The polyline's live bar and Stop; the continuous bars and one progress line (continuous-bars.md,
-  progress-line.md).
+- The polyline's live bar and Stop; the continuous bars (continuous-bars.md).
 - A failed arena claim's reason on the page, and the 1 min backoff cap.
 - The site deployed by a published release (release-book-and-site.md, site-from-markdown.md).
 - The UCI `nps` at 8 threads, about 16M (threaded-node-count.md).

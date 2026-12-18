@@ -2,7 +2,9 @@
 
 **Status:** proposed 2026-12-01, on the developer's request ("there is only one kind of progress bar
 text, and it should be uniform across the code base"); implemented the same day at the developer's
-word ("Implement. We can fix later if needed"), no separate plan. Not yet built or seen on the page.
+word ("Implement. We can fix later if needed"), no separate plan. **Seen in use** (the developer, 2026-12-18): seen on the page many times since,
+nothing amiss; not every bar below was checked one by one, and a fault found later is an ordinary
+bug.
 
 **Written:** `page.html`'s `progressLine`, `progressParts`, `pace`, `secondsSince` (with `underWay`
 on it) and `gamesLine`; every place below through them; `rate`, `times`, `etaAt`, `gamesUnderWay`,
