@@ -19,9 +19,10 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
 
 ## After 2027.1.0
 
-- **First: the Rust toolchain and the crates updated** (the developer, 2026-12-18), where they
-  can be, before any other work on the next version, `tch` and libtorch with them (0.24 to 0.27+);
-  no training runs during it.
+- **First: winget's packages updated on the development machine** (the developer, 2026-12-22),
+  then **the Rust toolchain**, if a new one is out, **and the crates** (the developer, 2026-12-18),
+  where they can be, before any other work on the next version, `tch` and libtorch with them (0.24
+  to 0.27+); no training runs during it.
 - **Opening books leave Fattorini** (the developer, 2026-12-16): the engine reads none, this
   repository builds none, `../aio64` makes them. Remove every book file, chore, command and screen;
   that version's release notes say so.
