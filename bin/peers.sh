@@ -29,7 +29,7 @@ init_peer() {
 
     if [ ! -d "$directory/.git" ]; then
         echo "Cloning $name at $tag"
-        git clone --quiet --depth 1 --branch "$tag" "$url" "$directory"
+        git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" "$url" "$directory"
         return
     fi
 
