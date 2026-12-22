@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 2400" width="1600" height="2400">
-  <title>Behind Fattorini: Techniques of modern chess programming</title>
+  <title>Behind Fattorini: Techniques of computer chess programming</title>
   <!-- Copyright (C) 2026-2027 Calogero Zarba. AGPLv3, with an additional term under its section 7(e):
        not to be used for a modified version of Fattorini. See the README's License section. -->
   <!-- The EPUB's cover (the developer, 2026-12-09), laid out as the PDF's (typst-show.typ): all
@@ -19,7 +19,7 @@
   </style>
   <rect class="bg" x="0" y="0" width="1600" height="2400"/>
   <text class="title" x="800" y="980" text-anchor="middle">Behind Fattorini</text>
-  <text class="subtitle" x="800" y="1120" text-anchor="middle">Techniques of modern chess programming</text>
+  <text class="subtitle" x="800" y="1120" text-anchor="middle">Techniques of computer chess programming</text>
   <text class="author" x="800" y="1340" text-anchor="middle">Calogero Zarba</text>
   <svg x="440" y="1660" width="720" height="588" viewBox="4 -24 240 196">
     <defs>

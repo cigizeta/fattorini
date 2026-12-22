@@ -22,7 +22,7 @@ We estimate version 2027.1.0 at 3423 ± 12 on CCRL 40/15's scale, from games at 
 control ([below](#strength)).
 
 The techniques behind Fattorini, from its networks and their training to its search, are explained
-in the book [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/),
+in the book [*Behind Fattorini: Techniques of computer chess programming*](https://cigizeta.github.io/fattorini/),
 written alongside the engine.
 
 To build Fattorini or train its networks, see [DEV.md](DEV.md).
