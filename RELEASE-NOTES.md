@@ -8,7 +8,7 @@ Fattorini is a UCI chess engine written in Rust, with a neural network evaluatio
 - **Search and time parameters tuned again by SPSA,** with the new network.
 - **`Move Overhead` defaults to 100 ms** (was 20).
 - **An en passant square that no legal capture can use is dropped,** as the rules of repetition require: such positions now repeat, and the network no longer sees the square.
-- **A book,** [*Behind Fattorini: Techniques of modern chess programming*](https://cigizeta.github.io/fattorini/), written alongside the engine, explains the techniques behind it. It is also attached to this release as `fattorini-v2027.1.0.pdf` and `fattorini-v2027.1.0.epub`.
+- **A book,** [*Behind Fattorini: Techniques of computer chess programming*](https://cigizeta.github.io/fattorini/), written alongside the engine, explains the techniques behind it. It is also attached to this release as `fattorini-v2027.1.0.pdf` and `fattorini-v2027.1.0.epub`.
 
 ## Requirements
 

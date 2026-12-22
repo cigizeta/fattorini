@@ -7,7 +7,7 @@
 ## Why
 
 The study of the four peer engines starts from Tony 2.1 (the developer, 2026-12-15): it impressed
-the developer, and it is one file, `../Tony/tony.t`, 6,988 lines in Tony's own language (compiled
+the developer, and it is one file, `../fattorini-peers/Tony/tony.t`, 6,988 lines in Tony's own language (compiled
 by `t.lua`), whose keywords and names are Turkish. Translated, it reads as English pseudo-code;
 Claude then tells the developer what to read, in which order.
 
@@ -16,7 +16,7 @@ Claude then tells the developer what to read, in which order.
 - **Internal use only,** in `data/peers/tony/` (gitignored, never committed, never published).
   Tony is MIT: a copy would carry its notice; keeping it local raises no question. The folder keeps
   Tony's `LICENSE` beside the translation all the same.
-- **Tony 2.1, at its tag,** as every peer engine; `../Tony` is never written to.
+- **Tony 2.1, at its tag,** as every peer engine; `../fattorini-peers/Tony` is never written to.
 
 ## Design
 

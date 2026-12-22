@@ -7,8 +7,9 @@ pruned 2026-12-17). The project was Rotor, Temper, Kalo, and Fattorini from 2026
 
 ## Now: release 2027.1.0
 
-Its steps are in release-2027-1-0.md: the gauntlet has ended (2026-12-18), README and RELEASE-NOTES
-are filled in from it; left are main, the tag and the release, in January.
+**Waiting for 2027-01-01 UTC or later; everything before the tag is done and on main (2026-12-18).**
+Then follow release-2027-1-0.md, "Resume here": the tag, the release, the site, version 2027.1.1,
+the announcement. Until the tag, nothing but text goes into main.
 
 ## The other machines
 
@@ -18,6 +19,10 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
 
 ## After 2027.1.0
 
+- **First: winget's packages updated on the development machine** (the developer, 2026-12-22),
+  then **the Rust toolchain**, if a new one is out, **and the crates** (the developer, 2026-12-18),
+  where they can be, before any other work on the next version, `tch` and libtorch with them (0.24
+  to 0.27+); no training runs during it.
 - **Opening books leave Fattorini** (the developer, 2026-12-16): the engine reads none, this
   repository builds none, `../aio64` makes them. Remove every book file, chore, command and screen;
   that version's release notes say so.
@@ -86,7 +91,6 @@ Each confirmed the first time it happens, then its document to `done/`:
 
 ## Tools and data
 
-- **Upgrade `tch` and libtorch** (0.24 to 0.27+), not while an attempt trains.
 - **One smithy on any machine** (smithy-anywhere.md): steps 7 and 8.
 - Not decided: a scaled run's share of a partial source; the round robin's `+w -l =d` column.
 - Not urgent: the GPU's idle 12 to 15%; continuous training (continuous-training.md); another

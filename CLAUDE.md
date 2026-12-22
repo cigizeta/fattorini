@@ -169,16 +169,18 @@ Lessons in Clarity and Grace*, here in our own words:
 
 ## Peer engines (the developer, 2026-12-14)
 
-Claude can read four peer engines, cloned beside this repository and each checked out at the tag
-below (granted, read-only, in `.claude/settings.json`). A tag changes only when the developer says
-so, and then here, in the matching `peers/*-module-map.md` header, and in its line numbers:
+Claude can read four peer engines, which `bin/peers.sh` clones into `../fattorini-peers`, beside
+this repository, each a shallow clone of the tag below (granted, read-only, in
+`.claude/settings.json`). A tag changes only when the developer says so, and then in
+`bin/peers.sh` (rerun it), here, in the matching `peers/*-module-map.md` header, and in its line
+numbers:
 
-| Engine    | Folder        | Tag      | Source                                     |
-|-----------|---------------|----------|--------------------------------------------|
-| Tony      | `../Tony`      | `2.1`    | `github.com/cturan/Tony`                   |
-| Stockfish | `../Stockfish` | `sf_19`  | `github.com/official-stockfish/Stockfish`  |
-| Gaia      | `../gaiachess` | `v4.5.1` | `github.com/jromang/gaiachess`             |
-| Reckless  | `../Reckless`  | `v0.9.0` | `github.com/codedeliveryservice/Reckless`  |
+| Engine    | Folder                         | Tag      | Source                                     |
+|-----------|--------------------------------|----------|--------------------------------------------|
+| Tony      | `../fattorini-peers/Tony`      | `2.1`    | `github.com/cturan/Tony`                   |
+| Stockfish | `../fattorini-peers/Stockfish` | `sf_19`  | `github.com/official-stockfish/Stockfish`  |
+| Gaia      | `../fattorini-peers/gaiachess` | `v4.5.1` | `github.com/jromang/gaiachess`             |
+| Reckless  | `../fattorini-peers/Reckless`  | `v0.9.0` | `github.com/codedeliveryservice/Reckless`  |
 
 Claude reads them to compare ideas and never writes to them. Their licenses differ from Fattorini's:
 check one before borrowing code, and cite the engine and tag when an idea comes from it.

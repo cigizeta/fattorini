@@ -6,7 +6,7 @@ project:
 
 book:
   title: "Behind Fattorini"
-  subtitle: "Techniques of modern chess programming"
+  subtitle: "Techniques of computer chess programming"
   # The files stay fattorini.pdf and fattorini.epub, whatever the title.
   output-file: fattorini
   # Required: Typst's book template prints it on the title page and fails without it.

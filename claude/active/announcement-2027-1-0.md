@@ -49,7 +49,7 @@ Below, the draft is wrapped for reading; before posting, join each paragraph int
     hidden layers.
     [*]Search: its margins and the time management tuned again by SPSA with the new network;
     Move Overhead now 100 ms by default.
-    [*]Book: [url=https://cigizeta.github.io/fattorini/]Behind Fattorini: Techniques of modern
+    [*]Book: [url=https://cigizeta.github.io/fattorini/]Behind Fattorini: Techniques of computer
     chess programming[/url], written alongside the engine, on its site and attached to the release
     as PDF and EPUB.
     [*]Homepage: [url=https://cigizeta.github.io/fattorini/]cigizeta.github.io/fattorini[/url].
