@@ -15,9 +15,13 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
 
 - **First: the updates** (the developer, 2026-12-18 and 2026-12-22), before any other work on the
   next version; no training runs during them. Done 2027-01-01: most of winget's packages, Rust
-  1.101.0 (rust-1.101.md), the compatible crates. Left: the crates' major versions (`shakmaty` 0.31
-  with `pgn-reader` 0.30 and `shakmaty-syzygy` 0.29; `rusqlite` 0.44; `zstd` 0.14; `windows-sys`
-  0.101; `mimalloc` 3, measured; `ureq` 3, perhaps never), then `tch` 0.28 with libtorch and uv.
+  1.101.0 (rust-1.101.md), the compatible crates, and the major versions of `shakmaty` (with
+  `pgn-reader` and `shakmaty-syzygy`), `rusqlite`, `zstd` and `windows-sys`. Left: `ureq` 3, perhaps
+  never, then `tch` 0.28 with libtorch and uv.
+- **`mimalloc` 3 waits** (0.1.52 kept, 2027-01-01): Microsoft now maintains the crate, and 3.7.3 has
+  two open issues, microsoft/mimalloc #1562 (blocks of 24 to 80 KiB 3 to 12x slower than in 3.6.1)
+  and #1574 (`realloc` to 32 MiB or more). Once they are closed: the three crates that use it
+  together, self-play's speed measured before and after.
 - **Opening books leave Fattorini** (the developer, 2026-12-16): the engine reads none, this
   repository builds none, `../aio64` makes them. Remove every book file, chore, command and screen;
   that version's release notes say so.

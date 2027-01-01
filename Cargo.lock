@@ -106,7 +106,7 @@ dependencies = [
  "serde_yaml",
  "shakmaty",
  "time",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -448,7 +448,7 @@ dependencies = [
  "serde_yaml",
  "shakmaty",
  "shakmaty-syzygy",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1410,7 +1410,7 @@ dependencies = [
  "shakmaty",
  "tch",
  "time",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zstd 0.14.6",
 ]
 
