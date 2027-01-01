@@ -1,7 +1,8 @@
 # libtorch 2.16 without Python
 
 **Status: agreed 2027-01-01. Step 0 done; step 1's two bridges gave equal bits over 20 steps, and
-TorchScript is removed; step 2 done and checked on the GPU; next: step 3, the logo.** The "before", a full
+TorchScript is removed; step 2 done and checked on the GPU; step 3, the logo, written; then step 4,
+`.fattorini` deleted on each machine.** The "before", a full
 attempt of `lc0-halfk-v1` on PyTorch 2.11 with the C++ call (2027-01-01), 4,096 steps a round:
 
 | Round | Training | Test  | Forward | Backward | Optimizer | Other | Test loss |

@@ -16,9 +16,12 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
 - **First: the updates** (the developer, 2026-12-18 and 2026-12-22), before any other work on the
   next version; no training runs during them. Done 2027-01-01: most of winget's packages, Rust
   1.101.0 (rust-1.101.md), the compatible crates, and the major versions of `shakmaty` (with
-  `pgn-reader` and `shakmaty-syzygy`), `rusqlite`, `zstd` and `windows-sys`. Left: `tch` 0.28 with
-  libtorch 2.16, and no Python run any more (libtorch-2.16.md). `ureq` stays at 2 while it gets fixes (the developer, 2027-01-01): 3 would change
-  the timeouts and errors `lan-http` tuned, for no gain on the LAN.
+  `pgn-reader` and `shakmaty-syzygy`), `rusqlite`, `zstd` and `windows-sys`, and `tch` 0.28 with
+  libtorch 2.16, no Python run any more (libtorch-2.16.md). `ureq` stays at 2 while it gets fixes
+  (the developer, 2027-01-01): 3 would change the timeouts and errors `lan-http` tuned, for no gain on
+  the LAN.
+- **`_CL_` leaves `.cargo/config.toml`** with the first `tch` whose C++ no longer names a type `module`
+  (tch-rs issue 1082, PR 1083).
 - **`mimalloc` 3 waits** (0.1.52 kept, 2027-01-01): Microsoft now maintains the crate, and 3.7.3 has
   two open issues, microsoft/mimalloc #1562 (blocks of 24 to 80 KiB 3 to 12x slower than in 3.6.1)
   and #1574 (`realloc` to 32 MiB or more). Once they are closed: the three crates that use it
