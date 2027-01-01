@@ -29,7 +29,7 @@ time.workspace = true
 # `bundled` compiles SQLite from its own vendored C source (via `libsqlite3-sys`) rather than
 # linking against a system install, so the arena builds the same way regardless of what's already
 # on the machine -- only a C compiler is needed at build time.
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # The arena's global allocator (`main.rs`). Self-play runs one thread per logical core in one
 # process, and the system allocator was the bottleneck, every thread sharing one process heap:
 # measured with 16 threads at depth 9, 2,505 positions per second with `mimalloc` against
