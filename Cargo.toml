@@ -48,5 +48,5 @@ time = "0.3"
 tiny_http = "0.12"
 # Plain HTTP on the LAN only: no TLS stack (`lan-http`).
 ureq = { version = "2.12", default-features = false }
-zstd = { version = "0.13", features = ["zstdmt"] }
+zstd = { version = "0.14", features = ["zstdmt"] }
 windows-sys = "0.61"
