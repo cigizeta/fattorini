@@ -6,7 +6,7 @@
 //! so `Device::cuda_if_available()` then silently falls back to the CPU. Forcing one of its symbols
 //! in keeps the library. `smithy` only: no other target links libtorch.
 //!
-//! A CPU-only torch wheel (a machine without a GPU, where `smithy` only runs jobs that need no training)
+//! A CPU-only libtorch (a machine without a GPU, where `smithy` only runs jobs that need no training)
 //! has no `torch_cuda.dll`, so nothing would define the forced symbol and the link would fail: the
 //! symbol is forced in only when that file exists, the same test torch-sys uses to link
 //! `torch_cuda` at all.
@@ -15,18 +15,19 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let msvc = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
     if msvc {
-        // `bin/smithy` only runs with this repository's own `.fattorini` venv active, so torch's
-        // libraries are always here on Windows: the repository root is two levels above this crate.
-        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-        let torch_lib = std::path::Path::new(&manifest_dir).join("../../.fattorini/Lib/site-packages/torch/lib");
-        // A directory's mtime changes when files are added or removed in it, so reinstalling torch
-        // (CPU wheel to CUDA wheel, or back) reruns this script.
+        // The folder torch-sys builds against, as `.cargo/config.toml` sets it.
+        println!("cargo:rerun-if-env-changed=LIBTORCH");
+        let libtorch = std::env::var("LIBTORCH").expect("`.cargo/config.toml` sets LIBTORCH");
+        let libtorch = std::path::Path::new(&libtorch);
+        let torch_lib = libtorch.join("lib");
+        // A directory's mtime changes when files are added or removed in it, so reinstalling libtorch
+        // (CPU to CUDA, or back) reruns this script.
         println!("cargo:rerun-if-changed={}", torch_lib.display());
         if torch_lib.join("torch_cuda.dll").exists() {
             // `int at::cuda::warp_size()`, decorated.
             println!("cargo:rustc-link-arg-bin=smithy=/INCLUDE:?warp_size@cuda@at@@YAHXZ");
         }
-        compile_fused_adamw(&torch_lib.join("../include"));
+        compile_fused_adamw(&libtorch.join("include"));
     }
 }
 
@@ -38,7 +39,7 @@ fn compile_fused_adamw(torch_include: &std::path::Path) {
         .cpp(true)
         .warnings(false)
         .include(torch_include)
-        .flag("/std:c++17")
+        .flag("/std:c++20")
         // Exceptions unwind as the standard says: the function catches libtorch's.
         .flag("/EHsc")
         .file("src/fused_adamw.cpp")

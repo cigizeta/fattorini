@@ -1,7 +1,7 @@
 # libtorch 2.16 without Python
 
 **Status: agreed 2027-01-01. Step 0 done; step 1's two bridges gave equal bits over 20 steps, and
-TorchScript is removed; the GPU "before" is measured (below); next: step 2.** The "before", a full
+TorchScript is removed; step 2 done and checked on the GPU; next: step 3, the logo.** The "before", a full
 attempt of `lc0-halfk-v1` on PyTorch 2.11 with the C++ call (2027-01-01), 4,096 steps a round:
 
 | Round | Training | Test  | Forward | Backward | Optimizer | Other | Test loss |
@@ -10,9 +10,18 @@ attempt of `lc0-halfk-v1` on PyTorch 2.11 with the C++ call (2027-01-01), 4,096 
 | 2     | 81.7 s   | 2.6 s | 23%     | 55%      | 20%       | 2%    | 0.627005  |
 | 3     | 81.5 s   | 2.7 s | 23%     | 55%      | 20%       | 1%    | 0.625250  |
 
-The attempt, stopped in round 4, is kept: resuming it on 2.16 checks that weights and optimizer state
-load. This plan replaces
-torch-2.15.md, which stopped at PyTorch 2.15 to keep TorchScript.
+The "after", a new full attempt on libtorch 2.16 and `tch` 0.28 the same day: the same speed.
+
+| Round | Training | Test  | Forward | Backward | Optimizer | Other | Test loss |
+|-------|----------|-------|---------|----------|-----------|-------|-----------|
+| 1     | 82.3 s   | 2.7 s | 23%     | 54%      | 20%       | 3%    | 0.630991  |
+| 2     | 81.5 s   | 2.7 s | 23%     | 54%      | 20%       | 2%    | 0.626597  |
+| 3     | 81.5 s   | 2.7 s | 23%     | 55%      | 20%       | 1%    | 0.625051  |
+
+The first attempt, stopped in round 4 on 2.11, resumed on 2.16 with its weights and optimizer state: test
+loss 0.624140 after round 4, 0.623614 after round 5. cuSPARSELt was never asked for.
+
+This plan replaces torch-2.15.md, which stopped at PyTorch 2.15 to keep TorchScript.
 
 ## Why
 
@@ -60,6 +69,10 @@ script questions; `fused_adamw.py`, run by `build.rs`; and `bin/logo.sh`, which 
      is slower, `TORCH_CUBLAS_WORKSPACE_CACHE=1` first: since 2.15 cuBLAS allocates its workspace at
      every operation.
    - An existing run's weights and optimizer state loaded once under 2.16.
+   - **Found 2027-01-01:** torch-sys 0.28 does not compile with MSVC in C++20, since it names a type
+     `module` (tch-rs issue 1082, its fix in PR 1083, open). `_CL_ = "-experimental:module-"` in
+     `.cargo/config.toml` turns modules off, and it compiles. To be removed with the first `tch` that
+     carries the fix.
 3. **The logo without Python:** `bin/logo.sh` writes the `.ico` itself, a header of 6 bytes, 16 bytes
    an image, then the PNG files as they are. Checked against today's icon, by eye and in
    `fattorini.exe`.

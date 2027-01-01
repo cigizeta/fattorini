@@ -133,8 +133,8 @@ When giving the developer a command that runs a Fattorini binary, always use its
 (`bin/fattorini`, `bin/smithy`, `bin/arena`), never `cargo run`, `cargo build` followed by
 `target/release/...`, or a bare `target/...` path. Each wrapper builds
 the release binary if needed, `cd`s to the repository root, and sets what the binary needs:
-`bin/smithy` also requires this repository's `.fattorini` venv to be active and sets libtorch's library
-paths. Only tests (`cargo test ...`) are given as cargo commands.
+`bin/smithy` also requires libtorch in `data/libtorch/` (`bin/libtorch.sh` installs it) and puts its
+DLLs on `PATH`. Only tests (`cargo test ...`) are given as cargo commands.
 
 ## docs/ is a collaborative book (the developer, 2026-12-08)
 

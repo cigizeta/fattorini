@@ -175,49 +175,37 @@ is made on the local disk and reaches Drive only whole, never written or appende
 Every reader (`arena duel`, a snapshot, the page's View) looks on the local disk
 first, then on Drive. Folders may be made available offline in Drive's settings to read them faster.
 
-A Python environment named `.fattorini` with PyTorch, for `smithy`: on the GPU machine to train, and
-on any other machine that runs `smithy` or its tests:
+libtorch, PyTorch's C++ library, which `smithy` trains with, into `data/libtorch/`: on every machine
+that runs `smithy` or builds the whole workspace, its tests included. On a machine with an NVIDIA GPU,
+with CUDA's own libraries, about 4 GB to download; CUDA 13 wants NVIDIA's driver 580 or newer
+(`nvidia-smi` shows it):
 
 ```bash
-winget install --id astral-sh.uv
+./bin/libtorch.sh cu132
+```
+
+On a machine without one:
+
+```bash
+./bin/libtorch.sh cpu
+```
+
+Nothing else is needed: no Python, and no CUDA installed on the system. `smithy` and every cargo
+command find the folder by themselves (`.cargo/config.toml`). When training starts, `smithy` prints
+`device = Cuda(0)`: if it says `Cpu`, it is training on the CPU.
+
+The `tch` crate accepts one exact version of libtorch, so the two change together: `tch` in
+`crates/smithy/Cargo.toml`, the version and NVIDIA's list in `bin/libtorch.sh`. After pulling such a
+change, run the script again, with no `smithy` running. After a change between `cpu` and `cu132` alone,
+which `tch`'s build does not notice, also run `cargo clean -p torch-sys`, for both profiles:
+
+```bash
+cargo clean -p torch-sys
 ```
 
 ```bash
-uv venv .fattorini --python 3.14
+cargo clean -p torch-sys --release
 ```
-
-```bash
-source .fattorini/Scripts/activate
-```
-
-```bash
-uv pip install "torch==2.11.0" numpy --torch-backend=auto
-```
-
-On a machine without an NVIDIA GPU (to run `smithy`'s tests), name the CPU
-backend instead of `auto`:
-
-```bash
-uv pip install "torch==2.11.0" numpy --torch-backend=cpu
-```
-
-`auto` picks the build from the graphics hardware it finds, and on any Intel GPU, however old,
-it installs the XPU build (`2.11.0+xpu`). Python imports it, but `smithy` links `c10.dll` directly,
-and on an Intel GPU the XPU build does not support, that DLL fails to load: every `smithy` binary,
-tests included, dies on `c10.dll` though the file is there (2026-10-15).
-`python -c "import torch; print(torch.__version__)"` must end in `+cu...` on the GPU machine and in
-`+cpu` everywhere else.
-
-`./bin/smithy` and `./bin/logo.sh` activate it themselves when it is not already active. `smithy`'s
-GPU commands print `device = Cuda(0)` first: if they don't, it is training on the CPU.
-
-A cargo command that builds `smithy` directly (`cargo test -p smithy`, or `cargo build`, `test` or
-`clippy` over the whole workspace, rust-analyzer's included) needs it active only when torch-sys's
-build script runs again: on a fresh checkout, after a `cargo clean`, or after a `tch` upgrade; once
-built, cargo keeps its result. That script asks the `python` on PATH where torch is, so without the
-venv it fails with `No module named 'torch'`. Activate the venv and run the command again.
-(`PYTHON_SYS_EXECUTABLE` in `.cargo/config.toml` does not help: torch-sys 0.24 ignores it, tried
-2026-12-05.)
 
 ## Jobs: the smithy and the arenas
 

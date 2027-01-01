@@ -30,9 +30,10 @@ zstd.workspace = true
 flate2.workspace = true
 # Replays Lc0's games to write them as PGN, checking every board (`lc0/convert.rs`).
 shakmaty.workspace = true
-# `tch`'s build script (`torch-sys`) searches for a real `libtorch` install at build time. Only this
-# crate depends on it, so `fattorini` and `arena` never need `libtorch` to build.
-tch = "0.24"
+# Builds against the libtorch in `data/libtorch/` (`bin/libtorch.sh`, `.cargo/config.toml`), of the one
+# version it accepts: the script's `VERSION` changes with it. Only this crate depends on it, so
+# `fattorini` and `arena` never need libtorch to build.
+tch = "0.28"
 # The global allocator, as the arena's (`main.rs`): the bench every clocked test and tune scales the
 # arenas' clocks by (`loaded_bench`) allocates on half the cores at once, and under Windows' system
 # heap it read about a third below the arena's on the same idle machine (2026-11-13: 732,000 nodes
