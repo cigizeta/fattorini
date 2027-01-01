@@ -1,7 +1,17 @@
 # libtorch 2.16 without Python
 
 **Status: agreed 2027-01-01. Step 0 done; step 1's two bridges gave equal bits over 20 steps, and
-TorchScript is removed; next: a scaled attempt on the GPU, the "before" of step 2.** It replaces
+TorchScript is removed; the GPU "before" is measured (below); next: step 2.** The "before", a full
+attempt of `lc0-halfk-v1` on PyTorch 2.11 with the C++ call (2027-01-01), 4,096 steps a round:
+
+| Round | Training | Test  | Forward | Backward | Optimizer | Other | Test loss |
+|-------|----------|-------|---------|----------|-----------|-------|-----------|
+| 1     | 82.5 s   | 2.7 s | 23%     | 57%      | 20%       | 0%    | 0.631452  |
+| 2     | 81.7 s   | 2.6 s | 23%     | 55%      | 20%       | 2%    | 0.627005  |
+| 3     | 81.5 s   | 2.7 s | 23%     | 55%      | 20%       | 1%    | 0.625250  |
+
+The attempt, stopped in round 4, is kept: resuming it on 2.16 checks that weights and optimizer state
+load. This plan replaces
 torch-2.15.md, which stopped at PyTorch 2.15 to keep TorchScript.
 
 ## Why
