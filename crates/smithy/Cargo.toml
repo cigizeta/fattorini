@@ -41,6 +41,10 @@ mimalloc = "0.1.52"
 # `lc0`'s Job Object, so its curls die with it (`lc0/mod.rs`, `kill_children_on_exit`).
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
+# Compiles `src/fused_adamw.cpp` (`build.rs`); torch-sys already builds its own C++ with it.
+[build-dependencies]
+cc = "1"
+
 [lints]
 workspace = true
 

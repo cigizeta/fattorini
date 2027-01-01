@@ -76,7 +76,7 @@ pub struct AdamW {
     /// the order set, so a tighter block bound set after its parameter's wider one wins. Not
     /// persisted: the caller sets them again on every start, from the network's shape.
     bounds: Vec<Bound>,
-    /// The parameters and moments handed to Python for libtorch's fused step, made at the first
+    /// The parameters and moments handed to libtorch's fused step, made at the first
     /// step (after any `load`, which writes the moments in place) and kept. Never persisted.
     fused: Option<FusedStep>,
 }

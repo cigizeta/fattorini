@@ -1,5 +1,6 @@
-//! Keeps `torch_cuda.dll` linked into `smithy`, when torch has one, and compiles the fused AdamW's
-//! TorchScript module (`compile_fused_adamw`, below).
+//! Keeps `torch_cuda.dll` linked into `smithy`, when torch has one, and compiles the fused AdamW's C++
+//! call (`compile_fused_adamw_call`) and the TorchScript module its test compares it with
+//! (`compile_fused_adamw`).
 //!
 //! Nothing in `smithy` calls a CUDA-only symbol directly, so the MSVC linker drops
 //! `torch_cuda.dll` as unused; CUDA registers itself with libtorch only once that library is loaded,
@@ -27,7 +28,23 @@ fn main() {
             println!("cargo:rustc-link-arg-bin=smithy=/INCLUDE:?warp_size@cuda@at@@YAHXZ");
         }
         compile_fused_adamw(&manifest_dir);
+        compile_fused_adamw_call(&torch_lib.join("../include"));
     }
+}
+
+/// Compiles `src/fused_adamw.cpp`, the C++ call `fused_adamw.rs` makes, against libtorch's headers, in
+/// the C++ version they are written for, as torch-sys compiles its own.
+fn compile_fused_adamw_call(torch_include: &std::path::Path) {
+    println!("cargo:rerun-if-changed=src/fused_adamw.cpp");
+    cc::Build::new()
+        .cpp(true)
+        .warnings(false)
+        .include(torch_include)
+        .flag("/std:c++17")
+        // Exceptions unwind as the standard says: the function catches libtorch's.
+        .flag("/EHsc")
+        .file("src/fused_adamw.cpp")
+        .compile("smithy_fused_adamw");
 }
 
 /// Compiles `src/fused_adamw.py` to TorchScript with the venv's Python, into `OUT_DIR`, where
