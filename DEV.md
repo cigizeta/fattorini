@@ -501,9 +501,11 @@ While writing, a live preview that reloads on every save:
 quarto preview docs
 ```
 
-`bin/site` refuses an em or en dash before rendering. On every push to main, the `site` workflow
-renders the site (`bin/site --site`) on Windows and deploys `docs/_site/` to GitHub Pages, whose source is "GitHub
-Actions" in the repository's settings.
+`bin/site` refuses an em or en dash before rendering. When a release is published, never on a push,
+the `site` workflow renders the site from the release's tag (`bin/site --site`) on Windows and
+deploys `docs/_site/` to GitHub Pages. Two of the repository's settings make that possible: the
+source of Pages is "GitHub Actions", and the `github-pages` environment lets `main` and the tags
+`v*` deploy.
 
 ## Releases
 
@@ -552,7 +554,9 @@ idle (no build, training, self-play or replay).
    and tag the next candidate, never moving a tag anyone has seen.
 7. Once published, the version moved on at once to the month's next (`2026.11.0` released, then
    `2026.11.1`), so every later build, named `Fattorini <version>-dev`, never reads as a build from
-   before the release (the developer, 2026-11-16). When a new month begins, the version moves to
+   before the release (the developer, 2026-11-16). When no other release will come that month, it
+   moves straight to the next month's `.0` (the developer, 2027-01-01: `2027.1.0` released, then
+   `2027.2.0`). When a new month begins, the version moves to
    that month's `.0` at once, so the development builds already carry the next release's number
    (the developer, 2026-12-01: `2026.11.1`, never released, to `2026.12.0`); step 1 then finds it
    set. A moved-on version never released is allowed by CalVer.

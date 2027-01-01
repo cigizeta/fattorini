@@ -5,19 +5,13 @@ Everything settled is in git: the version of this file before the commit that pr
 pruned 2026-12-17). The project was Rotor, Temper, Kalo, and Fattorini from 2026-11-07
 (fattorini-rename.md); older documents use the older names.
 
-## Now: release 2027.1.0
-
-**Waiting for 2027-01-01 UTC or later; everything before the tag is done and on main (2026-12-18).**
-Then follow release-2027-1-0.md, "Resume here": the tag, the release, the site, version 2027.1.1,
-the announcement. Until the tag, nothing but text goes into main.
-
 ## The other machines
 
 Before a machine's next arena run (the arena reads a machine's own `data/networks/` before Drive's):
 `ls data/networks` and remove every folder but `lc0-halfk-v1` and `lc0-alpha-pieces*`, and any
 `data/halfk-v1-r40.nnue`. Drive and this machine are clean (2026-12-17).
 
-## After 2027.1.0
+## Now: after 2027.1.0 (released 2027-01-01)
 
 - **First: winget's packages updated on the development machine** (the developer, 2026-12-22),
   then **the Rust toolchain**, if a new one is out, **and the crates** (the developer, 2026-12-18),
@@ -34,7 +28,10 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
   × 1024 games for 12 parameters).
 - **The clock's reserve late in a game:** at 10+0.1 the new version lost one game of 2,400 on time,
   about 0.2 s left by the PGN's rounded move times (release-2027-1-0.md, step 9).
-- **PGO** tried again after the search rewrite (pgo-release.md); samply on both builds says why.
+- **`arena release` refuses a final tag whose commit is not on `origin/main`:** on 2027-01-01 it
+  drafted 2027.1.0 from a stale branch, and only the book's old subtitle gave it away.
+- **PGO** tried again after the search rewrite (pgo-release.md); samply on both builds says why. It
+  gained 1.5% and 1.2% in the two release builds of 2027-01-01, against -0.6% on 2026-12-17.
 - **The book's code in Rust** instead of Python (docs-editing.md).
 
 ## Nodes a second
@@ -84,7 +81,6 @@ Each confirmed the first time it happens, then its document to `done/`:
 - A killed test still listed and resumable (test-row-at-start.md); a test's Stop from its screen.
 - The polyline's live bar and Stop; the continuous bars (continuous-bars.md).
 - A failed arena claim's reason on the page, and the 1 min backoff cap.
-- The site deployed by a published release (release-book-and-site.md, site-from-markdown.md).
 - The UCI `nps` at 8 threads, about 16M (threaded-node-count.md).
 - The arena's tournaments, step 7: the three `data/tournaments/check-*` configs, after the gauntlet
   (arena-tournaments-implementation.md).
@@ -102,7 +98,8 @@ Each confirmed the first time it happens, then its document to `done/`:
 ## Outside the code
 
 - **Lichess:** close the `temper-chess` account.
-- **CCRL:** watch for results of new versions.
+- **CCRL:** the forum's topic "Fattorini", sent 2027-01-01, waits for a moderator's approval; then
+  watch for results of new versions.
 - **The CPW page** (cpw-page.md): blocked while the wiki is read-only.
 
 ## Later
