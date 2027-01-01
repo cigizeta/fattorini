@@ -1,7 +1,7 @@
 # Rust 1.101.0
 
-**Status: plan, 2027-01-01, on the branch `ettore`. Steps 1, 2 and 4 done, and step 3's tests pass; next:
-clippy's findings (12 of style, 3 unused dependencies of `arena`), in a commit of their own.** The method is rust-1.99.md's.
+**Status: done, 2027-01-01, on the branch `ettore`.** Clippy's findings (12 of style, 3 unused
+dependencies of `arena`) were fixed in a commit of their own. The method is rust-1.99.md's.
 
 ## Why
 
@@ -44,3 +44,8 @@ Nodes a second, nine searches in one run. On 1.99.1 they stayed within about 2.5
 
 **About 7% faster, kept:** the slowest search on 1.101.0 (1,491,997) beats the fastest on 1.99.1.
 One run a side, so the exact gain is uncertain; that it is no slowdown is not.
+
+**Afterwards, with the compatible crate updates (`cargo update`) and clippy's fixes:** the same
+nodes, best 1,484,109, median 1,470,289, so 3.9% below the median above and 2.9% over 1.99.1's. Not
+repeated, so the cause is unknown: the crates, the fixes or the machine's state. Kept all the same
+(the developer, 2027-01-01). The next comparison measures its own "before".

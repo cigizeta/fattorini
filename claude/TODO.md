@@ -13,10 +13,11 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
 
 ## Now: after 2027.1.0 (released 2027-01-01)
 
-- **First: winget's packages updated on the development machine** (the developer, 2026-12-22),
-  then **the Rust toolchain**, if a new one is out, **and the crates** (the developer, 2026-12-18),
-  where they can be, before any other work on the next version, `tch` and libtorch with them (0.24
-  to 0.27+); no training runs during it.
+- **First: the updates** (the developer, 2026-12-18 and 2026-12-22), before any other work on the
+  next version; no training runs during them. Done 2027-01-01: most of winget's packages, Rust
+  1.101.0 (rust-1.101.md), the compatible crates. Left: the crates' major versions (`shakmaty` 0.31
+  with `pgn-reader` 0.30 and `shakmaty-syzygy` 0.29; `rusqlite` 0.44; `zstd` 0.14; `windows-sys`
+  0.101; `mimalloc` 3, measured; `ureq` 3, perhaps never), then `tch` 0.28 with libtorch and uv.
 - **Opening books leave Fattorini** (the developer, 2026-12-16): the engine reads none, this
   repository builds none, `../aio64` makes them. Remove every book file, chore, command and screen;
   that version's release notes say so.
