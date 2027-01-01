@@ -36,7 +36,6 @@ mod lease;
 mod net_config;
 mod network_batch;
 mod network_model;
-mod opening_book;
 mod pesto;
 mod pipeline;
 mod polyline;
@@ -95,12 +94,6 @@ fn main() {
         }
         // The book job's child, likewise.
         Some(book::CHILD_COMMAND) => book::run(&rest),
-        // The opening book grown by Dijkstra, its Polyglot book and its probe: run by hand, in no
-        // usage line.
-        Some(opening_book::FRAGMENT_COMMAND) => opening_book::run_fragment(&rest),
-        Some(opening_book::POLYGLOT_COMMAND) => opening_book::run_polyglot(&rest),
-        Some(opening_book::PROBE_COMMAND) => opening_book::run_probe(&rest),
-        Some(opening_book::SIMULATE_COMMAND) => opening_book::run_simulate(&rest),
         Some(verb @ ("start" | "stop" | "status")) => smithy::run(verb, &rest),
         _ => {
             eprintln!("{}", USAGE);
@@ -127,15 +120,6 @@ mod tests {
     #[test]
     fn the_usage_offers_no_dev_smithy() {
         assert!(!USAGE.contains("--dev"), "a scaled run is asked from the page, on any smithy");
-    }
-
-    #[test]
-    fn the_usage_offers_no_opening_book_command() {
-        for command in
-            [opening_book::FRAGMENT_COMMAND, opening_book::POLYGLOT_COMMAND, opening_book::PROBE_COMMAND, opening_book::SIMULATE_COMMAND]
-        {
-            assert!(!USAGE.contains(command), "{command} is run by hand, a hidden feature");
-        }
     }
 
     #[test]
