@@ -714,8 +714,6 @@ const SECTIONS = [["pesto", "PeSTO"], ["lc0", "Lc0"]];
 const SOURCES = ["lc0", "pesto"];
 // The trials' screen, and the config a trial's job is of (the smithy's `TRIALS_SCREEN`).
 const TRIALS = "trials";
-// The books' screen, and the config a book job is of (the smithy's `BOOKS_SCREEN`).
-const BOOKS = "books";
 // The New trial form's choices, kept across its redraws.
 const trialForm = {
   kind: "duel", pairs: "500", elo0: "0", elo1: "5", challenger: "", champion: "pesto",
@@ -892,23 +890,18 @@ function boxSections() {
   const forges = (source) => catalog.configs.filter((config) => config.source === source).map((config) => config.name).sort();
   const sections = SECTIONS.map(([source, title]) => [title, [source, ...forges(source)]]);
   const other = catalog.configs.filter((config) => !known.includes(config.source)).map((config) => config.name).sort();
-  return [...sections, ...(other.length > 0 ? [["Other", other]] : []), ["Books", [BOOKS]], ["Trials", [TRIALS]]];
+  return [...sections, ...(other.length > 0 ? [["Other", other]] : []), ["Trials", [TRIALS]]];
 }
 
 // Whether Lc0's Convert holds the source slot, beside the arena job.
 function converting() {
-  return Boolean(state && state.slot.kind === "convert");
+  return Boolean(state && state.slot.running);
 }
 
-// Whether a book job holds the source slot, beside the arena job.
-function makingBook() {
-  return Boolean(state && state.slot.kind === "book");
-}
-
-// Whether a job of config `name` runs: the arena job, or lc0's conversion or a book job beside it.
+// Whether a job of config `name` runs: the arena job, or lc0's conversion beside it.
 function isRunning(name) {
   if (!state) return false;
-  return (state.running && state.config === name) || (name === "lc0" && converting()) || (name === BOOKS && makingBook());
+  return (state.running && state.config === name) || (name === "lc0" && converting());
 }
 
 function source(name) {
@@ -919,11 +912,6 @@ function source(name) {
 function boxLine(name) {
   if (name === "lc0" && converting()) {
     return `<span class="tag">running</span> Lc0's conversion`;
-  }
-  if (name === BOOKS) {
-    if (makingBook()) return `<span class="tag">running</span> ${escape(state.slot.holder || "")}`;
-    const count = catalog.books.length;
-    return count === 0 ? `<span class="muted">no source yet</span>` : count === 1 ? "1 source" : `${count} sources`;
   }
   if (isRunning(name)) {
     const where = state.phase ? `: generation ${state.generation}, ${phaseName(state.phase)}` : "";
@@ -955,13 +943,12 @@ function drawBoxes() {
 
 // A source's corpus: its state, and its job's button on this machine: lc0's Convert, beside the
 // arena job, disabled once its corpus is complete (a raised cap needs complete.txt deleted by hand
-// first) or while a book job holds the source slot; pesto's Play, an arena job, until its corpus is
-// complete.
+// first); pesto's Play, an arena job, until its corpus is complete.
 function corpusSection(name) {
   const entry = source(name);
   let button = "";
   if (token && name === "lc0" && !converting()) {
-    button = `<button data-source="--convert"${entry.complete || state.slot.running ? " disabled" : ""}>Convert</button>`;
+    button = `<button data-source="--convert"${entry.complete ? " disabled" : ""}>Convert</button>`;
   }
   if (token && name === "pesto" && !entry.complete) {
     button = `<button data-source="--play"${running ? " disabled" : ""}>Play</button>`;
@@ -974,7 +961,7 @@ function corpusSection(name) {
 // The open config's page below its live sections: its attempts and New attempt, or a source's corpus, and
 // pesto's tune.
 function drawConfig() {
-  const text = current + currentAttempt + JSON.stringify(catalog) + running + state.slot.running + state.slot.kind + state.job + jobScreen() + !!token
+  const text = current + currentAttempt + JSON.stringify(catalog) + running + state.slot.running + state.job + jobScreen() + !!token
     + claimedMachines().join();
   if (text === catalogDrawn) return;
   catalogDrawn = text;
@@ -987,8 +974,6 @@ function drawConfig() {
   } else if (current === TRIALS) {
     element.innerHTML = trialsScreen();
     bindTrialForm(element);
-  } else if (current === BOOKS) {
-    element.innerHTML = booksScreen();
   } else if (current === "pesto") {
     element.innerHTML = corpusSection("pesto") + `<section><h2>Tune</h2>${tuneRow(catalog.pesto)}</section>`;
   } else if (current === "lc0") {
@@ -1029,116 +1014,11 @@ function drawConfig() {
   element.querySelectorAll("[data-source]").forEach((button) => {
     button.onclick = () => start([button.dataset.source, current], button);
   });
-  element.querySelectorAll("[data-book]").forEach((button) => {
-    const row = button.parentElement;
-    const weights = row.querySelector("select.weights");
-    const softmax = row.querySelector(".softmax");
-    if (softmax) weights.onchange = () => softmax.classList.toggle("hidden", weights.value !== "softmax");
-    button.onclick = () => {
-      const words = ["--book", button.dataset.book, "--weights", weights.value];
-      if (weights.value === "softmax") {
-        words.push("--temperature", row.querySelector(".temperature").value, "--scores", row.querySelector(".scoresFile").value);
-      }
-      start(words, button);
-    };
-  });
-  element.querySelectorAll("[data-score]").forEach((button) => {
-    const row = button.parentElement;
-    button.onclick = () => start(["--score-book", button.dataset.score,
-      `${row.querySelector(".scoreNetwork").value}@${row.querySelector(".scoreTuned").value}`, row.querySelector(".scoreDepth").value], button);
-  });
 }
 
 // The machines whose arena this smithy holds, by name.
 function claimedMachines() {
   return state.machines.filter((m) => m.machine).map((m) => m.machine);
-}
-
-// The books' screen: the job beside the arena job while a book job runs, then one section a source
-// on the remote, its PGN and how far its stages have gone, with Make book on this machine. Make book
-// runs the stages missing, in order; one already done is kept, redoing it is deleting its file.
-function booksScreen() {
-  const progress = `<section id="bookProgress" class="hidden"></section>`;
-  if (catalog.books.length === 0) {
-    return progress + `<section class="muted">no source yet: a source is a folder of data/books/ on the remote holding its PGN, `
-      + `&lt;source&gt;.pgn or &lt;source&gt;.pgn.zst</section>`;
-  }
-  const sources = catalog.books.map((source) => {
-    const fit = source.alpha === null ? `<span class="muted">not yet</span>` : `alpha ${number(source.alpha, 4)}`;
-    const graph = source.graph === null ? `<span class="muted">not yet</span>` : `N = ${source.graph.n}, from ${whole(source.graph.games)} games`;
-    // A softmax book shows its first-gate report's two numbers beside it.
-    const books = source.books.length === 0 ? `<span class="muted">none yet</span>`
-      : source.books.map((book) => escape(`n${book.n} ${book.weights}`)
-        + (book.bad_in_reach === null ? "" : `<div class="muted">bad moves within reach ${escape(book.bad_in_reach)}; `
-          + `the human book plays one ${escape(book.old_chance || "?")}</div>`)).join("<br>");
-    const complete = (scores) => scores.moves !== null && scores.rows >= scores.moves;
-    const scores = source.scores.length === 0 ? `<span class="muted">none yet</span>`
-      : source.scores.map((scores) => escape(`${scores.name}: ${whole(scores.rows)} of ${scores.moves === null ? "?" : whole(scores.moves)} moves`)).join("<br>");
-    const finished = source.scores.filter(complete);
-    const softmax = finished.length === 0 ? "" : `<span class="softmax hidden"><select class="scoresFile">`
-      + finished.map((scores, index) => option(scores.name, scores.name, index === 0)).join("")
-      + `</select> T <input class="temperature" type="number" min="1" step="1" value="20" size="4"> cp</span>`;
-    const make = source.pgn === null
-      ? `<div class="muted">its PGN is no longer on the remote: its books stay, but none can be made</div>`
-      : token
-      ? `<div class="row"><select class="weights">${option("points", "points", true)}${option("counts", "counts", false)}`
-        + (finished.length === 0 ? "" : option("softmax", "softmax", false)) + `</select>${softmax}`
-        + `<button data-book="${escape(source.name)}"${state.slot.running ? " disabled" : ""}>Make book</button><span class="said bad"></span></div>`
-      : "";
-    // Scoring takes the arenas, so any arena job holds it back; a graph first.
-    const networks = catalog.networks.filter((network) => network.name !== "pesto");
-    const score = source.graph === null || !token || networks.length === 0 ? ""
-      : `<div class="row"><select class="scoreNetwork">${networks.map((network, index) => option(network.name, network.name, index === networks.length - 1)).join("")}</select>`
-        + `<select class="scoreTuned">${option("search-tuned", "search-tuned", true)}${option("untuned", "untuned", false)}</select>`
-        + ` depth <input class="scoreDepth" type="number" min="1" max="30" step="1" value="20" size="3">`
-        + `<button data-score="${escape(source.name)}"${state.running ? " disabled" : ""}>Score book</button><span class="said bad"></span></div>`;
-    return `<section><h2>${escape(source.name)}</h2><div class="muted">${escape(source.pgn || "no PGN")}</div>`
-      + table(["stage", "on the remote"], [["fit", { html: fit }], ["graph", { html: graph }], ["scores", { html: scores }], ["books", { html: books }]])
-      + score + make + `</section>`;
-  }).join("");
-  return progress + `<section id="scoreProgress" class="hidden"></section>` + sources;
-}
-
-// A book's scoring, on the books' screen while it runs: its moves scored of the book's, its pace and
-// time left, and any arena refused; Stop stops the arena job, not the source slot.
-function drawScoreProgress() {
-  const section = document.getElementById("scoreProgress");
-  if (!section) return;
-  const shown = state.running && state.work && state.work.kind === "score";
-  section.classList.toggle("hidden", !shown);
-  if (!shown) return;
-  const work = state.work;
-  const line = progressLine({ unit: "moves", done: work.done, total: work.total, perSecond: work.moves_per_second, eta: work.eta_seconds });
-  const rejected = work.refused.length === 0 ? "" : `<div class="bad">refused: ${work.refused.map(escape).join("; ")}</div>`;
-  const stopping = state.job_stopping;
-  const stop = token ? `<button id="stopScore"${stopping ? " disabled" : ""}>${stopping ? "Stopping" : "Stop"}</button>` : "";
-  redraw(section, `<div class="row"><h2>Scoring: ${escape(work.side)}, depth ${work.depth}</h2>${stop}</div>${line}` + rejected);
-  const button = document.getElementById("stopScore");
-  if (button) button.onclick = () => send("control/job/stop", "score");
-}
-
-// A book job, on the books' screen while it runs: its name with Stop (on this machine alone), then
-// its pass, a line over its bar; once it ends, how it ended. Drawn at each poll into its own place,
-// as Convert's progress.
-function drawBookProgress() {
-  const section = document.getElementById("bookProgress");
-  if (!section) return;
-  const slot = state.slot;
-  const ended = !slot.running && slot.finished && slot.finished.startsWith("the book of ");
-  section.classList.toggle("hidden", !makingBook() && !ended);
-  if (ended) {
-    redraw(section, `<h2>Last book job</h2><div class="muted">ended: ${escape(slot.finished)}</div>`);
-    return;
-  }
-  if (!makingBook()) return;
-  const stopping = slot.stopping;
-  const stop = token ? `<button id="stopBook"${stopping ? " disabled" : ""}>${stopping ? "Stopping" : "Stop"}</button>` : "";
-  const pass = slot.book;
-  const line = pass === null ? `<div class="muted">between passes</div>`
-    : progressLine({ label: pass.pass, unit: "bytes", done: pass.done, total: pass.total, perSecond: pass.rate, eta: pass.eta_seconds });
-  redraw(section, `<div class="row"><h2>Running now: ${escape(slot.holder || "")}</h2>${stop}</div>${line}`);
-  const button = document.getElementById("stopBook");
-  if (button) button.onclick = () => send("control/job/stop", BOOKS);
 }
 
 // A network's config, from its attempt's name, `<config>-a<n>`.
@@ -1564,8 +1444,6 @@ function draw() {
   drawLive();
   drawConfig();
   drawConvertProgress();
-  drawBookProgress();
-  drawScoreProgress();
   syncView();
 }
 

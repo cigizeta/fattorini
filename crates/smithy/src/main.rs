@@ -1,9 +1,8 @@
 //! `smithy`: everything that touches tensors and datasets, and so the one binary that needs
 //! libtorch. `start` runs the smithy, whose jobs, started from its page, train every network,
 //! generation by generation, or tune a player's search parameters, every game played by the arenas
-//! (`arena start`), make a source's corpus, Lc0's converted or PeSTO's played, or make an opening
-//! book. The two binaries talk only through the
-//! files and requests `fattorini::pipeline` defines.
+//! (`arena start`), or make a source's corpus, Lc0's converted or PeSTO's played. The two binaries
+//! talk only through the files and requests `fattorini::pipeline` defines.
 
 // MSVC's linker reports the import library it creates for smithy's exported symbols (the one
 // `build.rs` forces in to keep `torch_cuda.dll` linked): a side product, nothing to act on.
@@ -24,8 +23,6 @@ mod adamw;
 mod archive;
 mod fused_adamw;
 mod batch_rows;
-mod book;
-mod book_scores;
 mod budget;
 mod candidates;
 mod census;
@@ -92,8 +89,6 @@ fn main() {
                 process::exit(1);
             }
         }
-        // The book job's child, likewise.
-        Some(book::CHILD_COMMAND) => book::run(&rest),
         Some(verb @ ("start" | "stop" | "status")) => smithy::run(verb, &rest),
         _ => {
             eprintln!("{}", USAGE);
@@ -109,9 +104,8 @@ const USAGE: &str = "usage: smithy start | stop | status\n       \
      http://127.0.0.1:47821/: a forge, the training run of a configs/ config, full where CUDA is or\n        \
      scaled anywhere on the CPU, a tune of a player's search\n        \
      or, after it, time parameters, a test, or PeSTO's Play, one at a time; beside them Lc0's Convert, which converts Lc0's\n        \
-     training tars into data/lc0 up to configs/lc0.yaml's cap, or a book job, which makes an opening\n        \
-     book of a PGN in data/books/ on Drive. stop and status reach it from another terminal on\n        \
-     the same machine)";
+     training tars into data/lc0 up to configs/lc0.yaml's cap. stop and status reach it from another\n        \
+     terminal on the same machine)";
 
 #[cfg(test)]
 mod tests {

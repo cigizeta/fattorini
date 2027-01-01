@@ -50,7 +50,6 @@ mod report;
 mod results_db;
 mod runner;
 mod schedule;
-mod score;
 mod self_play;
 mod snapshot;
 mod sprt;

@@ -5,8 +5,7 @@
 //! is a tune (`--tune <player>`, `tune.rs`), PeSTO's Play (`--play pesto`, its corpus, `pesto.rs`), or
 //! a forge (`--forge <config> <attempt>`), an attempt of a config: the simplified self-training route, whole
 //! generations run unattended. Beside it, the source slot holds Lc0's Convert (`--convert lc0`,
-//! `lc0/`) or a book job (`--book <source> [--weights counts]`, `book.rs`), one at a time: neither
-//! needs the arenas nor the GPU, and both stream large files through the remote. A generation:
+//! `lc0/`), which needs neither the arenas nor the GPU. A generation:
 //!
 //! 1. **Play:** self-play with the teacher, a frozen test set first, then the training set, each
 //!    game appended as it arrives, closed into segments of `SEGMENT_POSITIONS`. Generation 1 plays
@@ -32,7 +31,7 @@
 //! attempt (`GenConfig::scale`, `scale.rs`) is an attempt like any other, on Drive, at `1/s` of its volumes and
 //! work, and trains on the CPU.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,8 +46,7 @@ use lan_http::{Listener, Reply, Request};
 use fattorini::pipeline::protocol::{
     self, entries_text, Alive, Chore, Claim, Entry, Hello, HelloReply, Limit, Player, TaskKind, ALIVE_PATH, ARENA_PORT,
     CHORE_PATH, CHORE_TAG, CLAIM_PATH, CLAIM_POLL, HELLO_PATH, JOBS_PATH, LATE_AFTER, LOOPBACK, MACHINES_PATH, PESTO, RELEASE_AFTER,
-    RELEASE_PATH, SCORE_FEN_TAG, SCORE_MOVE_TAG, SCORE_PARENT_TAG, SEQ_TAG, SESSION_TAG, SMITHY_PORT, STATUS_PATH, STOP_PATH,
-    TASK_PATH, ScoreRecord,
+    RELEASE_PATH, SEQ_TAG, SESSION_TAG, SMITHY_PORT, STATUS_PATH, STOP_PATH, TASK_PATH,
 };
 use fattorini::pipeline::preprocessing_config;
 use fattorini::pipeline::segments::{self, SegmentMeta, META_SUFFIX};
@@ -68,7 +66,7 @@ use super::trials;
 use super::rounds_display;
 use super::sprt::{Sprt, Verdict};
 use super::tune::{self, Tune};
-use super::{book, book_scores, freeze, lc0, pesto, polyline, tasks};
+use super::{freeze, lc0, pesto, polyline, tasks};
 
 use super::bucketed_train_stream::BucketedTrainStream;
 use super::grouped_test_set::GroupedTestSet;
@@ -722,8 +720,6 @@ enum Work {
     /// A tune (`Shared::tune`) of the player whose network is `network`, by name or `PESTO`:
     /// one pair per `k`, each with its own parameters.
     Tune { network: String },
-    /// A book's scoring (`Shared::score`): one task per book move, its record a row of the scores file.
-    Score,
 }
 
 // What the forge's sides play (the developer, 2026-11-08, reversing 2026-11-03's "the forge never
@@ -869,8 +865,6 @@ struct Shared {
     /// A trial's limit and its two sides' parameters, which its pair chores carry; none for a forge's
     /// pairs, at the forge's depth with their `Work::Pairs::sides`.
     trial: Option<TrialDealing>,
-    /// The book's scoring `Work::Score` deals.
-    score: Option<ScoreDealing>,
     /// The running forge's depth (`GenConfig::depth`), scaled for a scaled attempt;
     /// `generation::SEARCH_DEPTH` without a forge.
     forge_depth: Option<u32>,
@@ -900,77 +894,6 @@ struct TrialDealing {
     limit: Limit,
     parameters: [SearchParameters; 2],
     time: [Option<TimeParameters>; 2],
-}
-
-/// A book's scoring as it is dealt: what every record must match (the network's player, depth,
-/// commit and bench node count, the scores file's header's), the moves still unscored when it
-/// started, each dealt by its index as a tune deals its `k`s (`Dealt::ks`), and its file.
-struct ScoreDealing {
-    source: String,
-    /// The side as the job names it, `<network>@search-tuned`.
-    side: String,
-    network: String,
-    parameters: SearchParameters,
-    depth: u32,
-    commit: String,
-    bench_nodes: u64,
-    moves: Vec<book::BookMove>,
-    /// The indices of `moves` free to deal: never dealt, or given back by a closed chore.
-    free: VecDeque<u32>,
-    done: Vec<bool>,
-    done_count: u64,
-    /// The book's moves, and those scored before this start.
-    total: u64,
-    before: u64,
-    file: book_scores::ScoresFile,
-    /// Records turned away, and the sessions refused for good, each with why.
-    rejected: u64,
-    refused: Vec<(String, String)>,
-    started: Instant,
-}
-
-/// How many book moves a score chore deals each arena worker, and tops it up by: each about a second
-/// at depth 20, so a chore lasts minutes and a stopped arena loses little.
-const SCORE_MOVES_PER_WORKER: usize = 16;
-
-impl ScoreDealing {
-    fn complete(&self) -> bool {
-        self.done_count == self.moves.len() as u64
-    }
-
-    /// Up to `count` free moves, as score entries of `player`, and their indices.
-    fn entries(&mut self, player: &Player, count: usize) -> (Vec<Entry>, Vec<u32>) {
-        let ks: Vec<u32> = std::iter::from_fn(|| self.free.pop_front()).take(count).collect();
-        let entries = ks
-            .iter()
-            .map(|&k| {
-                let book_move = &self.moves[k as usize];
-                Entry {
-                    players: vec![player.clone()],
-                    count: 1,
-                    tags: vec![
-                        (SCORE_PARENT_TAG.to_string(), format!("{:016x}", book_move.parent)),
-                        (SCORE_MOVE_TAG.to_string(), book_move.book_move.to_string()),
-                        (SCORE_FEN_TAG.to_string(), book_move.fen.clone()),
-                    ],
-                }
-            })
-            .collect();
-        (entries, ks)
-    }
-
-    /// Gives `ks` back to be dealt again, those not scored meanwhile.
-    fn give_back(&mut self, ks: &[u32]) {
-        for &k in ks {
-            if !self.done[k as usize] {
-                self.free.push_back(k);
-            }
-        }
-    }
-
-    fn player(&self) -> Player {
-        Player { network: self.network.clone(), parameters: Some(self.parameters), time: None }
-    }
 }
 
 /// What the status page shows of a phase that `Work` does not say: set by the phase as it starts,
@@ -1054,10 +977,6 @@ impl Shared {
             (Work::Pairs { pairings, wanted, .. }, _) => {
                 WorkView::Pairs { played: self.pairs.iter().map(Vec::len).sum(), pairings: pairings.len(), wanted }
             }
-            (Work::Score, _) => match &self.score {
-                Some(score) => score_view(score),
-                None => WorkView::Idle,
-            },
             // A finished tune is idle, and still shown.
             (work @ (Work::Tune { .. } | Work::Idle), _) => match &self.tune {
                 Some(tune) => WorkView::Tune {
@@ -1155,7 +1074,6 @@ impl Shared {
                 u64::from(wanted).saturating_sub(done + self.outstanding(p))
             }
             (Work::Tune { .. }, None) => u64::from(self.tune.as_ref().is_some_and(Tune::has_k)) * u64::MAX,
-            (Work::Score, None) => self.score.as_ref().map_or(0, |score| score.free.len() as u64),
             _ => 0,
         }
     }
@@ -1211,127 +1129,15 @@ impl Shared {
         Some(chore)
     }
 
-    /// Ends chore `id`: nothing more of it is wanted, and its `k`s not yet arrived go back to the tune,
-    /// a score chore's moves to the scoring.
+    /// Ends chore `id`: nothing more of it is wanted, and its `k`s not yet arrived go back to the tune.
     fn close(&mut self, id: &str) {
         if let Some(dealt) = self.chores.get_mut(id) {
             dealt.closed = true;
             let ks = std::mem::take(&mut dealt.ks);
-            if dealt.kind == TaskKind::Score {
-                if let Some(score) = self.score.as_mut().filter(|_| dealt.epoch == self.epoch) {
-                    score.give_back(&ks);
-                }
-            } else if let Some(tune) = self.tune.as_mut() {
+            if let Some(tune) = self.tune.as_mut() {
                 tune.return_ks(&ks);
             }
         }
-    }
-
-    /// A book's scoring's chore: up to `SCORE_MOVES_PER_WORKER` free moves a worker, each its own
-    /// entry; `None` when none is free, or the session was refused.
-    fn deal_score(&mut self, session: &str, workers: usize) -> Option<Chore> {
-        let score = self.score.as_mut()?;
-        if score.refused.iter().any(|(refused, _)| refused == session) {
-            return None;
-        }
-        let player = score.player();
-        let (entries, ks) = score.entries(&player, SCORE_MOVES_PER_WORKER * workers.max(1));
-        if ks.is_empty() {
-            return None;
-        }
-        let depth = score.depth;
-        let id = self.next_chore_id();
-        let chore = Chore { id: id.clone(), kind: TaskKind::Score, limit: Limit::Depth(depth), adjudicate: false, reference_nps: None, entries };
-        let dealt = Dealt {
-            session: session.to_string(),
-            epoch: self.epoch,
-            kind: TaskKind::Score,
-            players: vec![player],
-            pairing: None,
-            matchups: Vec::new(),
-            dealt: ks.len() as u64,
-            arrived: 0,
-            closed: false,
-            ks,
-        };
-        self.chores.insert(id.clone(), dealt);
-        if let Some(session) = self.sessions.get_mut(session) {
-            session.chore = Some(id);
-        }
-        Some(chore)
-    }
-
-    /// Takes one score record, or says why not, as `take` a game's: checked against the scoring
-    /// (its move one its chore holds, the depth, the arena's commit and bench node count), then its
-    /// row appended. A record from an arena whose search differs refuses its session for good: its
-    /// chore closed, its moves dealt elsewhere, `STOP` sent.
-    fn take_score(&mut self, session: &str, record: ScoreRecord, workers: usize, now: Instant) -> Reply {
-        if record.session != session {
-            return Reply::error(400, "a score record of another session");
-        }
-        let Some(dealt) = self.chores.get(&record.chore).filter(|dealt| dealt.session == session && dealt.kind == TaskKind::Score) else {
-            return Reply::error(400, &format!("score chore {} was never dealt to {session}", record.chore));
-        };
-        let key = (record.chore.clone(), session.to_string(), record.seq.to_string());
-        if dealt.epoch != self.epoch || self.seen.contains(&key) {
-            return reply("OK", b"");
-        }
-        let Some(score) = self.score.as_mut() else {
-            return reply("OK", b"");
-        };
-        let held = dealt.ks.iter().copied().find(|&k| {
-            let book_move = &score.moves[k as usize];
-            format!("{:016x}", book_move.parent) == record.parent && book_move.book_move == record.book_move
-        });
-        let Some(k) = held else {
-            return Reply::error(400, &format!("chore {} holds no move {} of {}", record.chore, record.book_move, record.parent));
-        };
-        let machine = self.sessions.get(session).map_or("unknown".to_string(), |s| s.hello.machine.clone());
-        let mismatch = if record.commit != score.commit {
-            Some(format!("its commit {} is not the scoring's {}", record.commit, score.commit))
-        } else if record.bench_nodes != score.bench_nodes {
-            Some(format!("its bench searched {} nodes, the smithy's {}: another search", record.bench_nodes, score.bench_nodes))
-        // A shallower depth is the node cap's (`SCORE_MAX_NODES`), the same on every arena.
-        } else if record.depth > score.depth || record.fen != score.moves[k as usize].fen {
-            Some(format!("it searched depth {} of {:?}, not what was dealt", record.depth, record.fen))
-        } else {
-            None
-        };
-        if let Some(why) = mismatch {
-            score.rejected += 1;
-            log::warn!("{machine}'s score records refused for this scoring: {why}");
-            score.refused.push((session.to_string(), format!("{machine}: {why}")));
-            self.close(&record.chore);
-            if let Some(s) = self.sessions.get_mut(session) {
-                s.chore = None;
-            }
-            return reply("STOP", b"");
-        }
-        self.seen.insert(key);
-        let book_move = &score.moves[k as usize];
-        let row = book_scores::Row {
-            parent: book_move.parent,
-            book_move: book_move.book_move,
-            child: book_move.child,
-            score: record.score,
-            depth: record.depth,
-            nodes: record.nodes,
-        };
-        if let Err(message) = score.file.append(&row) {
-            // The smithy's own disk failing: said, and the move dealt again.
-            log::warn!("a score not recorded: {message}");
-            score.free.push_back(k);
-        } else if !score.done[k as usize] {
-            score.done[k as usize] = true;
-            score.done_count += 1;
-        }
-        let dealt = self.chores.get_mut(&record.chore).expect("the chore is there");
-        dealt.arrived += 1;
-        dealt.ks.retain(|&held| held != k);
-        if let Some(s) = self.sessions.get_mut(session) {
-            s.took(now);
-        }
-        self.answer(&record.chore, workers)
     }
 
     /// A new chore for `session`, or `None` when the work wants nothing more.
@@ -1340,7 +1146,6 @@ impl Shared {
         let (kind, limit, players, pairing, count) = match self.work() {
             Work::Idle => return None,
             Work::Tune { network } => return self.deal_tune(session, workers, &network),
-            Work::Score => return self.deal_score(session, workers),
             Work::SelfPlay { teacher, parameters, .. } => {
                 if self.wanted(None) == 0 {
                     return None;
@@ -1464,7 +1269,6 @@ impl Shared {
             let complete = match (self.work(), pairing) {
                 (Work::Pairs { wanted, .. }, Some(p)) if !stale => self.pairs.get(p).map_or(0, Vec::len) as u64 >= u64::from(wanted),
                 (Work::Tune { .. }, _) if !stale => self.tune.as_ref().is_none_or(Tune::done),
-                (Work::Score, _) if !stale => self.score.as_ref().is_none_or(ScoreDealing::complete),
                 _ => true,
             };
             if !complete {
@@ -1484,14 +1288,6 @@ impl Shared {
         }
         if let Work::Tune { network } = self.work() {
             let (entries, ks) = self.tune_entries(&network, workers);
-            let dealt = self.chores.get_mut(id).expect("the chore is there");
-            dealt.dealt += ks.len() as u64;
-            dealt.ks.extend(ks);
-            return reply("ADD", entries_text(&entries).as_bytes());
-        }
-        if let (Work::Score, Some(score)) = (self.work(), self.score.as_mut()) {
-            let player = score.player();
-            let (entries, ks) = score.entries(&player, SCORE_MOVES_PER_WORKER * workers.max(1));
             let dealt = self.chores.get_mut(id).expect("the chore is there");
             dealt.dealt += ks.len() as u64;
             dealt.ks.extend(ks);
@@ -1547,12 +1343,6 @@ impl Shared {
         }) else {
             return reply("UNKNOWN", b"");
         };
-        // A score task sends its record, not a PGN.
-        match ScoreRecord::parse(text) {
-            Some(Ok(record)) => return self.take_score(session, record, workers, now),
-            Some(Err(message)) => return Reply::error(400, &format!("a malformed score record: {message}")),
-            None => {}
-        }
         let games = match tasks::read(text) {
             Ok(games) => games,
             Err(message) => return Reply::error(400, &format!("a task that is not whole legal games: {message}")),
@@ -1590,7 +1380,6 @@ impl Shared {
         let sides: Vec<[&str; 2]> = match dealt.kind {
             TaskKind::SelfPlay => vec![[names[0], names[0]]],
             TaskKind::Pair | TaskKind::Tournament | TaskKind::Spsa => vec![[names[0], names[1]], [names[1], names[0]]],
-            TaskKind::Score => return Reply::error(400, "a score task sent as games"),
         };
         for (game, [white, black]) in games.iter().zip(&sides) {
             if game.tag("White") != Some(white) || game.tag("Black") != Some(black) {
@@ -1941,10 +1730,9 @@ fn control(status: &Status, request: &Request) -> Option<Reply> {
             if let Err(message) = job_name(&args) {
                 return Some(Reply::error(400, &message));
             }
-            // Two slots: the source slot's, Convert and the book jobs, and the arena job's for every
-            // other job.
-            if let Some(job) = SlotJob::of(&args) {
-                return Some(start_in_slot(&status.slot, job));
+            // Two slots: the source slot's, for Convert, and the arena job's, for every other job.
+            if args.first().is_some_and(|mode| mode == CONVERT) {
+                return Some(start_conversion(&status.slot));
             }
             if status.running.swap(true, Ordering::SeqCst) {
                 return Some(Reply::error(409, "a job is running: stop it first"));
@@ -1952,9 +1740,9 @@ fn control(status: &Status, request: &Request) -> Option<Reply> {
             *status.requested.lock().expect("the lock should not be poisoned") = Some(args);
             Some(reply("OK", b""))
         }
-        // The body names the config whose job to stop: lc0's and the books' are the source slot's,
-        // any other the arena job.
-        ("POST", JOB_STOP_PATH) if matches!(String::from_utf8_lossy(&request.body).trim(), "lc0" | BOOKS_SCREEN) => {
+        // The body names the config whose job to stop: lc0's is the source slot's, any other the
+        // arena job.
+        ("POST", JOB_STOP_PATH) if String::from_utf8_lossy(&request.body).trim() == "lc0" => {
             stop_slot(&status.slot);
             Some(reply("OK", b""))
         }
@@ -1981,8 +1769,6 @@ struct Catalog {
     networks: Vec<NetworkEntry>,
     /// The trials logged, oldest first (`trials::read_log`).
     trials: Vec<KeptTrial>,
-    /// The books' sources on the remote, by name, each as far as its stages have gone.
-    books: Vec<book::SourceView>,
 }
 
 /// A trial logged, with its block as it was drawn while it played.
@@ -2247,7 +2033,7 @@ fn catalog() -> Catalog {
             KeptTrial { record, view }
         })
         .collect();
-    Catalog { configs, pesto: player_entry(PESTO.to_string()), sources, networks, trials, books: book::sources() }
+    Catalog { configs, pesto: player_entry(PESTO.to_string()), sources, networks, trials }
 }
 
 /// `player`'s tune, as its config's `tune:` says: pesto's `pesto::CONFIG_PATH`, a network player's
@@ -2378,7 +2164,7 @@ struct Status {
     page: String,
     /// Each lambda's latest round, by its `history.tsv`'s path, read again only when the file changes.
     history: Mutex<HashMap<String, ArmRounds>>,
-    /// Lc0's Convert job or a book job, in their own slot beside the arena job's.
+    /// Lc0's Convert job, in its own slot beside the arena job's.
     slot: Arc<SourceSlot>,
     /// The arenas this smithy claims.
     claims: Claims,
@@ -2688,202 +2474,104 @@ fn keep_claims(status: &Status, stop: &AtomicBool) {
     status.claims.release_all();
 }
 
-/// The source slot: Lc0's Convert job or a book job, one at a time. Neither uses the arenas nor the
-/// GPU, so either runs beside the arena job; both stream large files through the remote, so they
-/// exclude each other (the developer, 2026-10-26). Each is run
-/// as this smithy's child process (`lc0::run`, `book::run`), its lines into the smithy's log; its
-/// Stop kills the child, and a converter's curls with it.
+/// The source slot: Lc0's Convert job, one at a time. It uses neither the arenas nor the GPU, so it
+/// runs beside the arena job, as this smithy's child process (`lc0::run`), its lines into the
+/// smithy's log; its Stop kills the child, and its curls with it.
 #[derive(Default)]
 struct SourceSlot {
-    /// Set as a job is asked for, cleared as it ends: one at a time.
+    /// Set as a conversion is asked for, cleared as it ends: one at a time.
     running: AtomicBool,
     stopping: AtomicBool,
-    /// The job, while one runs, for the page and a refusal.
-    job: Mutex<Option<SlotJob>>,
     /// The child's process id, while it runs.
     child: Mutex<Option<u32>>,
     /// How the last one ended, for the page.
     finished: Mutex<Option<String>>,
 }
 
-/// A job of the source slot, from the words that ask for it.
-#[derive(Clone, Debug, PartialEq)]
-enum SlotJob {
-    /// `--convert lc0`.
-    Convert,
-    /// `--book <source> [--weights points|counts|softmax ...]`: `rest`, the words after the source,
-    /// as `book::parse_make_args` reads them.
-    Book { source: String, rest: Vec<String> },
-}
-
-impl SlotJob {
-    /// The slot's job `args` asks for, if any; `job_name` has refused any other words first.
-    fn of(args: &[String]) -> Option<SlotJob> {
-        match args {
-            [mode, ..] if mode == CONVERT => Some(SlotJob::Convert),
-            [mode, source, rest @ ..] if mode == BOOK => Some(SlotJob::Book { source: source.clone(), rest: rest.to_vec() }),
-            _ => None,
-        }
-    }
-
-    /// Which job it is, for the page: `convert` or `book`.
-    fn kind(&self) -> &'static str {
-        match self {
-            SlotJob::Convert => "convert",
-            SlotJob::Book { .. } => "book",
-        }
-    }
-
-    /// Its name, as `job_name` gives it.
-    fn name(&self) -> String {
-        match self {
-            SlotJob::Convert => "Lc0's conversion".to_string(),
-            SlotJob::Book { source, rest } => {
-                // Its words after `--weights` and their flags, `points` when unsaid.
-                let weights: Vec<&str> = rest.iter().map(String::as_str).filter(|word| !word.starts_with("--")).collect();
-                format!("the book of {source}, {}", if weights.is_empty() { "points".to_string() } else { weights.join(" ") })
-            }
-        }
-    }
-
-    /// The child's words after the smithy's own path.
-    fn child_args(&self) -> Vec<String> {
-        match self {
-            SlotJob::Convert => vec![lc0::CHILD_COMMAND.to_string()],
-            SlotJob::Book { source, rest } => {
-                [book::CHILD_COMMAND.to_string(), source.clone()].into_iter().chain(rest.iter().cloned()).collect()
-            }
-        }
-    }
-
-    /// Keeps one of the child's progress records for the page, `None` once the child has ended; false
-    /// when `json` is not one of its records.
-    fn keep(&self, json: Option<&str>) -> bool {
-        match (self, json) {
-            (SlotJob::Convert, None) => lc0::keep(None),
-            (SlotJob::Book { .. }, None) => book::keep(None),
-            (SlotJob::Convert, Some(json)) => match serde_json::from_str::<lc0::Lc0Live>(json) {
-                Ok(live) => lc0::keep(Some(live)),
-                Err(_) => return false,
-            },
-            (SlotJob::Book { .. }, Some(json)) => match serde_json::from_str::<book::BookLive>(json) {
-                Ok(live) => book::keep(Some(live)),
-                Err(_) => return false,
-            },
-        }
-        true
-    }
-
-    /// What starts a progress line of its child's.
-    fn progress_prefix(&self) -> &'static str {
-        match self {
-            SlotJob::Convert => lc0::PROGRESS_LINE,
-            SlotJob::Book { .. } => book::PROGRESS_LINE,
-        }
-    }
-
-    /// The prefix of its child's other lines in the smithy's log.
-    fn log_prefix(&self) -> &'static str {
-        match self {
-            SlotJob::Convert => "lc0",
-            SlotJob::Book { .. } => "book",
-        }
-    }
-}
-
-/// Starts `job` in the source slot, refused while a job holds it, naming that job.
-fn start_in_slot(slot: &Arc<SourceSlot>, job: SlotJob) -> Reply {
+/// Starts a conversion in the source slot, refused while one runs.
+fn start_conversion(slot: &Arc<SourceSlot>) -> Reply {
     if slot.running.swap(true, Ordering::SeqCst) {
-        let holder = slot.job.lock().expect("the lock should not be poisoned").as_ref().map(SlotJob::name).unwrap_or_default();
-        return Reply::error(409, &format!("{holder} is running beside the arena job: stop it first"));
+        return Reply::error(409, &format!("{CONVERSION} is running beside the arena job: stop it first"));
     }
     slot.stopping.store(false, Ordering::SeqCst);
     *slot.finished.lock().expect("the lock should not be poisoned") = None;
-    *slot.job.lock().expect("the lock should not be poisoned") = Some(job.clone());
     let slot = Arc::clone(slot);
     std::thread::spawn(move || {
-        let name = job.name();
-        log::info!("job {name} started, beside the arena job");
-        let line = match run_in_child(&slot, &job) {
+        log::info!("job {CONVERSION} started, beside the arena job");
+        let line = match convert_in_child(&slot) {
             Ok(message) => message,
             Err(message) => format!("failed: {message}"),
         };
-        log::info!("job {name}: {line}");
+        log::info!("job {CONVERSION}: {line}");
         *slot.child.lock().expect("the lock should not be poisoned") = None;
-        *slot.finished.lock().expect("the lock should not be poisoned") = Some(format!("{name}: {line}"));
-        *slot.job.lock().expect("the lock should not be poisoned") = None;
+        *slot.finished.lock().expect("the lock should not be poisoned") = Some(format!("{CONVERSION}: {line}"));
         slot.running.store(false, Ordering::SeqCst);
     });
     reply("OK", b"")
 }
 
-/// Runs `job`'s child until it ends or is killed, its progress records kept for the page and every
-/// other line it prints logged with its prefix.
-fn run_in_child(slot: &SourceSlot, job: &SlotJob) -> Result<String, String> {
-    // One smithy at a time converts into the corpus. Books are made whole and replaced whole, so need
-    // none.
-    let _lease = match job {
-        SlotJob::Convert => {
-            let path = remote::remote_path(&format!("{}/{}", lc0::LC0_ROOT, lease::FILE));
-            Some(lease::take(&path, &job.name())?)
+/// Keeps one of the converter's progress records for the page; false when `json` is not one.
+fn keep_progress(json: &str) -> bool {
+    match serde_json::from_str::<lc0::Lc0Live>(json) {
+        Ok(live) => {
+            lc0::keep(Some(live));
+            true
         }
-        SlotJob::Book { .. } => None,
-    };
+        Err(_) => false,
+    }
+}
+
+/// Runs the converter as a child until it ends or is killed, its progress records kept for the page
+/// and every other line it prints logged, `lc0: ` before it.
+fn convert_in_child(slot: &SourceSlot) -> Result<String, String> {
+    // One smithy at a time converts into the corpus.
+    let _lease = lease::take(&remote::remote_path(&format!("{}/{}", lc0::LC0_ROOT, lease::FILE)), CONVERSION)?;
     let exe = std::env::current_exe().map_err(|error| format!("this smithy's own path: {error}"))?;
     let mut child = std::process::Command::new(exe)
-        .args(job.child_args())
+        .arg(lc0::CHILD_COMMAND)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|error| format!("failed to start {}: {error}", job.name()))?;
+        .map_err(|error| format!("failed to start {CONVERSION}: {error}"))?;
     *slot.child.lock().expect("the lock should not be poisoned") = Some(child.id());
     // A stop asked before the child had an id kills it now.
     if slot.stopping.load(Ordering::SeqCst) {
         kill_tree(child.id());
     }
     let forward = |stream: Option<Box<dyn std::io::Read + Send>>| {
-        let job = job.clone();
         std::thread::spawn(move || {
             let Some(stream) = stream else { return };
             for line in std::io::BufRead::lines(std::io::BufReader::new(stream)).map_while(Result::ok) {
                 // Its progress, for the page; any other line, to the log.
-                let kept = line.strip_prefix(job.progress_prefix()).is_some_and(|json| job.keep(Some(json)));
-                if !kept {
-                    log::info!("{}: {line}", job.log_prefix());
+                if !line.strip_prefix(lc0::PROGRESS_LINE).is_some_and(keep_progress) {
+                    log::info!("lc0: {line}");
                 }
             }
         })
     };
     let out = forward(child.stdout.take().map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>));
     let err = forward(child.stderr.take().map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>));
-    let status = child.wait().map_err(|error| format!("failed to wait for {}: {error}", job.name()));
+    let status = child.wait().map_err(|error| format!("failed to wait for {CONVERSION}: {error}"));
     out.join().ok();
     err.join().ok();
     // Its last report would otherwise stay on the page.
-    job.keep(None);
+    lc0::keep(None);
     let status = status?;
     if slot.stopping.load(Ordering::SeqCst) {
-        return Ok(match job {
-            SlotJob::Convert => "stopped; the tar in flight is converted again at the next Convert".to_string(),
-            SlotJob::Book { .. } => "stopped; the next Make book goes on from the stage it was in".to_string(),
-        });
+        return Ok("stopped; the tar in flight is converted again at the next Convert".to_string());
     }
     if !status.success() {
         return Err(format!("it ended with {status}, as its lines above say"));
     }
-    Ok(match job {
-        SlotJob::Convert if lc0::is_complete() => format!("done: {} is complete", lc0::LC0_ROOT),
-        _ => "done, as its lines above say".to_string(),
-    })
+    Ok(if lc0::is_complete() { format!("done: {} is complete", lc0::LC0_ROOT) } else { "done, as its lines above say".to_string() })
 }
 
-/// Stops the source slot's job at once, when one runs: its child killed, a converter's curls with it.
+/// Stops the conversion at once, when it runs: its child killed, and its curls with it.
 fn stop_slot(slot: &SourceSlot) {
     if !slot.running.load(Ordering::SeqCst) || slot.stopping.swap(true, Ordering::SeqCst) {
         return;
     }
-    let holder = slot.job.lock().expect("the lock should not be poisoned").as_ref().map(SlotJob::name).unwrap_or_default();
-    log::info!("stop of {holder} asked; its pass in flight is abandoned");
+    log::info!("stop of {CONVERSION} asked; its tar in flight is abandoned");
     if let Some(pid) = *slot.child.lock().expect("the lock should not be poisoned") {
         kill_tree(pid);
     }
@@ -2907,14 +2595,11 @@ fn kill_tree(pid: u32) {
 struct SlotView {
     running: bool,
     stopping: bool,
-    /// The job holding it, while one runs (`SlotJob::name`), and which one it is (`SlotJob::kind`).
-    holder: Option<String>,
-    kind: Option<&'static str>,
+    /// The job holding it, while one runs (`CONVERSION`).
+    holder: Option<&'static str>,
     finished: Option<String>,
     /// A converter's last report of its downloads, its conversion and the cap (`lc0::kept`).
     progress: Option<lc0::Lc0Live>,
-    /// A book job's last report of its pass (`book::kept`).
-    book: Option<book::BookLive>,
 }
 
 /// A training's budget in the config's figures, which replays a lambda's standing from its
@@ -3129,42 +2814,6 @@ enum WorkView {
         /// Its time from its record (`pairs_eta`), its ETA toward `expected_games`.
         time: PlayTime,
     },
-    /// A book's scoring: the book's moves scored of all of them, those before this start among them;
-    /// its pace this start, in moves a second, and the time left at it; records refused and the
-    /// arenas refused for good, with why.
-    Score {
-        source: String,
-        side: String,
-        depth: u32,
-        done: u64,
-        total: u64,
-        before: u64,
-        elapsed_seconds: u64,
-        moves_per_second: Option<f64>,
-        eta_seconds: Option<u64>,
-        rejected: u64,
-        refused: Vec<String>,
-    },
-}
-
-/// A book's scoring as the page draws it.
-fn score_view(score: &ScoreDealing) -> WorkView {
-    let elapsed = score.started.elapsed().as_secs_f64();
-    let rate = (score.done_count > 0 && elapsed > 0.0).then_some(score.done_count as f64 / elapsed);
-    let left = score.moves.len() as u64 - score.done_count;
-    WorkView::Score {
-        source: score.source.clone(),
-        side: score.side.clone(),
-        depth: score.depth,
-        done: score.before + score.done_count,
-        total: score.total,
-        before: score.before,
-        elapsed_seconds: elapsed as u64,
-        moves_per_second: rate,
-        eta_seconds: rate.map(|rate| (left as f64 / rate) as u64),
-        rejected: score.rejected,
-        refused: score.refused.iter().map(|(_, why)| why.clone()).collect(),
-    }
 }
 
 /// One arm's `history.tsv` as last read (`Status::arm_rounds`): the file's modification time, its
@@ -3360,7 +3009,6 @@ impl Status {
             arenas.sort_by(|a, b| a.session.cmp(&b.session));
             (shared.work_view(), shared.forge.clone(), shared.finished.clone(), shared.wait_reason(), arenas)
         };
-        let slot_job = self.slot.job.lock().expect("the lock should not be poisoned").clone();
         // Read outside the lock: an attempt's files are the phase's, not the requests'.
         let forge = match (forge, &state) {
             (Some(files), Some(state)) => {
@@ -3385,6 +3033,7 @@ impl Status {
         // Each lock taken and let go in turn.
         let dealing = !matches!(self.lock().work, None | Some(Work::Idle));
         let no_arena = dealing && self.claims.held().is_empty();
+        let converting = self.slot.running.load(Ordering::SeqCst);
         return Snapshot {
             job,
             config,
@@ -3403,13 +3052,11 @@ impl Status {
             no_arena,
             gpu: has_gpu(),
             slot: SlotView {
-                running: self.slot.running.load(Ordering::SeqCst),
-                stopping: self.slot.stopping.load(Ordering::SeqCst) && self.slot.running.load(Ordering::SeqCst),
-                holder: slot_job.as_ref().map(SlotJob::name),
-                kind: slot_job.as_ref().map(SlotJob::kind),
+                running: converting,
+                stopping: converting && self.slot.stopping.load(Ordering::SeqCst),
+                holder: converting.then_some(CONVERSION),
                 finished: self.slot.finished.lock().expect("the lock should not be poisoned").clone(),
                 progress: lc0::kept(),
-                book: book::kept(),
             },
         };
     }
@@ -3537,21 +3184,10 @@ impl Status {
                 ),
                 None => "a tune".to_string(),
             },
-            Work::Score => match &shared.score {
-                Some(score) => format!(
-                    "the scores of {}, {}, depth {}: {} of {} moves",
-                    score.source,
-                    score.side,
-                    score.depth,
-                    progress::grouped(score.before + score.done_count),
-                    progress::grouped(score.total)
-                ),
-                None => "a book's scoring".to_string(),
-            },
         };
         text.push_str(&format!("dealing {work}\n"));
-        if let Some(job) = self.slot.job.lock().expect("the lock should not be poisoned").as_ref() {
-            text.push_str(&format!("beside it, {}\n", job.name()));
+        if self.slot.running.load(Ordering::SeqCst) {
+            text.push_str(&format!("beside it, {CONVERSION}\n"));
         }
         for machine in self.claims.views(Instant::now()) {
             text.push_str(&format!("machine {}: {}\n", machine.target, machine.state));
@@ -4814,20 +4450,11 @@ fn job_name(args: &[String]) -> Result<String, String> {
         [mode, player] if mode == TUNE => Ok(format!("tune of {player}")),
         [mode, player] if mode == TIME_TUNE => Ok(format!("tune of {player}, time")),
         [mode, source] if mode == PLAY && source == PESTO => Ok("PeSTO's play".to_string()),
-        [mode, source] if mode == CONVERT && source == "lc0" => Ok(SlotJob::Convert.name()),
-        [mode, rest @ ..] if mode == BOOK => {
-            book::parse_make_args(rest)?;
-            Ok(SlotJob::of(args).expect("a book job's words, checked above").name())
-        }
-        [mode, source, side, depth] if mode == SCORE_BOOK => {
-            let (side, depth) = score_book_words(source, side, depth)?;
-            Ok(format!("the scores of {source}, {}, depth {depth}", side.text()))
-        }
+        [mode, source] if mode == CONVERT && source == "lc0" => Ok(CONVERSION.to_string()),
         [mode, words @ ..] if mode == TRIAL => Ok(format!("trial: {}", trials::Spec::parse(words)?.name())),
         [mode, number] if mode == RESUME_TRIAL => Ok(format!("trial {number}, resumed")),
         _ => Err(format!(
-            "a job is --forge <config> <attempt number or new>, {TUNE} <player>, {TIME_TUNE} <player>, {TRIAL} <trial>, {PLAY} {PESTO}, {CONVERT} lc0, {BOOK} <source> \
-             or {SCORE_BOOK} <source> <network>@<suffix> <depth>"
+            "a job is --forge <config> <attempt number or new>, {TUNE} <player>, {TIME_TUNE} <player>, {TRIAL} <trial>, {PLAY} {PESTO} or {CONVERT} lc0"
         )),
     }
 }
@@ -4844,36 +4471,17 @@ const PLAY: &str = "--play";
 /// Lc0's Convert job's word: its tars converted into its corpus, in the source slot, beside the
 /// arena job.
 const CONVERT: &str = "--convert";
-/// A book job's word: a source's missing book stages, in the source slot, beside the arena job.
-const BOOK: &str = "--book";
-/// The page's screen of the books, and the config a book job is of, so the page shows it there.
-const BOOKS_SCREEN: &str = "books";
-/// A book's scoring's word: every move of a source's book searched on the arenas into a scores file
-/// (`book_scores`), in the arena slot.
-const SCORE_BOOK: &str = "--score-book";
-
-/// A score job's words checked: a source with a graph's name, a side as a trial's, a depth from 1 to
-/// `MAX_SCORE_DEPTH`.
-fn score_book_words(source: &str, side: &str, depth: &str) -> Result<(trials::Side, u32), String> {
-    book::check_source(source)?;
-    let side = trials::Side::parse(side)?;
-    let depth = depth.parse::<u32>().ok().filter(|depth| (1..=MAX_SCORE_DEPTH).contains(depth)).ok_or(format!("{SCORE_BOOK}: the depth is 1 to {MAX_SCORE_DEPTH}, not {depth:?}"))?;
-    Ok((side, depth))
-}
-
-/// The deepest scoring asked for: depth 20 costs about a second of one thread a move, and each
-/// depth more about half again.
-const MAX_SCORE_DEPTH: u32 = 30;
+/// That job's name, on the page and in the log.
+const CONVERSION: &str = "Lc0's conversion";
 
 /// The config the job `args` asks for is of: a forge's own; pesto for pesto's tune and its Play;
-/// lc0 for its Convert; the books' screen for a book job; for a network's tune, its attempt's config.
+/// lc0 for its Convert; for a network's tune, its attempt's config.
 fn job_config(args: &[String]) -> Option<String> {
     match args {
         [mode, config, ..] if mode == "--forge" => Some(config.clone()),
         [mode, player] if tune_kind(mode).is_some() && player == PESTO => Some(PESTO.to_string()),
         [mode, player] if tune_kind(mode).is_some() => players::parse_network_name(player).ok().map(|parsed| parsed.config),
         [mode, source] if mode == PLAY || mode == CONVERT => Some(source.clone()),
-        [mode, ..] if mode == BOOK || mode == SCORE_BOOK => Some(BOOKS_SCREEN.to_string()),
         [mode, ..] if mode == TRIAL || mode == RESUME_TRIAL => Some(TRIALS_SCREEN.to_string()),
         _ => None,
     }
@@ -4890,7 +4498,6 @@ fn run_job(status: &Status, args: &[String]) {
         Some("--forge") => "a forge",
         Some(PLAY) => "a source's corpus",
         Some(TRIAL | RESUME_TRIAL) => "a trial",
-        Some(SCORE_BOOK) => "a book's scoring",
         _ => "a tune",
     };
     log::info!("job {name} ({kind}) started");
@@ -4972,7 +4579,6 @@ fn job(status: &Status, args: &[String]) -> Result<String, String> {
         [mode, source] if mode == PLAY && source == PESTO => play_pesto(status),
         [mode, words @ ..] if mode == TRIAL => trial_job(status, words),
         [mode, number] if mode == RESUME_TRIAL => resume_trial_job(status, number),
-        [mode, source, side, depth] if mode == SCORE_BOOK => score_book_job(status, source, side, depth),
         _ => Err(job_name(args).err().unwrap_or_else(|| format!("{} is no job of the arena slot", args.join(" ")))),
     }
 }
@@ -5158,122 +4764,6 @@ fn trial_player(side: &trials::Side) -> Result<TrialPlayer, String> {
         (true, Tuning::Untuned) => return Err(format!("{} has no search tune: it can only play @untuned", side.player)),
     };
     Ok(TrialPlayer { name, parameters, time, network })
-}
-
-/// How often a scoring's file is copied to the remote, beside its end.
-const SCORES_MIRROR_EVERY: Duration = Duration::from_secs(5 * 60);
-
-/// `parameters` as one header value, `name=value` pairs joined by commas, as a chore's player writes
-/// them.
-fn parameters_text(parameters: &SearchParameters) -> String {
-    SearchParameters::NAMES.iter().zip(parameters.values()).map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join(",")
-}
-
-/// `--score-book <source> <side> <depth>`: every move of `source`'s book still without a score in
-/// its scores file searched on the arenas to `depth` by `side` (`book_scores`), each record checked
-/// and appended, the file copied to the remote every `SCORES_MIRROR_EVERY` and at the end. A build
-/// with uncommitted changes is refused: its scores could not name the code that made them.
-fn score_book_job(status: &Status, source: &str, side: &str, depth: &str) -> Result<String, String> {
-    let (side, depth) = score_book_words(source, side, depth)?;
-    remote::check_mounted().map_err(|error| error.to_string())?;
-    let commit = protocol::current_commit();
-    if commit == "unknown" || commit.contains("(modified)") {
-        return Err(format!("this build is {commit}: commit first, so the scores name the code that made them"));
-    }
-    let player = trial_player(&side)?;
-    let (graph_header, moves) = book::book_moves(source)?;
-    let graph_value = |name: &str| graph_header.iter().find(|(held, _)| held == name).map_or(String::new(), |(_, value)| value.clone());
-    log::info!("benching {} at depth {}, one thread: every arena's search must count the same nodes", side.text(), fattorini::bench::BENCH_DEPTH);
-    let bench_nodes = fattorini::bench::bench_with(player.network.as_ref(), player.parameters, fattorini::bench::BENCH_DEPTH).0;
-    log::info!("bench: {bench_nodes} nodes");
-    let header: Vec<(String, String)> = [
-        ("source", source.to_string()),
-        ("graph_min_games", graph_value("min_games")),
-        ("graph_built", graph_value("built")),
-        ("book_moves", moves.len().to_string()),
-        ("network", player.name.clone()),
-        ("side", side.text()),
-        ("parameters", parameters_text(&player.parameters)),
-        ("commit", commit.clone()),
-        ("depth", depth.to_string()),
-        ("max_nodes", protocol::SCORE_MAX_NODES.to_string()),
-        ("threads", "1".to_string()),
-        ("hash_mb", protocol::SCORE_HASH_MB.to_string()),
-        ("tablebases", "none".to_string()),
-        ("bench_nodes", bench_nodes.to_string()),
-    ]
-    .into_iter()
-    .map(|(name, value)| (name.to_string(), value))
-    .collect();
-    let path = format!("{}/{}", book::folder(source), book_scores::file_name(&side.player, side.tuning, depth));
-    // The remote's copy is the scoring so far, after a stop or on another machine.
-    let remote_copy = remote::remote_path(&path);
-    if !Path::new(&path).is_file() && Path::new(&remote_copy).is_file() {
-        remote::copy_replacing(&remote_copy, &path).map_err(|error| error.to_string())?;
-    }
-    let file = book_scores::ScoresFile::open(&path, &header)?;
-    let total = moves.len() as u64;
-    let pending: Vec<book::BookMove> = moves.into_iter().filter(|book_move| !file.scored.contains(&(book_move.parent, book_move.book_move))).collect();
-    let before = total - pending.len() as u64;
-    let mirror = || remote::copy_replacing(&path, &remote_copy).map_err(|error| error.to_string());
-    if pending.is_empty() {
-        mirror()?;
-        return Ok(format!("{path}: every one of the book's {} moves scored already", progress::grouped(total)));
-    }
-    begin(&status.shared, &format!("{}/chores.txt", book::folder(source)), None)?;
-    log::info!(
-        "scoring {source}'s book with {} at depth {depth}: {} of {} moves to go, into {path}",
-        side.text(),
-        progress::grouped(pending.len()),
-        progress::grouped(total)
-    );
-    {
-        let mut shared = status.lock();
-        shared.epoch += 1;
-        shared.score = Some(ScoreDealing {
-            source: source.to_string(),
-            side: side.text(),
-            network: player.name,
-            parameters: player.parameters,
-            depth,
-            commit,
-            bench_nodes,
-            free: (0..pending.len() as u32).collect(),
-            done: vec![false; pending.len()],
-            moves: pending,
-            done_count: 0,
-            total,
-            before,
-            file,
-            rejected: 0,
-            refused: Vec::new(),
-            started: Instant::now(),
-        });
-        shared.work = Some(Work::Score);
-    }
-    let mut mirrored = Instant::now();
-    let complete = loop {
-        let complete = status.lock().score.as_ref().is_some_and(ScoreDealing::complete);
-        if complete || status.job_stop.load(Ordering::SeqCst) {
-            break complete;
-        }
-        if mirrored.elapsed() >= SCORES_MIRROR_EVERY {
-            mirrored = Instant::now();
-            if let Err(message) = mirror() {
-                log::warn!("the scores not copied to {}: {message}", remote::this_root());
-            }
-        }
-        std::thread::sleep(POLL);
-    };
-    let done = {
-        let mut shared = status.lock();
-        shared.work = Some(Work::Idle);
-        shared.epoch += 1;
-        shared.score.as_ref().map_or(0, |score| score.before + score.done_count)
-    };
-    mirror()?;
-    let said = format!("{} of the book's {} moves scored, in {remote_copy}", progress::grouped(done), progress::grouped(total));
-    Ok(if complete { said } else { format!("stopped, {said}; start it again to go on") })
 }
 
 /// The time of day a trial's log records, in UTC.
@@ -6189,51 +5679,13 @@ mod tests {
     }
 
     #[test]
-    fn a_book_job_is_named_shown_on_the_books_screen_and_held_by_the_source_slot() {
-        let words = |text: &str| text.split(' ').map(str::to_string).collect::<Vec<_>>();
-        assert_eq!(job_name(&words("--book elite")), Ok("the book of elite, points".to_string()));
-        assert_eq!(job_name(&words("--book elite --weights counts")), Ok("the book of elite, counts".to_string()));
-        assert_eq!(job_config(&words("--book elite")), Some(BOOKS_SCREEN.to_string()));
-        assert_eq!(SlotJob::of(&words("--book elite")), Some(SlotJob::Book { source: "elite".to_string(), rest: Vec::new() }));
-        assert_eq!(
-            job_name(&words("--book elite --weights softmax --temperature 20 --scores scores-n-tuned-d20.txt")),
-            Ok("the book of elite, softmax 20 scores-n-tuned-d20.txt".to_string())
-        );
-        assert_eq!(
-            job_name(&words("--score-book elite lc0-psq-threats-screlu-g1-a1@search-tuned 20")),
-            Ok("the scores of elite, lc0-psq-threats-screlu-g1-a1@search-tuned, depth 20".to_string())
-        );
-        assert_eq!(job_config(&words("--score-book elite n@search-tuned 20")), Some(BOOKS_SCREEN.to_string()));
-        assert_eq!(SlotJob::of(&words("--score-book elite n@search-tuned 20")), None, "the arena slot's");
-        for wrong in [
-            "--score-book elite n@search-tuned",
-            "--score-book elite n@search-tuned 0",
-            "--score-book elite n@search-tuned@slow 20",
-            "--score-book a/b n@search-tuned 20",
-            "--score-book elite n@tuned 20",
-        ] {
-            assert!(job_name(&words(wrong)).is_err(), "{wrong}");
-        }
-        assert_eq!(SlotJob::of(&words("--convert lc0")), Some(SlotJob::Convert));
-        assert_eq!(SlotJob::of(&words("--play pesto")), None, "the arena slot's");
-        assert_eq!(
-            SlotJob::of(&words("--book elite --weights counts")).unwrap().child_args(),
-            words(&format!("{} elite --weights counts", book::CHILD_COMMAND))
-        );
-        for wrong in ["--book", "--book a/b", "--book elite --weights results", "--book elite --tau 20"] {
-            assert!(job_name(&words(wrong)).is_err(), "{wrong}");
-        }
-    }
-
-    #[test]
-    fn the_source_slot_refuses_a_second_job_naming_the_first() {
+    fn the_source_slot_refuses_a_second_conversion() {
         let slot = Arc::new(SourceSlot::default());
         slot.running.store(true, Ordering::SeqCst);
-        *slot.job.lock().unwrap() = Some(SlotJob::Convert);
-        let refused = start_in_slot(&slot, SlotJob::Book { source: "elite".to_string(), rest: Vec::new() });
+        let refused = start_conversion(&slot);
         let text = String::from_utf8_lossy(&refused.body).into_owned();
         assert_eq!(refused.code, 409);
-        assert!(text.contains("Lc0's conversion"), "{text}");
+        assert!(text.contains(CONVERSION), "{text}");
     }
 
     #[test]
@@ -7167,8 +6619,7 @@ mod tests {
             assert_eq!(json["arenas"][0]["machine"], "gamma");
             assert_eq!(json["control"], token);
             assert_eq!(json["slot"]["running"], false);
-            assert!(json["slot"]["holder"].is_null() && json["slot"]["kind"].is_null(), "no job in the source slot");
-            assert!(json["slot"]["progress"].is_null() && json["slot"]["book"].is_null(), "no Convert nor book job running");
+            assert!(json["slot"]["holder"].is_null() && json["slot"]["progress"].is_null(), "no Convert running");
         }
         // The bars drawn, on every listener: one made here among them.
         let bar = progress::bar(8, progress::Unit::Count("steps"), "control test pass");
