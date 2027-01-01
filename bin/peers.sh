@@ -18,6 +18,7 @@ PEERS=(
     "Stockfish sf_19 https://github.com/official-stockfish/Stockfish.git"
     "gaiachess v4.5.1 https://github.com/jromang/gaiachess.git"
     "Reckless v0.9.0 https://github.com/codedeliveryservice/Reckless.git"
+    "Ethereal v14.00 https://github.com/AndyGrant/Ethereal.git"
 )
 
 # Clones $3 at tag $2 into $PEERS_ROOT/$1, or moves an existing clone to tag $2.
