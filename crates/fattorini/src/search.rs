@@ -1403,11 +1403,6 @@ struct Search<'a> {
     /// ever clear it, since a `Search` is fresh per iterative-deepening iteration and never
     /// reused.
     stopped: bool,
-    /// This iteration's node budget, `None` for none: once `nodes` reaches it, checked at the same
-    /// `CHECK_INTERVAL` points as `deadline`, the iteration stops as a tripped deadline stops it.
-    /// On one thread with a fresh table it trips at the same node on every machine, which a clock
-    /// never does: a book's scoring caps its searches by it (`choose_best_move_capped`).
-    node_limit: Option<u64>,
     /// Whether the immediately preceding recursive call, one ply up, made a null move to get
     /// here -- read by null-move pruning's own gate to refuse a second null move stacked
     /// directly on the first, which would mean neither side actually moved and would tell this
@@ -1634,7 +1629,6 @@ fn new_search<'a>(
         pv: PvTable::new(),
         deadline,
         stopped: false,
-        node_limit: None,
         null_move_in_progress: false,
         // Set by `search_root_pondering`, as `tablebase` below is.
         ponder: None,
@@ -1654,7 +1648,7 @@ fn new_search<'a>(
         parameters: SearchParameters::DEFAULT,
         eval_margins: eval_margins(&SearchParameters::DEFAULT),
         stop_signal,
-        // Set by `search_root_limited` for a helper thread, as `tablebase` above is.
+        // Set by `search_root_counting` for a helper thread, as `tablebase` above is.
         helper_nodes: None,
         excluded_root_moves: Vec::new(), root_stats: RootStats::default(),
         scores: Vec::new(),
@@ -1905,7 +1899,7 @@ impl<'a> Search<'a> {
                 self.stopped = true;
                 return alpha;
             }
-            if self.is_out_of_time() || self.node_limit.is_some_and(|limit| self.nodes >= limit) {
+            if self.is_out_of_time() {
                 self.stopped = true;
                 // Thread 0 alone reaches this: broadcasts the decision to every other
                 // thread sharing this same `go`'s stop_signal, not just this one's own
@@ -4128,17 +4122,17 @@ fn search_root_pondering(
     parameters: Option<SearchParameters>, previous_score: Option<i32>, thread_idx: u32, stop_signal: &AtomicBool,
     excluded_root_moves: &[Move], ponder: Option<&PonderState>,
 ) -> RootResult {
-    search_root_limited(
-        board, depth, deadline, None, ancestors, killers, history, continuation_history, correction_history, tt, tablebase,
+    search_root_counting(
+        board, depth, deadline, ancestors, killers, history, continuation_history, correction_history, tt, tablebase,
         evaluator, parameters, previous_score, thread_idx, stop_signal, None, excluded_root_moves, ponder,
     )
 }
 
-/// `search_root_pondering` with a node budget for the iteration (`Search::node_limit`), and for a
-/// helper thread the counter of the helpers' nodes (`Search::helper_nodes`).
+/// `search_root_pondering` with, for a helper thread, the counter of the helpers' nodes
+/// (`Search::helper_nodes`).
 #[allow(clippy::too_many_arguments)]
-fn search_root_limited<'a>(
-    board: &Board, depth: u32, deadline: Option<Instant>, node_limit: Option<u64>, ancestors: Vec<u64>,
+fn search_root_counting<'a>(
+    board: &Board, depth: u32, deadline: Option<Instant>, ancestors: Vec<u64>,
     killers: Vec<[Option<Move>; 2]>, history: [[i32; 64]; 12], continuation_history: Vec<i32>,
     correction_history: Vec<i32>, tt: &'a TranspositionTable, tablebase: &SyzygyTablebase, evaluator: Option<&Network>,
     parameters: Option<SearchParameters>, previous_score: Option<i32>, thread_idx: u32, stop_signal: &'a AtomicBool,
@@ -4146,7 +4140,6 @@ fn search_root_limited<'a>(
 ) -> RootResult {
     let mut search = new_search(depth, deadline, ancestors, killers, history, continuation_history, tt, stop_signal);
     search.helper_nodes = helper_nodes;
-    search.node_limit = node_limit;
     search.correction_history = correction_history;
     search.ponder = ponder;
     // Set directly on the field new_search itself always defaults to None -- see that
@@ -4383,7 +4376,7 @@ pub fn choose_best_move_with_progress(
     ponder: Option<&PonderState>, mut on_iteration: impl FnMut(&IterationReport),
 ) -> (Vec<IterationReport>, Option<Move>) {
     iterate(
-        board, max_depth, limit, None, ancestors, tt, tablebase, evaluator, parameters, thread_idx, stop_signal, None, ponder,
+        board, max_depth, limit, ancestors, tt, tablebase, evaluator, parameters, thread_idx, stop_signal, None, ponder,
         |report, _| on_iteration(report),
     )
 }
@@ -4391,8 +4384,8 @@ pub fn choose_best_move_with_progress(
 /// `choose_best_move_with_progress` for one thread of a multi-threaded `go`, every thread of it
 /// given the same `helper_nodes`: a helper (`thread_idx` above 0) adds its nodes to it as it
 /// searches, and thread 0 adds it to its own in each report, so the `info` lines it prints count
-/// every thread's nodes, as engines that sum their threads report them. The search itself, its
-/// time management and its node limits are unchanged; with one thread the counter stays 0.
+/// every thread's nodes, as engines that sum their threads report them. The search itself and its
+/// time management are unchanged; with one thread the counter stays 0.
 #[allow(clippy::too_many_arguments)]
 pub fn choose_best_move_threaded(
     board: &Board, max_depth: u32, limit: Option<TimeLimit>, ancestors: &[u64], tt: &TranspositionTable,
@@ -4401,22 +4394,8 @@ pub fn choose_best_move_threaded(
     mut on_iteration: impl FnMut(&IterationReport),
 ) -> (Vec<IterationReport>, Option<Move>) {
     iterate(
-        board, max_depth, limit, None, ancestors, tt, tablebase, evaluator, parameters, thread_idx, stop_signal,
+        board, max_depth, limit, ancestors, tt, tablebase, evaluator, parameters, thread_idx, stop_signal,
         Some(helper_nodes), ponder, |report, _| on_iteration(report),
-    )
-}
-
-/// One thread's search of `board` to `max_depth` or until `max_nodes` nodes, whichever comes first,
-/// no clock: on one thread with a fresh table, the same depths and the same score on every machine.
-/// A depth the cap cuts short is dropped, as a tripped deadline's; depth 1 always completes.
-#[allow(clippy::too_many_arguments)]
-pub fn choose_best_move_capped(
-    board: &Board, max_depth: u32, max_nodes: u64, tt: &TranspositionTable, tablebase: &SyzygyTablebase,
-    evaluator: Option<&Network>, parameters: SearchParameters, stop_signal: &AtomicBool,
-) -> (Vec<IterationReport>, Option<Move>) {
-    iterate(
-        board, max_depth, None, Some(max_nodes), &[], tt, tablebase, evaluator, Some(parameters), 0, stop_signal, None, None,
-        |_, _| {},
     )
 }
 
@@ -4428,17 +4407,16 @@ pub fn choose_best_move_probing(
     parameters: SearchParameters, stop_signal: &AtomicBool, mut on_depth: impl FnMut(&IterationReport, Option<TimeFactors>),
 ) -> (Vec<IterationReport>, Option<Move>) {
     iterate(
-        board, max_depth, None, None, &[], tt, tablebase, evaluator, Some(parameters), 0, stop_signal, None, None,
+        board, max_depth, None, &[], tt, tablebase, evaluator, Some(parameters), 0, stop_signal, None, None,
         |report, manager| on_depth(report, manager.factors()),
     )
 }
 
-/// `choose_best_move_with_progress`'s loop, `on_iteration` also shown the time manager; `node_cap`,
-/// the nodes of every depth together, each depth after the first given what is left of it;
+/// `choose_best_move_with_progress`'s loop, `on_iteration` also shown the time manager;
 /// `helper_nodes`, the helpers' nodes of a multi-threaded `go` (`choose_best_move_threaded`).
 #[allow(clippy::too_many_arguments)]
 fn iterate(
-    board: &Board, max_depth: u32, limit: Option<TimeLimit>, node_cap: Option<u64>, ancestors: &[u64], tt: &TranspositionTable,
+    board: &Board, max_depth: u32, limit: Option<TimeLimit>, ancestors: &[u64], tt: &TranspositionTable,
     tablebase: &SyzygyTablebase, evaluator: Option<&Network>, parameters: Option<SearchParameters>, thread_idx: u32,
     stop_signal: &AtomicBool, helper_nodes: Option<&AtomicU64>,
     ponder: Option<&PonderState>, mut on_iteration: impl FnMut(&IterationReport, &TimeManager),
@@ -4487,17 +4465,6 @@ fn iterate(
             }
             time_manager.deadline()
         };
-        // Depth 1 always completes, as it does under a clock; a later one gets what is left.
-        let node_limit = match node_cap {
-            Some(cap) if depth > 1 => {
-                let left = cap.saturating_sub(total_nodes);
-                if left == 0 {
-                    break;
-                }
-                Some(left)
-            }
-            _ => None,
-        };
 
         let (
             pv,
@@ -4510,8 +4477,8 @@ fn iterate(
             updated_continuation_history,
             updated_correction_history,
             root_stats,
-        ) = search_root_limited(
-            board, depth, deadline, node_limit, ancestors.to_vec(), killers, history, continuation_history, correction_history,
+        ) = search_root_counting(
+            board, depth, deadline, ancestors.to_vec(), killers, history, continuation_history, correction_history,
             tt, tablebase, evaluator, parameters, previous_score, thread_idx, stop_signal, adds_to, &excluded, ponder,
         );
         // The nodes past the iteration's last checkpoint, which the checkpoints did not add.
@@ -4538,7 +4505,7 @@ fn iterate(
         time_manager.record_iteration(pv[0], score);
         let time_ms = started.elapsed().as_millis() as u64;
         // Thread 0's report counts the helpers' nodes too, for the `info` line alone: its own
-        // `total_nodes` stays its own, for the node cap.
+        // `total_nodes` stays its own.
         let reported_nodes = total_nodes + reads.map_or(0, |counter| counter.load(Ordering::Relaxed));
         reports.push(IterationReport { depth, seldepth, score, nodes: reported_nodes, pv, time_ms });
         // Right after the push, not before: on_iteration's whole point is observing a depth
@@ -5772,7 +5739,6 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
-            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
             helper_nodes: None,
@@ -5818,7 +5784,6 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
-            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
             helper_nodes: None,
@@ -5863,7 +5828,6 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
-            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
             helper_nodes: None,
@@ -5934,7 +5898,6 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
-            node_limit: None,
             null_move_in_progress: false,
             stop_signal: &stop_signal,
             helper_nodes: None,
@@ -5974,7 +5937,6 @@ mod tests {
             pv: PvTable::new(),
             deadline: None,
             stopped: false,
-            node_limit: None,
             null_move_in_progress: false,
             stop_signal,
             helper_nodes: None,

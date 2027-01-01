@@ -1,7 +1,7 @@
 //! The remote copy of `data/`, on Google Drive, reached as an ordinary folder.
 //!
-//! The remote holds Lc0's converted games and their frozen test set, the opening books, and the
-//! server files clients find their servers by, so every machine reads the same tree.
+//! The remote holds Lc0's converted games and their frozen test set, and the server files clients
+//! find their servers by, so every machine reads the same tree.
 //!
 //! Google Drive for desktop, Google's own Windows client in Stream mode, presents the Drive as the
 //! `G:` drive and uploads and downloads in the background. Fattorini only copies files into and out of
@@ -10,8 +10,8 @@
 //!
 //! The remote mirrors the local layout: `data/X` locally is `{ROOT}/data/X` remotely, so nothing
 //! about remote paths is configured or typed. Files on the remote are written once and never
-//! modified, except the opening books' files (`arena book`'s fit, graph and books), which each run
-//! replaces whole, and the small files written straight to it (`write_small`). Every file is written
+//! modified, except those replaced whole (`copy_replacing`) and the small files written straight to
+//! it (`write_small`). Every file is written
 //! under a `.partial` name and renamed when complete, so no machine ever reads a half-written one.
 //!
 //! Every function returns a `Result` rather than panicking: an unmounted drive or a failing copy is
@@ -165,20 +165,6 @@ pub fn write_small(local_file: &str, text: &str) -> Result<(), RemoteError> {
     Ok(())
 }
 
-/// Replaces the remote counterpart of `local_file` with a copy of it, via `.partial` and a rename, and
-/// then removes `local_file`: a move. For a file rebuilt in full and replaced as a whole, the opening
-/// book, which `copy_up` would refuse to overwrite. The local file is removed only once the remote one
-/// is in place, so a failure leaves it where it was.
-pub fn move_up_replacing(local_file: &str) -> Result<(), RemoteError> {
-    move_replacing(local_file, &remote_path(local_file))
-}
-
-fn move_replacing(source: &str, target: &str) -> Result<(), RemoteError> {
-    copy_replacing(source, target)?;
-    fs::remove_file(source).map_err(|error| RemoteError::Failed(format!("failed to remove {source}: {error}")))?;
-    Ok(())
-}
-
 /// Copies `source` over `target`, creating `target`'s directory, via `{target}.partial` and a rename,
 /// so no reader of `target` ever sees a half-copied file.
 pub fn copy_replacing(source: &str, target: &str) -> Result<(), RemoteError> {
@@ -275,7 +261,7 @@ mod tests {
     fn remote_path_mirrors_the_local_layout_under_the_root() {
         assert_eq!(remote_path("data/lc0/test"), format!("{ROOT}/data/lc0/test"));
         assert_eq!(remote_path_under("/r", "data/lc0/frozen/"), "/r/data/lc0/frozen");
-        assert_eq!(remote_path_under("/r", "data/books/book.bin"), "/r/data/books/book.bin");
+        assert_eq!(remote_path_under("/r", "data/lc0/complete.txt"), "/r/data/lc0/complete.txt");
     }
 
     #[test]
@@ -296,23 +282,6 @@ mod tests {
         assert_eq!(check_mounted_under(&format!("{drive}/fattorini")), Ok(()), "the root is created by the first upload");
         assert!(matches!(check_mounted_under(&format!("{drive}/missing/fattorini")), Err(RemoteError::NotMounted(_))));
         fs::remove_dir_all(&drive).ok();
-    }
-
-    #[test]
-    fn move_replacing_overwrites_a_different_file_and_removes_the_source() {
-        let dir = fixture_dir("move-replacing");
-        let source = format!("{dir}/book.bin");
-        let target = format!("{dir}/remote/books/book.bin");
-        fs::write(&source, b"old").unwrap();
-        move_replacing(&source, &target).unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"old");
-        assert!(!Path::new(&source).exists(), "a move removes the source");
-
-        fs::write(&source, b"rebuilt, longer").unwrap();
-        move_replacing(&source, &target).unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"rebuilt, longer", "a rebuilt book replaces the old one");
-        assert!(!Path::new(&format!("{target}{PARTIAL_SUFFIX}")).exists());
-        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

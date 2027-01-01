@@ -26,9 +26,6 @@ pub mod node_stats;
 pub mod perft;
 pub mod pesto;
 pub mod pipeline;
-/// Polyglot keys, move encoding and book bytes. Here, not in `arena`, because `smithy` reads
-/// master-game positions by the same key to find where a CCRL game's book ends.
-pub mod polyglot;
 pub mod search;
 /// The AVX2/FMA3 slice kernels the network's forward pass is built on. Crate-private: it is an implementation
 /// detail of how this engine evaluates, not part of its interface.

@@ -1,7 +1,7 @@
 # Opening books leave Fattorini
 
-**Status: decided by the developer 2026-12-16 and again 2027-01-01; this plan written 2027-01-01. Step 1
-is done; step 2 is written and waits for its checks.**
+**Status: decided by the developer 2026-12-16 and again 2027-01-01; this plan written 2027-01-01. Steps 1
+and 2 are done; step 3 is written and waits for its checks.**
 
 ## Decided
 
