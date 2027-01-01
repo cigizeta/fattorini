@@ -29,7 +29,7 @@ shakmaty.workspace = true
 # binary depends on a chess crate.
 #
 # `mmap`: the tables are read through memory maps (`tablebase.rs`), not one system call per read.
-shakmaty-syzygy = { version = "0.28.1", features = ["mmap"] }
+shakmaty-syzygy = { version = "0.29", features = ["mmap"] }
 # The machine's memory (`pipeline/system_memory.rs`), and `--lichess`'s core groups, reserved by named
 # mutexes (`core_pinning.rs`, which needs `Win32_Foundation` and `Win32_Security` for `CreateMutexW`),
 # and the default gateway's MAC address (`pipeline/home.rs`, IpHelper with Ndis and WinSock).
