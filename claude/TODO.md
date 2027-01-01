@@ -28,7 +28,7 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
   together, self-play's speed measured before and after.
 - **2027.2.0's release notes** say that Fattorini no longer makes opening books
   (opening-books-removal.md, done 2027-01-01).
-- **A parallel Fattorini** (parallel-fattorini.md): a new search grown from a skeleton, one feature at a
+- **RESUME HERE: a parallel Fattorini** (parallel-fattorini.md, its section "Where we are"): a new search grown from a skeleton, one feature at a
   time, in a crate of its own, until it beats 2027.1.0. The board on Stockfish's layout
   (stockfish-board.md) is its step 4. Its parameters are chosen independent of centipawns, so the pawn
   scale goes with the old search (`network/pawn_scale.rs`, `SearchParameters::translated`); reread

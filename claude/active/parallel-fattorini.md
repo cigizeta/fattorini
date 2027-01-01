@@ -1,9 +1,47 @@
 # A parallel Fattorini: a new search, grown from a skeleton
 
-**Status:** agreed with the developer 2027-01-01, not started. It joins the developer's own five steps
+**Status:** agreed with the developer 2027-01-01; no code yet. **Where we are** is the next section, kept
+up to date at the end of every sitting. The plan joins the developer's own five steps
 (written by hand, then as a plan outside the repository) to engine-layout.md and stockfish-board.md, and
 replaces TODO.md's "search rewritten". engine-layout.md keeps its module map; its order, a rewrite in
 place from UCI up, no longer holds. stockfish-board.md is step 4 here.
+
+## Where we are
+
+**Step 1 (the skeleton), commit 1: negamax to a fixed depth with PeSTO's evaluation.** Nothing is written
+in `crates/` yet. Claude showed the sketch below on 2027-01-01 and explained its three ideas: one function
+for both sides, the child's score changing sign; mate scored by its distance from the root (`ply`), so the
+faster mate wins; no legal move ends the game, checked before `depth == 0`.
+
+**To resume:** Claude shows the sketch again and asks whether any line needs going through. Once the
+developer is happy with it, we create the crate (`crates/fattorini-next`, a working name the developer has
+not objected to) and write it there, with its tests.
+
+```rust
+/// The score of `board` for the side to move, every line searched `depth` plies deep.
+fn negamax(board: &Board, depth: u32, ply: u32, nodes: &mut u64) -> i32 {
+    *nodes += 1;
+    let moves = legal_moves(board, board.side_to_move());
+    if moves.is_empty() {
+        let in_check = is_in_check(board, board.side_to_move());
+        return if in_check { -(MATE_SCORE - ply as i32) } else { 0 };
+    }
+    if depth == 0 {
+        return evaluate(board);
+    }
+    let mut best = -INFINITY;
+    for mv in moves {
+        let mut child = *board;
+        child.make_move(mv);
+        best = best.max(-negamax(&child, depth - 1, ply + 1, nodes));
+    }
+    best
+}
+```
+
+It is slow on purpose, a new list of moves at every node and the board copied for every move: step 3
+decides how to do better. `INFINITY` is private to the current engine's `search.rs`, so the crate defines
+its own constants.
 
 ## Goal
 
@@ -14,7 +52,7 @@ the old engine's place and its name.
 ## How we work (the developer, 2027-01-01)
 
 - **Together, and slowly.** One feature at a time; we stop after each. Nothing is added that was not
-  discussed.
+  discussed. Claude asks one question at a time.
 - **We choose each feature together,** and the developer never reads a large file whole. For each feature
   Claude gives links to its exact lines in the peers, and explains what they share and where they differ.
 - **The peers, in reading order:** Ethereal (the idea, in commented steps), Reckless (the same in Rust),
