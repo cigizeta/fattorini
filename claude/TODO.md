@@ -26,9 +26,11 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
   two open issues, microsoft/mimalloc #1562 (blocks of 24 to 80 KiB 3 to 12x slower than in 3.6.1)
   and #1574 (`realloc` to 32 MiB or more). Once they are closed: the three crates that use it
   together, self-play's speed measured before and after.
-- **Opening books leave Fattorini** (the developer, 2026-12-16): the engine reads none, this
-  repository builds none, `../aio64` makes them. Remove every book file, chore, command and screen;
-  that version's release notes say so.
+- **2027.2.0's release notes** say that Fattorini no longer makes opening books
+  (opening-books-removal.md, done 2027-01-01).
+- **Before a bench, wait until Google Drive has finished syncing:** on 2027-01-01 the same program gave
+  a median of 1,423,061 nodes a second, probably while an attempt's checkpoints were still uploading,
+  and 1,472,824 after.
 - **The engine in twelve files** (engine-layout.md), then **the board on Stockfish's layout**
   (stockfish-board.md), nodes a second never lower.
 - **The search rewritten**, its initial parameters chosen independent of centipawns, then the pawn

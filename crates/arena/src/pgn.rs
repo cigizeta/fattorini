@@ -95,7 +95,7 @@ pub struct GameHeaders {
     pub white: String,
     pub black: String,
     /// The game's own starting position -- an opening book FEN, not necessarily the standard
-    /// starting position (see `book.rs`). Always written out as `[FEN]`/`[SetUp]` tags, so the
+    /// starting position (see `random_book.rs`). Always written out as `[FEN]`/`[SetUp]` tags, so the
     /// movetext below is self-contained and correctly numbered even when it doesn't start with
     /// White's move 1.
     pub starting_fen: String,

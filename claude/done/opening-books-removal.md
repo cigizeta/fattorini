@@ -1,7 +1,9 @@
 # Opening books leave Fattorini
 
-**Status: decided by the developer 2026-12-16 and again 2027-01-01; this plan written 2027-01-01. Steps 1
-and 2 are done; step 3 is written and waits for its checks.**
+**Status: decided by the developer 2026-12-16 and again 2027-01-01; done
+2027-01-01, on the branch `ettore`.** After step 3 the bench counted the same 21,851,355 nodes, at a median
+of 1,423,061 a second against 1,418,636 just before it. What remains is by hand (the last section), and a
+line in 2027.2.0's release notes.
 
 ## Decided
 

@@ -31,8 +31,8 @@ file per module, and places code where Stockfish places it.
 - **Tests in separate files,** in `tests/`, one file per module, calling only `pub` items. They test
   each module through its interface, the sealed design stockfish-board.md wants.
 - **No opening book** after 2027.1.0: books are made by `../aio64` with a general engine, and
-  Fattorini has no knowledge of them. `polyglot.rs` goes; the release notes of the version that
-  drops it say so.
+  Fattorini has no knowledge of them. Done 2027-01-01, `polyglot.rs` deleted
+  (opening-books-removal.md).
 - **Training and measurement in a separate crate** of the workspace, using the engine as a library:
   `labels.rs`, `pipeline/` (SPSA's driver included), `pesto.rs`, the benchmarks, the node and move
   statistics.

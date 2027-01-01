@@ -49,3 +49,8 @@ One run a side, so the exact gain is uncertain; that it is no slowdown is not.
 nodes, best 1,484,109, median 1,470,289, so 3.9% below the median above and 2.9% over 1.99.1's. Not
 repeated, so the cause is unknown: the crates, the fixes or the machine's state. Kept all the same
 (the developer, 2027-01-01). The next comparison measures its own "before".
+
+**Settled later the same day:** this commit benched again gave a median of 1,477,814, and the branch's
+latest 1,472,824, minutes apart with Google Drive no longer syncing. So neither the crates nor the
+fixes cost anything: the 1,529,793 above was the machine's state. 1.101.0's gain over 1.99.1, never
+measured side by side again, is therefore uncertain too: about 3% against that day's 1.99.1 median.
