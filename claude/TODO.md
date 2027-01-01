@@ -28,12 +28,12 @@ Before a machine's next arena run (the arena reads a machine's own `data/network
   together, self-play's speed measured before and after.
 - **2027.2.0's release notes** say that Fattorini no longer makes opening books
   (opening-books-removal.md, done 2027-01-01).
-- **The engine in twelve files** (engine-layout.md), then **the board on Stockfish's layout**
-  (stockfish-board.md), nodes a second never lower.
-- **The search rewritten**, its initial parameters chosen independent of centipawns, then the pawn
-  scale removed (`network/pawn_scale.rs`, `SearchParameters::translated`); reread
-  expected-score-margins.md and search-defaults.md first. The tune budget revised with it (today 64
-  × 1024 games for 12 parameters).
+- **A parallel Fattorini** (parallel-fattorini.md): a new search grown from a skeleton, one feature at a
+  time, in a crate of its own, until it beats 2027.1.0. The board on Stockfish's layout
+  (stockfish-board.md) is its step 4. Its parameters are chosen independent of centipawns, so the pawn
+  scale goes with the old search (`network/pawn_scale.rs`, `SearchParameters::translated`); reread
+  expected-score-margins.md and search-defaults.md before choosing them. The tune budget revised with
+  it (today 64 × 1024 games for 12 parameters).
 - **The clock's reserve late in a game:** at 10+0.1 the new version lost one game of 2,400 on time,
   about 0.2 s left by the PGN's rounded move times (release-2027-1-0.md, step 9).
 - **`arena release` refuses a final tag whose commit is not on `origin/main`:** on 2027-01-01 it

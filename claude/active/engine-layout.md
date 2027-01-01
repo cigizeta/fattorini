@@ -1,7 +1,8 @@
 # The engine in twelve files
 
-**Status:** planned (2026-12-16), for after 2027.1.0. Not started. Goes with stockfish-board.md,
-which rewrites the board inside this layout.
+**Status:** planned 2026-12-16; **its order is superseded 2027-01-01 by parallel-fattorini.md**, which grows
+a new search beside the current engine instead of rewriting every module in place. What still holds
+here: the twelve modules and what each one holds.
 
 ## Why
 

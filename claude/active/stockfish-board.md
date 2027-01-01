@@ -1,6 +1,7 @@
 # The board rewritten on Stockfish's layout, behind a sealed interface
 
-**Status:** proposed 2026-12-16 (the developer). The developer writes the code line by line; Claude
+**Status:** step 4 of parallel-fattorini.md since 2027-01-01, after its list of the data each search
+feature needs. Proposed 2026-12-16 (the developer). The developer writes the code line by line; Claude
 explains, reviews and checks. After 2027.1.0, all of it (the developer, 2026-12-16): the release
 is done but for the book (release-2027-1-0.md). Its own branch. Written in Rust from the first
 attempt, plain structs and functions, with no prototype in another language (the developer,
