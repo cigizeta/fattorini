@@ -101,7 +101,12 @@ syntax.
   a GPU, and Lichess plays on a machine of its own. Which machines exist lives only in gitignored
   local files. Speed and A/B measurements may run on any machine (decided 2026-10-18), as long as
   it is idle (no build, training, self-play or replay beside them), plugged in, and every
-  side of one comparison runs on the same machine.
+  side of one comparison runs on the same machine. Idle is hard to see (the developer,
+  2027-01-01: the same program measured 3.4% slower, probably while Google Drive was uploading), so
+  whenever Claude gives a speed measurement to run, it first reminds the developer to quit what is
+  not needed in the tray and to wait until Google Drive has finished syncing, above all after an
+  attempt. Both sides are measured minutes apart, never against a figure from another day; a
+  difference under about 2% is measured again before it is believed.
 - Rust uses the default `x86_64-pc-windows-msvc` toolchain on Windows.
 - The scripts in `bin/` stay Bash, one copy only, run from Git Bash on
   Windows: no PowerShell or batch twins. Windows paths are converted with
