@@ -792,8 +792,8 @@ pub mod full_threats {
             // the attack from the higher square kept, its reverse not.
             for piece_type in [PieceType::Knight, PieceType::Bishop, PieceType::Rook, PieceType::Queen] {
                 for (attacker, target) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    for from in 0..64 {
-                        for to in Bitboard::from_bits(REACH[0][piece_type as usize][from]).squares().map(|to| to as usize) {
+                    for (from, &reach) in REACH[0][piece_type as usize].iter().enumerate() {
+                        for to in Bitboard::from_bits(reach).squares().map(|to| to as usize) {
                             let forward = row(attacker, piece_type, from, target, piece_type, to) < ROWS;
                             let backward = row(target, piece_type, to, attacker, piece_type, from) < ROWS;
                             assert!(forward != backward, "{piece_type:?} {from} and {to}, colours {attacker} {target}");

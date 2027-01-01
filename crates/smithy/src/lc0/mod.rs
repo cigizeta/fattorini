@@ -350,7 +350,7 @@ impl Flow {
 
     fn line(&self) -> Line {
         let (observed, seconds) = (self.done.saturating_sub(self.from), self.started.elapsed().as_secs_f64());
-        let rate = (observed > 0 && seconds > 0.0).then(|| observed as f64 / seconds);
+        let rate = (observed > 0 && seconds > 0.0).then_some(observed as f64 / seconds);
         let eta_seconds = rate.map(|rate| self.total.saturating_sub(self.done) as f64 / rate);
         Line { tar: self.tar.clone(), done: self.done, total: self.total, rate, eta_seconds, fraction: None }
     }
@@ -362,7 +362,7 @@ impl Flow {
     /// faster than whole tars (2026-11-19): a seal reads no byte, and a tar's last one runs at 100%.
     fn conversion_line(&self, converted_bytes: u64, converting: Duration) -> Line {
         let seconds = converting.as_secs_f64();
-        let rate = (converted_bytes > 0 && seconds > 0.0).then(|| converted_bytes as f64 / seconds);
+        let rate = (converted_bytes > 0 && seconds > 0.0).then_some(converted_bytes as f64 / seconds);
         let (expected, spent) = (rate.map(|rate| self.total as f64 / rate), self.started.elapsed().as_secs_f64());
         let eta_seconds = expected.map(|expected| expected - spent).filter(|eta| *eta > 0.0);
         let fraction = expected.map(|expected| (spent / expected.max(f64::MIN_POSITIVE)).min(0.99));

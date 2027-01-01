@@ -11,14 +11,12 @@ authors.workspace = true
 
 [dependencies]
 fattorini.workspace = true
-pgn-replay.workspace = true
 progress.workspace = true
 # The claim, the work and the control, over HTTP with the smithy (`chores.rs`).
 lan-http.workspace = true
 ctrlc.workspace = true
 # `arena start`'s events, on stdout (`progress::log_events`); its progress is on the smithy's page.
 log.workspace = true
-pgn-reader.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true
@@ -28,8 +26,6 @@ shakmaty.workspace = true
 # crate -- CVE-2020-26235 -- and unneeded regardless, since this is UTC-only):
 # `OffsetDateTime::now_utc()` plus its own plain numeric getters, formatted by hand with `format!`.
 time.workspace = true
-# Reads compressed PGN sources (`book.rs`).
-zstd.workspace = true
 # `bundled` compiles SQLite from its own vendored C source (via `libsqlite3-sys`) rather than
 # linking against a system install, so the arena builds the same way regardless of what's already
 # on the machine -- only a C compiler is needed at build time.

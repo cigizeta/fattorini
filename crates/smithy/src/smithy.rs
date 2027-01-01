@@ -3150,7 +3150,7 @@ enum WorkView {
 /// A book's scoring as the page draws it.
 fn score_view(score: &ScoreDealing) -> WorkView {
     let elapsed = score.started.elapsed().as_secs_f64();
-    let rate = (score.done_count > 0 && elapsed > 0.0).then(|| score.done_count as f64 / elapsed);
+    let rate = (score.done_count > 0 && elapsed > 0.0).then_some(score.done_count as f64 / elapsed);
     let left = score.moves.len() as u64 - score.done_count;
     WorkView::Score {
         source: score.source.clone(),
@@ -3352,7 +3352,7 @@ impl Status {
                         in_play: in_play.get(&session.hello.machine).copied(),
                         done: session.taken,
                         // A first minute's rate swings too much to read.
-                        per_hour: (session.taken > 0 && hours >= 1.0 / 60.0).then(|| session.taken as f64 / hours),
+                        per_hour: (session.taken > 0 && hours >= 1.0 / 60.0).then_some(session.taken as f64 / hours),
                         seen_seconds_ago: now.saturating_duration_since(session.last_seen).as_secs(),
                     }
                 })
@@ -4168,7 +4168,7 @@ fn self_play_time(started: Option<Instant>, got: u64, wanted: u64) -> SelfPlayTi
             eta_seconds: (paced && left > 0).then(|| (seconds as f64 * left as f64 / got as f64).round() as u64),
             ..none
         },
-        positions_per_second: paced.then(|| got as f64 / seconds as f64),
+        positions_per_second: paced.then_some(got as f64 / seconds as f64),
     }
 }
 
@@ -4265,7 +4265,7 @@ fn pairs_eta(times: &[(u64, bool)], pairs_left: u64) -> PlayTime {
     let paced = gaps > 0 && seconds > 0;
     PlayTime {
         elapsed_seconds: Some(seconds),
-        games_per_second: paced.then(|| 2.0 * gaps as f64 / seconds as f64),
+        games_per_second: paced.then_some(2.0 * gaps as f64 / seconds as f64),
         // None once nothing is left: a finished phase has no ETA, not `0s`.
         eta_seconds: (paced && pairs_left > 0).then(|| (seconds as f64 * pairs_left as f64 / gaps as f64).round() as u64),
     }

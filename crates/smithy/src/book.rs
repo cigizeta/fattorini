@@ -429,7 +429,7 @@ fn pass_live() -> Option<BookLive> {
     let pass = pass();
     let pass = pass.as_ref()?;
     let seconds = pass.started.elapsed().as_secs_f64();
-    let rate = (pass.done > 0 && seconds > 0.0).then(|| pass.done as f64 / seconds);
+    let rate = (pass.done > 0 && seconds > 0.0).then_some(pass.done as f64 / seconds);
     let eta_seconds = rate.map(|rate| pass.total.saturating_sub(pass.done) as f64 / rate);
     Some(BookLive { pass: pass.name.clone(), done: pass.done, total: pass.total, rate, eta_seconds })
 }

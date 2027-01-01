@@ -49,11 +49,7 @@ pub fn is_square_attacked(board: &Board, square: Square, by_color: Color) -> boo
     // mirror image under a color flip, so this reuses the same table by flipping color
     // once, rather than needing a second, inverted one.
     let pawn_attackers = board.bitboard(Piece::new(by_color, PieceType::Pawn));
-    if (pawn_attacks(square, by_color.opposite()) & pawn_attackers) != Bitboard::EMPTY {
-        return true;
-    }
-
-    false
+    (pawn_attacks(square, by_color.opposite()) & pawn_attackers) != Bitboard::EMPTY
 }
 
 /// `color`'s king's current square. Every valid position has exactly one king per color

@@ -93,8 +93,6 @@ dependencies = [
  "lan-http",
  "log",
  "mimalloc",
- "pgn-reader",
- "pgn-replay",
  "progress",
  "rand 0.10.2",
  "rusqlite",
@@ -103,7 +101,6 @@ dependencies = [
  "shakmaty",
  "time",
  "windows-sys",
- "zstd 0.13.3",
 ]
 
 [[package]]

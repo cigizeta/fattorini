@@ -65,7 +65,7 @@ pub(crate) fn current_pass() -> Option<RoundPassView> {
     current.as_ref().map(|pass| {
         let seconds = pass.began.elapsed().as_secs_f64();
         let moved = pass.position.saturating_sub(pass.began_at);
-        let rate = (seconds >= 1.0 && moved > 0).then(|| moved as f64 / seconds);
+        let rate = (seconds >= 1.0 && moved > 0).then_some(moved as f64 / seconds);
         RoundPassView {
             half: pass.half,
             round: pass.round.clone(),

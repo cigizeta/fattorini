@@ -93,7 +93,7 @@ impl Moments {
     fn lambda(&self) -> Option<f64> {
         let (var_s, var_z, cov) = self.spreads()?;
         let total = var_s + var_z - 2.0 * cov;
-        (var_s > 0.0 && total > 0.0).then(|| (var_z - cov) / total)
+        (var_s > 0.0 && total > 0.0).then_some((var_z - cov) / total)
     }
 }
 

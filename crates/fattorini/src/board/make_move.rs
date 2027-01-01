@@ -216,11 +216,10 @@ impl Board {
     /// `make_move`). Called before the hash is computed, by the constructors that take a square
     /// from outside.
     pub(crate) fn drop_unusable_en_passant_square(&mut self) {
-        if let Some(target) = self.en_passant_square {
-            if !self.has_legal_en_passant_capture(target) {
+        if let Some(target) = self.en_passant_square
+            && !self.has_legal_en_passant_capture(target) {
                 self.en_passant_square = None;
             }
-        }
     }
 
     /// Clears whichever castling rights this move invalidates: the king moving clears
