@@ -1,7 +1,7 @@
 # libtorch 2.16 without Python
 
-**Status: agreed 2027-01-01. Step 0 done; step 1 written with both bridges in place, not yet built;
-next: its tests, then TorchScript removed.** It replaces
+**Status: agreed 2027-01-01. Step 0 done; step 1's two bridges gave equal bits over 20 steps, and
+TorchScript is removed; next: a scaled attempt on the GPU, the "before" of step 2.** It replaces
 torch-2.15.md, which stopped at PyTorch 2.15 to keep TorchScript.
 
 ## Why

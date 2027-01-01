@@ -5,7 +5,8 @@
 //! typed-threat one has about 60M weights) the optimizer was half of a training step. `tch` binds no
 //! fused optimizer in any version: its generator skips every `_fused_*` and `_foreach_*` op. So
 //! `fused_adamw.cpp`, compiled by `build.rs`, makes that one call. TorchScript did it before, compiled
-//! at build time by Python, until PyTorch 2.16 removed its front end.
+//! at build time by Python, which PyTorch 2.16 no longer allows; on 2.11 the two gave equal bits over 20
+//! steps (2027-01-01).
 
 use std::ffi::{c_char, c_void, CStr};
 
@@ -103,10 +104,7 @@ impl FusedStep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tch::{CModule, Device, IValue};
-
-    /// The TorchScript module this C++ call replaces, written by `build.rs` from `fused_adamw.py`.
-    static COMPILED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fused_adamw.pt"));
+    use tch::Device;
 
     const HYPERPARAMETERS: Hyperparameters = Hyperparameters { lr: 1e-3, beta1: 0.9, beta2: 0.999, weight_decay: 0.01, eps: 1e-8 };
 
@@ -134,54 +132,5 @@ mod tests {
         let (m, v) = (param.zeros_like(), param.zeros_like());
         let mut fused = FusedStep::new(vec!["w".to_string()], &[&param], &[&m], &[&v]);
         fused.step(&[param.ones_like()], 1, &HYPERPARAMETERS);
-    }
-
-    #[test]
-    fn the_cpp_call_equals_the_torchscript_module_bit_for_bit() {
-        // The same operation reached by two ways: from the same weights, with the same random
-        // gradients and a rate that changes at every step, weights and moments must stay identical.
-        tch::manual_seed(20270101);
-        let shapes: [&[i64]; 3] = [&[3, 4], &[129], &[2, 5, 7]];
-        let random = || -> Vec<Tensor> { shapes.iter().map(|&shape| Tensor::randn(shape, (Kind::Float, Device::Cpu))).collect() };
-        let copies = |tensors: &[Tensor]| -> Vec<Tensor> { tensors.iter().map(Tensor::copy).collect() };
-        let zeros = |tensors: &[Tensor]| -> Vec<Tensor> { tensors.iter().map(Tensor::zeros_like).collect() };
-
-        let old = random();
-        let (old_m, old_v) = (zeros(&old), zeros(&old));
-        let new = copies(&old);
-        let (new_m, new_v) = (zeros(&new), zeros(&new));
-
-        let module = CModule::load_data(&mut std::io::Cursor::new(COMPILED)).expect("the TorchScript module loads");
-        let order: Vec<String> = (0..shapes.len()).map(|i| format!("w{i}")).collect();
-        let references = |tensors: &[Tensor]| -> Vec<Tensor> { tensors.iter().map(Tensor::shallow_clone).collect() };
-        let (params, m, v): (Vec<&Tensor>, Vec<&Tensor>, Vec<&Tensor>) = (new.iter().collect(), new_m.iter().collect(), new_v.iter().collect());
-        let mut fused = FusedStep::new(order, &params, &m, &v);
-
-        for t in 1..=20 {
-            let grads = random();
-            let hyperparameters = Hyperparameters { lr: 0.05 / t as f64, ..HYPERPARAMETERS };
-            fused.step(&grads, t, &hyperparameters);
-
-            let steps = shapes.iter().map(|_| Tensor::full([], t as f64, (Kind::Float, Device::Cpu))).collect();
-            let arguments = [
-                IValue::TensorList(references(&old)),
-                IValue::TensorList(references(&grads)),
-                IValue::TensorList(references(&old_m)),
-                IValue::TensorList(references(&old_v)),
-                IValue::TensorList(steps),
-                IValue::Double(hyperparameters.lr),
-                IValue::Double(hyperparameters.beta1),
-                IValue::Double(hyperparameters.beta2),
-                IValue::Double(hyperparameters.weight_decay),
-                IValue::Double(hyperparameters.eps),
-            ];
-            tch::no_grad(|| module.forward_is(&arguments)).expect("the TorchScript step runs");
-
-            for i in 0..shapes.len() {
-                assert!(new[i].equal(&old[i]), "step {t}, weights {i}");
-                assert!(new_m[i].equal(&old_m[i]), "step {t}, m {i}");
-                assert!(new_v[i].equal(&old_v[i]), "step {t}, v {i}");
-            }
-        }
     }
 }
